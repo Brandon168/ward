@@ -40,6 +40,7 @@
   copying values one by one, follows edits and syncs, closes when Ward locks or the item is deleted, and opens where
   it was last moved (0.8.1)
 - The pop-out button uses the usual square-with-arrow icon; a website's open button is now a globe (0.8.2)
+- The search field takes focus when the popup opens, even when the browser builds the popup before giving it focus (0.8.3)
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover

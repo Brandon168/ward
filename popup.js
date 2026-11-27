@@ -1001,7 +1001,18 @@ function vaultView() {
     && !bw.forSite(vault, pageUrl, (i) => equiv.get(i.a), rank, st.used).length && vault.some((i) => typeOf(i) === 3)) kind = 3;
   kindPicked = true;
   draw();
+  focusSearch(q);
+}
+
+// The popup opens on the search field. Chrome and Vivaldi can build the popup before its window has focus, and then a
+// focus() call is dropped: try again once the window gets focus, unless something else was focused by then.
+function focusSearch(q) {
   q.focus();
+  if (document.hasFocus?.() !== false) return;
+  addEventListener('focus', () => {
+    const a = document.activeElement;
+    if (q.isConnected && (!a || a === document.body || a === q)) q.focus();
+  }, { once: true });
 }
 
 // Ward: Settings. Saving offers (logins; cards and addresses), sites never offered, locking, Touch ID.
