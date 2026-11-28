@@ -37,12 +37,28 @@ colour in a view. The only literal colours are the avatar palette and the vault 
 
 - Buttons: default (`--raised`), `.primary` (at most one per view, the expected action), `.link` (quiet text action),
   `.quiet` (icon or small text, no border), `.danger` (destructive, pushed right). Icon-only buttons need a `title`.
+  `.block` makes a button full width (a gate's way in, a prompt's main action). While a button's action runs, `run()`
+  takes its label for the time ("Unlocking…", "Logging in…"), so the wait names what is happening.
 - Action rows: `.inline`. Order is primary first, then secondary, then the way out ("Cancel", "Not now"); a `.link`
   escape hatch or `.danger` goes last, pushed right (`.link.end` or `.danger`). Use `.inline.wrap` where labels can
   overflow 380px.
 - Lists: `.list` of `.item` rows: avatar, `.info` (`b` name, `small` detail), then actions. In the vault list the
   actions float in `.acts` and show on hover or selection; in prompts (`.item.choice`) they are always visible.
-- Views: one `h1` title (`title()`), optional `h2` sections, `.muted` helper text, `.err` under the form.
+- Views: one `h1` title (`title()`), optional `h2` sections, `.muted` helper text, `.err` under the form. A wrong
+  master password marks its field with `aria-invalid="true"` (the border turns `--err`) and selects it, so typing
+  replaces it (the unlock screen; other fields keep their error line under the form).
+- Gates (`gate(heading, lede, ...)`): the views that stand between the user and Ward: the unlock screen, sign-in
+  (first run and Add vault) and the two-step prompts. One centred column, at most 320px: the brand mark (`.mark`, the
+  shield on an accent tile), the title, one muted `.lede` line, then the parts. Who is signing in is a `.who` row
+  (avatar, name, detail line; panel background, 10px radius); several locked vaults are one `.who` each under an `h2`.
+  The way in is one `.block` button, and it is the only accent button in the view. With Touch ID, Touch ID is that
+  button and the password form sits below an `.or` divider ("or use master password"), its Unlock is plain. The way
+  out is a `footer` of `.link`s (Vaults, Skip, Cancel, Send the code again), centred. In a window wider than 400px the
+  gate is centred in the window, vertically too (`popup.css`, `main:has(> .gate)`).
+- Windows wider than the toolbar popup (380px) fill their width and height (`@media (min-width: 400px)` in `popup.css`):
+  the view keeps one column, 560px at most, centred; the vault list takes the window's height and scrolls inside it, so
+  a window never shows a second scrollbar. The toolbar popup stays 380px, and the windows Ward opens for a page
+  (`body.window`) keep their content height (`fitWindow()`). Check a change at 380px and at 500x560.
 - Other ways to do the same step (two-step methods): one `p.muted.switch` line, "Or use" followed by `.link` buttons.
 - Generated values: `.genout`, a monospace panel box (`--panel`, `--line`, 10px radius) that selects as a whole. Tab
   rows that switch a view's mode reuse the vault list's chips (`nav.kinds`, `button.on`).
@@ -60,7 +76,8 @@ colour in a view. The only literal colours are the avatar palette and the vault 
 - Custom fields in a form (`fieldsEditor()`): a `div.field` like URLs, one `.cfield` per field: an `.inline` row with
   the name, a kind `select` (Text, Hidden, Checkbox, Linked) and a `.quiet` remove icon, the value under it; entries
   are divided by a `--line` rule. "Add field" is the `.link` at the end.
-- The brand bar `.bar .brand` ("Ward") tops the main list and every extension window.
+- The brand bar `.bar .brand` ("Ward") tops the main list and every extension window. The gate carries the mark
+  instead: the locked, sign-in and two-step views are the first thing a user sees of Ward, so they show it.
 
 ## Patterns
 

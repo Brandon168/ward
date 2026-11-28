@@ -30,7 +30,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js'];
 // 246 -> 249 KB (2026-11-08): the locked row in the in-page menu, Ward's windows placed under the toolbar icon (0.7.4).
 // 245 -> 262 KB (2026-11-08): item details view and custom fields (0.8.0); the Open website button is the new tabs.create.
 // 262 -> 266 KB (2026-11-14): item details in a window of their own (0.8.1); Touch ID's window helper now serves both.
-const BUDGET = { pageScriptsBytes: 30_000, firstPartyJsBytes: 266_000 };
+// 266 -> 270 KB (2026-11-28): the gate (unlock, sign-in, two-step) and its wait labels, the window layout and the list's
+// titles (0.9.0): the screens Ward shows most, rebuilt on one component.
+const BUDGET = { pageScriptsBytes: 30_000, firstPartyJsBytes: 270_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

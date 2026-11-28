@@ -16,7 +16,7 @@ label, .field { display: grid; gap: 4px; color: var(--muted); font-size: 11.5px;
 .urls .inline + .inline { margin-top: 0; }
 .urls .inline > input { flex: 1; min-width: 0; }
 .urls .inline select { max-width: none; flex: none; }
-.field > .link { justify-self: start; }
+.field > .link { justify-self: start; display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
 .cfield { display: grid; gap: 4px; } /* a custom field: name, kind, remove; the value under it */
 .cfield + .cfield { padding-top: 6px; border-top: 1px solid var(--line); }
 .cfield label.check { margin: 0; }
@@ -64,6 +64,8 @@ nav.kinds button.on { background: var(--raised); color: var(--fg); }
 nav.kinds button:hover { color: var(--fg); }
 
 /* the item list: quiet rows; the selected row (and a hovered one) shows its one-click actions */
+.list > .muted { margin: 0; } /* the empty note in a list (Never offered: None.) sits under its label */
+.muted + .list { margin-top: -4px; } /* a note's line sits close to the list it introduces */
 .list { display: flex; flex-direction: column; gap: 1px; max-height: 430px; overflow-y: auto; overflow-x: hidden; margin: 0 -4px; padding: 0 4px; scrollbar-width: thin; }
 .group { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 10px 6px 3px; }
 .group button { text-transform: none; letter-spacing: normal; font-size: 11.5px; padding: 0 4px; }
@@ -104,6 +106,35 @@ footer .link { margin-left: 12px; font-size: 12px; }
 .row .info input { padding: 4px 7px; font-weight: 600; }
 .actions { display: flex; gap: 2px; align-items: center; }
 button.touch { display: block; width: 100%; margin: 0 0 12px; }
+/* gate: the unlock, sign-in and two-step views (SYSTEM.md "Gate"). One column: the brand mark, a title and one line
+   under it, who is signing in (.who), the way in (button.block, full width), then the way out in the footer. */
+.gate { width: 100%; max-width: 320px; margin: 0 auto; padding-top: 28px; }
+.gate .mark { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0 auto 14px; border-radius: 12px;
+  background: var(--accent); color: var(--on-accent); }
+.gate h1 { font-size: 17px; text-align: center; margin: 0 0 4px; }
+.gate .lede { text-align: center; color: var(--muted); margin: 0 0 16px; }
+.gate form { margin: 0; }
+.gate form > p { margin: 0; }
+.gate h2 { margin: 0 0 8px; }
+.gate footer { justify-content: center; gap: 18px; margin-top: 16px; }
+.gate footer .link { margin: 0; font-size: 12px; }
+button.block { display: block; width: 100%; padding: 9px 11px; }
+.who { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.gate .who { margin-bottom: 12px; }
+.who .info b { font-weight: 600; }
+.or { display: flex; align-items: center; gap: 10px; margin: 14px 0; color: var(--muted); font-size: 11.5px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+input[aria-invalid="true"] { border-color: var(--err); }
+/* A window wider than the toolbar popup (380 px) fills its width; the content stays one column, 560 px at most. The
+   vault list takes the window's height (it scrolls inside), and a gate is centred in the window, vertically too. */
+@media (min-width: 400px) {
+  body { width: auto; min-width: 380px; max-height: none; }
+  main { width: 100%; max-width: 560px; margin: 0 auto; }
+  body:not(.window) { height: 100vh; display: flex; flex-direction: column; }
+  body:not(.window) > main:has(> header), body:not(.window) > main:has(> .gate) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  body:not(.window) > main:has(> header) .list { flex: 1 1 auto; min-height: 0; max-height: none; }
+  .gate { margin: auto; }
+}
 .touchlog { white-space: pre-wrap; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); max-height: 160px; overflow: auto; margin: 0 0 8px; }
 .checks { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
 .checks label.check { white-space: normal; margin: 0; }
@@ -124,6 +155,7 @@ button.link.end { margin-left: auto; }
 .genout + .muted { font-size: 11.5px; }
 /* an item's details: caption over the value in full (wrapped, never cut off), its actions at the right */
 .details { display: flex; flex-direction: column; gap: 1px; margin: 0 -6px 4px; }
+.details + .inline { margin-top: 12px; }
 .kv { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 10px; }
 .kv:hover { background: var(--panel); }
 .kv small { display: block; color: var(--muted); font-size: 11.5px; }

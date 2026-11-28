@@ -47,6 +47,13 @@ function h(tag, props = {}, ...kids) {
 const render = (...kids) => app.replaceChildren(...kids.filter((k) => k != null && k !== false && k !== ''));
 const field = (label, el) => h('label', {}, label, el);
 const title = (text) => h('h1', {}, text);
+// A gate (SYSTEM.md): the brand mark, the title, one line under it, then the view's parts. Unlock, sign-in and two-step.
+const gate = (heading, lede, ...kids) => h('section', { className: 'gate' }, h('span', { className: 'mark' }, icon('shield', 24)),
+  title(heading), lede && h('p', { className: 'lede' }, lede), ...kids);
+// Who is signing in: an avatar, a name, one detail line (.who).
+const whoRow = (avatarEl, name, detail) => h('div', { className: 'who' }, avatarEl, h('div', { className: 'info' }, h('b', {}, name), h('small', {}, detail)));
+// A vault's avatar: its initial on its colour (the same colour as its dot on the items).
+const vaultAvatar = (a) => h('span', { className: 'av', style: `background:${COLORS[rank(a.id) % COLORS.length]}` }, (a.label || a.email || '?').trim()[0]?.toUpperCase() || '?');
 const newId = () => crypto.randomUUID().slice(0, 8);
 const strip = ({ raw, key, notes, fields, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
 const validList = (items) => Array.isArray(items) && items.every((i) => i && typeof i.id === 'string' && Array.isArray(i.uris)
@@ -122,9 +129,11 @@ const markUsed = (i) => {
 const byName = (a, b) => collator.compare(a.name, b.name) || collator.compare(a.username, b.username);
 
 
-// Disables the button while fn runs and shows any error under the form.
-async function run(btn, err, fn) {
+// Disables the button while fn runs and shows any error under the form. busy: the button's label while it runs.
+async function run(btn, err, fn, busy) {
+  const label = btn.textContent;
   btn.disabled = true;
+  if (busy) btn.textContent = busy;
   err.textContent = '';
   try {
     await fn();
@@ -132,6 +141,7 @@ async function run(btn, err, fn) {
     err.textContent = e?.message || String(e);
   } finally {
     btn.disabled = false;
+    if (busy) btn.textContent = label;
   }
 }
 
@@ -365,7 +375,7 @@ function loginView(message = '') {
   const email = h('input', { type: 'email', required: true });
   const pw = h('input', { type: 'password', required: true });
   const label = h('input', { placeholder: 'Defaults to the email' });
-  const btn = h('button', { className: 'primary' }, 'Log in');
+  const btn = h('button', { className: 'primary block' }, 'Log in');
   const err = h('p', { className: 'err' }, message);
   const form = h('form', {
     onsubmit: (e) => {
@@ -382,13 +392,14 @@ function loginView(message = '') {
         if (!st.deviceId) await local.set({ deviceId: (st.deviceId = crypto.randomUUID()) }); // one id per install avoids new-device emails
         const keys = await bw.loginKeys(srv, mail, pw.value, old?.kdf);
         await attempt({ server: srv, email: mail, label: label.value.trim() || mail, keys }, null, old?.twoFactorToken);
-      });
+      }, 'Logging in…');
     },
   },
-    field('Server', server), field('Email', email), field('Master password', pw), field('Label', label),
-    h('div', { className: 'inline' }, btn, accounts.length && h('button', { type: 'button', onclick: accountsView }, 'Cancel')), err);
-  render(title(accounts.length ? 'Add vault' : 'Ward'), form);
-  email.focus();
+    field('Server', server), field('Email', email), field('Master password', pw), field('Label', label), btn, err);
+  render(gate(accounts.length ? 'Add vault' : 'Sign in to Ward',
+    accounts.length ? 'Sign in to another Vaultwarden or Bitwarden account.' : 'Connect your Vaultwarden or Bitwarden account.',
+    form, accounts.length && h('footer', {}, h('button', { className: 'link', onclick: accountsView }, 'Cancel'))));
+  focusOnOpen(email);
 }
 
 let waitingKey = false; // the security key window is open for this popup's login
@@ -435,53 +446,59 @@ function twoStepView(p) {
   const data = p.providers.find((x) => x.id === p.provider)?.data;
   const save = (patch) => session.set({ twostep: (p = { ...p, ...patch }) });
   const code = h('input', { autocomplete: 'one-time-code', inputmode: p.provider === 3 ? 'text' : 'numeric', required: true });
-  const btn = h('button', { className: 'primary' }, 'Continue');
+  const btn = h('button', { className: 'primary block' }, 'Continue');
   const err = h('p', { className: 'err' }, p.keyError || '');
-  const cancel = h('button', { type: 'button', onclick: () => session.remove('twostep').then(() => loginView()) }, 'Cancel');
+  const cancel = h('button', { type: 'button', className: 'link', onclick: () => session.remove('twostep').then(() => loginView()) }, 'Cancel');
   const finish = (value) => run(btn, err, () => attempt({ ...p, keys },
-    p.need === 'device' ? { kind: 'device', value } : { kind: '2fa', provider: p.provider, value }));
+    p.need === 'device' ? { kind: 'device', value } : { kind: '2fa', provider: p.provider, value }), 'Checking…');
   const others = p.need === '2fa' ? p.providers.filter((x) => x.id !== p.provider) : [];
   const switcher = others.length > 0 && h('p', { className: 'muted switch' }, 'Or use',
     ...others.map((x) => h('button', { type: 'button', className: 'link', onclick: () => save({ provider: x.id, keyError: null, emailSent: false }).then(() => twoStepView(p)) },
       bw.TWO_STEP[x.id])));
-  const head = [title('Two-step login'), h('p', { className: 'muted' }, `${p.email} · ${where}`)];
+  const who = whoRow(siteAvatar(p.email), p.email, where);
   const sendCode = () => bw.sendEmailCode(p.server, p.email, keys, st.deviceId)
     .catch((e) => { throw e instanceof TypeError ? new Error('Could not reach the server to send the code.') : e; });
   if (p.provider === 7 && p.need === '2fa') {
-    const go = h('button', { className: 'primary', onclick: () => {
+    const go = h('button', { className: 'primary block', onclick: () => {
       go.disabled = true;
       err.textContent = '';
       waitingKey = true;
       save({ keyError: null }).then(() => chrome.runtime.sendMessage({ wardTwoStepKey: true })).catch(() => {});
     } }, 'Use security key');
-    render(...head, h('p', {}, `A small window from ${where} opens for your security key or passkey; Ward finishes the login after it.`),
-      h('div', { className: 'inline' }, go, cancel), err, switcher);
+    render(gate('Two-step login', null, who,
+      h('p', { className: 'muted' }, `A small window from ${where} opens for your security key or passkey; Ward finishes the login after it.`),
+      go, err, switcher, h('footer', {}, cancel)));
     if (p.assertion) { // back from the key window: finish with its answer (once)
       const token = p.assertion;
       go.disabled = true;
-      save({ assertion: null }).then(() => run(go, err, () => attempt({ ...p, keys }, { kind: '2fa', provider: 7, value: token })));
+      save({ assertion: null }).then(() => run(go, err, () => attempt({ ...p, keys }, { kind: '2fa', provider: 7, value: token }), 'Checking…'));
     }
     return;
   }
   const say = p.need === 'device' ? 'Ward is new to this vault. Enter the code the server just emailed you to approve it.'
     : p.provider === 1 ? `Enter the code sent to ${data?.Email || 'your email'}.`
       : p.provider === 3 ? 'Insert your YubiKey and touch it.' : 'Enter the 6-digit code from your authenticator app.';
-  const resend = p.provider === 1 && p.need === '2fa' && h('button', { type: 'button', className: 'link end', onclick: () =>
+  const resend = p.provider === 1 && p.need === '2fa' && h('button', { type: 'button', className: 'link', onclick: () =>
     run(resend, err, () => sendCode().then(() => (err.textContent = 'Sent again.'))) }, 'Send the code again');
-  render(...head, h('form', { onsubmit: (e) => (e.preventDefault(), finish(code.value.trim())) }, h('p', {}, say), field('Code', code),
-    h('div', { className: 'inline' }, btn, cancel, resend), err), switcher);
+  render(gate('Two-step login', null, who,
+    h('form', { onsubmit: (e) => (e.preventDefault(), finish(code.value.trim())) }, h('p', {}, say), field('Code', code), btn, err),
+    switcher, h('footer', {}, cancel, resend)));
   code.focus();
   if (p.provider === 1 && p.need === '2fa' && !p.emailSent) { // the server only emails the code when asked
     save({ emailSent: true }).then(sendCode).catch((e) => (err.textContent = e.message));
   }
 }
 
-// One password box for every locked vault: each vault it opens unlocks, the rest stay locked.
+// The unlock screen (SYSTEM.md "Gate"): who is locked, then the way in. With Touch ID set up it is the primary action and
+// the master password the secondary route, under "or use master password". Enter submits the password, which opens every
+// locked vault it fits (one password can open several). A wrong password keeps the field, marks it and selects it.
 function unlockView() {
   if (mode === 'save') return closeSave();
   const todo = locked();
+  const touchIds = Object.keys(st.touchUnlock?.wrapped || {});
+  const touchOn = todo.some((a) => touchIds.includes(a.id));
   const pw = h('input', { type: 'password', required: true });
-  const btn = h('button', { className: 'primary' }, 'Unlock');
+  const btn = h('button', { className: touchOn ? 'block' : 'primary block' }, 'Unlock');
   const err = h('p', { className: 'err' });
   const form = h('form', {
     onsubmit: (e) => {
@@ -495,17 +512,22 @@ function unlockView() {
         vaultView();
         if (problems) status(problems);
         refreshStale();
+      }, 'Unlocking…').then(() => {
+        if (!err.textContent) return;
+        pw.setAttribute('aria-invalid', 'true');
+        pw.select();
       });
     },
-  },
-    field(`Master password${todo.length > 1 ? ' (tried on every locked vault)' : ''}`, pw),
-    h('p', { className: 'muted' }, `Locked: ${todo.map((a) => a.label).join(', ')}`),
-    h('div', { className: 'inline' }, btn, unlocked().length && h('button', { type: 'button', onclick: vaultView }, 'Skip')), err);
-  const touchIds = Object.keys(st.touchUnlock?.wrapped || {});
-  const touchBtn = todo.some((a) => touchIds.includes(a.id))
-    && h('button', { className: 'primary touch', title: 'Opens a small window for the Touch ID prompt', onclick: () => openTouch('unlock') }, 'Unlock with Touch ID');
-  render(title('Ward'), touchBtn || '', form, h('button', { className: 'link', onclick: accountsView }, 'Vaults'));
-  pw.focus();
+    oninput: () => pw.removeAttribute('aria-invalid'),
+  }, field('Master password', pw), err, btn);
+  const touchBtn = touchOn && h('button', { className: 'primary block', title: 'Opens a small window for the Touch ID prompt', onclick: () => openTouch('unlock') }, 'Unlock with Touch ID');
+  render(gate('Ward is locked', 'Unlock to fill your logins.',
+    todo.length > 1 && h('h2', {}, 'Locked vaults · one password for all'),
+    todo.map((a) => whoRow(vaultAvatar(a), a.label, a.email)),
+    touchBtn, touchBtn && h('p', { className: 'or' }, 'or use master password'),
+    form,
+    h('footer', {}, h('button', { className: 'link', onclick: accountsView }, 'Vaults'), unlocked().length > 0 && h('button', { className: 'link', onclick: vaultView }, 'Skip'))));
+  focusOnOpen(pw);
 }
 
 function accountsView() {
@@ -513,14 +535,14 @@ function accountsView() {
   const rows = accounts.map((a, i) => {
     const label = h('input', { value: a.label, title: 'Label shown on this vault\'s items', onchange: () => update(a, { label: label.value.trim() || a.email }) });
     const remove = h('button', {
-      title: 'Log out and remove this vault from Ward',
+      className: 'danger', title: 'Log out and remove this vault from Ward',
       onclick: () => (remove.textContent === 'Sure?' ? removeAccount(a) : (remove.textContent = 'Sure?')),
     }, 'Remove');
-    return h('div', { className: 'row' },
-      h('div', { className: 'info' }, label, h('small', {}, accounts.length > 1 && vaultTag(a.id), `${a.email} · ${new URL(a.server).host}${keys[a.id] ? '' : ' · locked'}`)),
+    return h('div', { className: 'row' }, vaultAvatar(a),
+      h('div', { className: 'info' }, label, h('small', { title: `${a.email} · ${a.server}${keys[a.id] ? '' : ' · locked'}` }, `${a.email} · ${new URL(a.server).host}${keys[a.id] ? '' : ' · locked'}`)),
       h('div', { className: 'actions' },
-        h('button', { title: 'Higher autofill priority', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
-        h('button', { title: 'Lower autofill priority', disabled: i === accounts.length - 1, onclick: () => move(i, 1) }, '↓'),
+        h('button', { className: 'quiet', title: 'Higher autofill priority', ariaLabel: 'Higher autofill priority', disabled: i === 0, onclick: () => move(i, -1) }, icon('up')),
+        h('button', { className: 'quiet', title: 'Lower autofill priority', ariaLabel: 'Lower autofill priority', disabled: i === accounts.length - 1, onclick: () => move(i, 1) }, icon('down')),
         remove));
   });
   render(title('Vaults'),
@@ -769,6 +791,9 @@ const ICONS = {
   x: 'M6 6l12 12M18 6 6 18',
   sync: 'M20 11a8 8 0 0 0-14-5l-2 2M4 4v4h4M4 13a8 8 0 0 0 14 5l2-2M20 20v-4h-4',
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
+  shield: 'M12 3l7 2.8V11c0 4.6-2.9 8-7 10-4.1-2-7-5.4-7-10V5.8zM9.6 11.4h4.8v3.6H9.6zM10.6 11.4V10a1.4 1.4 0 0 1 2.8 0v1.4', // Ward's mark (the gate)
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
   gear: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1',
   person: 'M12 5a3 3 0 1 0 0 6a3 3 0 0 0 0-6M6 19a6 6 0 0 1 12 0',
   note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5',
@@ -886,11 +911,12 @@ function vaultView() {
     return h('div', { className: 'acts' }, ...out);
   };
   const itemRow = (i) => {
+    const detail = sub(i);
     const el = h('div', { className: 'item', ondblclick: () => primary(i) },
       avatar(i),
       h('div', { className: 'info' },
-        h('b', {}, i.name || '(no name)', multi && h('span', { className: 'vaultdot', title: acct(i.a)?.label, style: `background:${COLORS[rank(i.a) % COLORS.length]}` })),
-        h('small', {}, sub(i), i.reprompt ? ' · 🔒' : '')));
+        h('b', { title: i.name || '(no name)' }, i.name || '(no name)', multi && h('span', { className: 'vaultdot', title: acct(i.a)?.label, style: `background:${COLORS[rank(i.a) % COLORS.length]}` })),
+        h('small', { title: detail }, detail, i.reprompt ? ' · 🔒' : '')));
     el.addEventListener('click', () => select(keyOf(i)));
     el.addEventListener('pointerenter', () => withActions(el, i));
     el.dataset.key = keyOf(i);
@@ -979,7 +1005,8 @@ function vaultView() {
     }
     list.replaceChildren();
     drawMore();
-    if (!rows.length) list.append(h('p', { className: 'empty' }, s ? 'Nothing matches.' : 'Nothing here yet.'));
+    if (!rows.length) list.append(h('p', { className: 'empty' }, s ? 'Nothing matches.'
+      : kind ? `No ${KINDS.find(([t]) => t === kind)[1].toLowerCase()} yet.` : 'No items yet. Press + to add one.'));
     const keep = rows.find((r) => r.key === selectedKey);
     select(keep ? selectedKey : (here.length && (!kind || kind === 1) ? keyOf(here[0]) : s && rows[0] ? rows[0].key : null));
   };
@@ -1001,17 +1028,18 @@ function vaultView() {
     && !bw.forSite(vault, pageUrl, (i) => equiv.get(i.a), rank, st.used).length && vault.some((i) => typeOf(i) === 3)) kind = 3;
   kindPicked = true;
   draw();
-  focusSearch(q);
+  focusOnOpen(q);
 }
 
-// The popup opens on the search field. Chrome and Vivaldi can build the popup before its window has focus, and then a
-// focus() call is dropped: try again once the window gets focus, unless something else was focused by then.
-function focusSearch(q) {
-  q.focus();
+// The popup opens on its first field (the search, the master password, a login's email). Chrome and Vivaldi can build the
+// popup before its window has focus, and then a focus() call is dropped: try again once the window gets focus, unless
+// something else was focused by then.
+function focusOnOpen(el) {
+  el.focus();
   if (document.hasFocus?.() !== false) return;
   addEventListener('focus', () => {
     const a = document.activeElement;
-    if (q.isConnected && (!a || a === document.body || a === q)) q.focus();
+    if (el.isConnected && (!a || a === document.body || a === el)) el.focus();
   }, { once: true });
 }
 
@@ -1080,7 +1108,7 @@ function settingsView() {
       className: 'danger', title: 'Removes this vault, its tokens and its cached data from Ward',
       onclick: () => (out.textContent === 'Sure?' ? removeAccount(a).then(() => accounts.length && settingsView()) : (out.textContent = 'Sure?')),
     }, 'Log out');
-    return h('div', { className: 'row' }, h('div', { className: 'info' }, h('b', {}, a.label), h('small', {}, `${a.email} · ${new URL(a.server).host}`)), out);
+    return h('div', { className: 'row' }, vaultAvatar(a), h('div', { className: 'info' }, h('b', {}, a.label), h('small', {}, `${a.email} · ${new URL(a.server).host}`)), out);
   });
   render(title('Settings'),
     h('h2', {}, 'Account'), ...accountRows,
@@ -1120,7 +1148,7 @@ function uriEditor(list) {
   for (const [u, m] of list) add(u, m);
   if (!list.length) add();
   const el = h('div', { className: 'field' }, h('span', {}, 'URLs'), rows,
-    h('button', { type: 'button', className: 'link', onclick: () => add().focus() }, 'Add URL'));
+    h('button', { type: 'button', className: 'link', onclick: () => add().focus() }, icon('plus', 13), 'Add URL'));
   const read = () => {
     const got = [...rows.children].map((r) => r.read()).filter(([u]) => u);
     return { uris: got.map(([u]) => u), match: got.map(([, m]) => m) };
@@ -1249,7 +1277,7 @@ function fieldsEditor(list, orgHidden, t) {
   };
   (list || []).forEach((f, n) => add(f, n));
   const el = h('div', { className: 'field' }, h('span', {}, 'Custom fields'), rows,
-    h('button', { type: 'button', className: 'link', onclick: () => add().focus() }, 'Add field'));
+    h('button', { type: 'button', className: 'link', onclick: () => add().focus() }, icon('plus', 13), 'Add field'));
   // a new entry left empty is dropped
   const read = () => [...rows.children].map((r) => r.read()).filter((f) => f.type === 3 || f.keep != null || f.name.trim() || (f.type !== 2 && f.value));
   return { el, read };
@@ -1584,11 +1612,11 @@ async function touchView(kind) {
   const err = h('p', { className: 'err' });
   let caps = null;
   const report = () => JSON.stringify({ ward: chrome.runtime.getManifest().version, kind, caps, steps: lines, error: err.textContent }, null, 2);
-  const copy = h('button', { hidden: true, onclick: () => navigator.clipboard.writeText(report()).then(() => (copy.textContent = 'Copied')) }, 'Copy report');
+  const copy = h('button', { className: 'link', hidden: true, onclick: () => navigator.clipboard.writeText(report()).then(() => (copy.textContent = 'Copied')) }, 'Copy report');
   const retry = h('button', { className: 'primary', hidden: true, onclick: () => go() }, 'Try again');
   const usePassword = h('button', { hidden: true, onclick: () => (location.hash = '', location.reload()) }, 'Use password');
   render(title(kind === 'enroll' ? 'Set up Touch ID' : 'Unlock with Touch ID'), log, err,
-    h('div', { className: 'inline' }, retry, usePassword, copy, h('button', { onclick: () => window.close() }, 'Close')));
+    h('div', { className: 'inline' }, retry, usePassword, copy, h('button', { className: 'link end', onclick: () => window.close() }, 'Close')));
   const go = async () => {
     retry.hidden = copy.hidden = usePassword.hidden = true;
     err.textContent = '';

@@ -15,6 +15,13 @@ const list = [
   { id: 'ho', type: 4, name: 'Home', uris: [], identity: { firstName: 'Ann', lastName: 'Lee', city: 'Springfield', email: 'ann@example.com' }, a: 'v' },
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
 ];
+// The unlock screen's views: every vault is locked (no keys in session storage). 'locked-several' adds a second vault.
+const LOCKED = ['locked', 'locked-touch', 'locked-several', 'locked-error', 'locked-busy'];
+const locked = LOCKED.includes(view);
+// Every vault has its KDF (the unlock needs it); the busy view's is slow enough to see the wait.
+const kdf = view === 'locked-busy' ? { kdf: 0, kdfIterations: 2000000 } : { kdf: 0, kdfIterations: 600000 };
+const accounts = view === 'login' ? [] : [{ id: 'v', server: 'https://bw.example', email: 'me@example.com', label: 'Personal', lastSync: Date.now(), kdf }];
+if (view === 'locked-several') accounts.push({ id: 'w', server: 'https://vault.company.example', email: 'ann@company.example', label: 'Work', lastSync: Date.now() - 3600e3, kdf });
 const area = (data) => ({
   get: async (k) => { const keys = k == null ? Object.keys(data) : Array.isArray(k) ? k : typeof k === 'string' ? [k] : Object.keys(k); return Object.fromEntries(keys.filter((x) => x in data).map((x) => [x, data[x]])); },
   set: async (o) => Object.assign(data, o), remove: async (k) => { for (const x of [].concat(k)) delete data[x]; }, clear: async () => { for (const x in data) delete data[x]; },
@@ -36,8 +43,15 @@ const handoffs = {
   'twostep': { twostep: { server: 'https://bw.example', email: 'me@example.com', label: 'Personal', kdf: { kdf: 0, kdfIterations: 600000 },
     hash: 'aGFzaA==', key, need: '2fa', provider: 7, expires: later,
     providers: [{ id: 7, data: { challenge: 'Y2g' } }, { id: 0, data: null }, { id: 1, data: { Email: 'm*@example.com' } }] } },
+  // the same with an emailed code (emailSent: the code was already asked for, so the preview sends nothing)
+  'twostep-email': { twostep: { server: 'https://bw.example', email: 'me@example.com', label: 'Personal', kdf: { kdf: 0, kdfIterations: 600000 },
+    hash: 'aGFzaA==', key, need: '2fa', provider: 1, emailSent: true, expires: later,
+    providers: [{ id: 1, data: { Email: 'm*@example.com' } }, { id: 7, data: { challenge: 'Y2g' } }, { id: 0, data: null }] } },
 }[view] || {};
-const localData = { accounts: [{ id: 'v', server: 'https://bw.example', email: 'me@example.com', label: 'Personal', lastSync: Date.now() }],
+// Locked views: the vaults are in local storage with their (wrapped) keys, but no key is in session storage.
+const touchOn = ['locked-touch', 'locked-several', 'touch'].includes(view);
+const localData = { accounts,
+  ...(touchOn && { touchUnlock: { createdAt: Date.now() - 20 * 864e5, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) } }),
   used: { 'v:am': Date.now() - 1000, 'v:vi': Date.now() - 2000, 'v:ho': Date.now() - 3000 } };
 // Reads of local storage wait for the sample ciphers below (the item window opens one at once).
 let seeded;
@@ -63,14 +77,24 @@ window.wardPreviewSeed = async (bw) => {
     if (i.identity) raw.identity = Object.fromEntries(await Promise.all(Object.entries(i.identity).map(async ([f, v]) => [f, await e(v)])));
     localData[`v:c:${i.id}`] = raw;
   }
+  // every vault gets a user key wrapped under a key the typed password can't reproduce: a wrong password says so
+  for (const a of accounts) a.protectedKey = await e('preview-user-key');
   seeded();
+  if (view === 'locked-error' || view === 'locked-busy') { // type a wrong password and press Enter (the real submit)
+    for (let n = 0; n < 100 && !document.querySelector('#app input[type=password]'); n++) await new Promise((r) => setTimeout(r, 30));
+    const pw = document.querySelector('#app input[type=password]');
+    if (pw) (pw.value = 'not-the-password', pw.form.requestSubmit());
+    return;
+  }
   if (view !== 'item') return;
   for (let n = 0; n < 50 && !document.querySelector('.item.sel button[title^="Open"]'); n++) await new Promise((r) => setTimeout(r, 50));
   document.querySelector('.item.sel button[title^="Open"]')?.click();
 };
+// The Touch ID window waits for the system prompt, which never comes in a preview: it stays on its "waiting" state.
+if (view === 'touch') Object.defineProperty(navigator, 'credentials', { value: { get: () => new Promise(() => {}), create: () => new Promise(() => {}) } });
 window.chrome = {
-  storage: { local: { ...area(localData), get: async (k) => (await ready, area(localData).get(k)) },
-    session: area({ 'v:key': key, 'v:list': JSON.stringify(list), ...handoffs }), onChanged: { addListener() {} } },
+  storage:{ local: { ...area(localData), get: async (k) => (await ready, area(localData).get(k)) },
+    session: area({ ...(!locked && view !== 'touch' && { 'v:key': key, 'v:list': JSON.stringify(list) }), ...handoffs }), onChanged: { addListener() {} } },
   tabs: { query: async () => [{ id: 1, url: 'https://github.com/login', windowId: 1 }], get: async () => ({ id: 1, url: 'https://github.com/login', windowId: 1 }),
     sendMessage: async () => null, create: async () => ({}) },
   runtime: { sendMessage: async () => null, getManifest: () => ({ version: 'preview' }) },

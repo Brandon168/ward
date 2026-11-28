@@ -971,6 +971,8 @@ assert.ok(findButton(excludePk.app, '1 locked'), 'a locked vault can be unlocked
 // Opening the popup syncs a vault last synced over 5 minutes ago in the background; a recent one is left alone.
 const textOf = (node) => `${node?.textContent || ''} ${(node?.children || []).map(textOf).join(' ')}`;
 const findById = (node, id) => node?.id === id ? node : (node?.children || []).reduce((f, c) => f || findById(c, id), null);
+// The first form in a view (the gates wrap their form in a section, so it is not always a direct child of the view).
+const formIn = (node) => (node?.tagName === 'FORM' ? node : (node?.children || []).reduce((f, c) => f || formIn(c), null));
 for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now() - 60e3, false]]) {
   let syncCalls = 0;
   const fresh = [{ id: 'fresh-item', name: 'Login', username: 'fresh-user', password: 'p', uris: ['https://example.com'] }];
@@ -1155,7 +1157,7 @@ const reloginPopup = makePopup('', { local: { accounts: [{ ...popupAccount('acct
   api: async () => ({ ciphers: [], profile: {}, domains: {} }), decryptVault: async () => [] } });
 const relogin = async () => {
   reloginPopup.api.loginView();
-  const form = reloginPopup.app.children[1];
+  const form = formIn(reloginPopup.app);
   form.children[1].children[0].value = 'ACCT@example.com';
   form.children[2].children[0].value = 'new password';
   form.listeners.submit({ preventDefault() {} });
@@ -1186,7 +1188,7 @@ assert.equal(reloginPopup.session.data.get('acct:key'), popupKey, 'the vault ope
   };
   const tp = makePopup('', { local: { deviceId: 'dev' } }, { bw: twoStepBw });
   await tp.api.start();
-  const lf = tp.app.children[1];
+  const lf = formIn(tp.app);
   lf.children[0].children[0].value = 'https://vault.example.com';
   lf.children[1].children[0].value = 'a@example.com';
   lf.children[2].children[0].value = 'pw';
@@ -1202,7 +1204,7 @@ assert.equal(reloginPopup.session.data.get('acct:key'), popupKey, 'the vault ope
   const tp2 = makePopup('', { local: { deviceId: 'dev' }, session: { twostep: pending } }, { bw: twoStepBw });
   await tp2.api.start();
   assert.match(textOf(tp2.app), /authenticator app/);
-  const cf = tp2.app.children[2];
+  const cf = formIn(tp2.app);
   cf.children[1].children[0].value = '000000';
   cf.listeners.submit({ preventDefault() {} });
   await new Promise((r) => setTimeout(r, 10));

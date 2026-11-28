@@ -41,6 +41,10 @@
   it was last moved (0.8.1)
 - The pop-out button uses the usual square-with-arrow icon; a website's open button is now a globe (0.8.2)
 - The search field takes focus when the popup opens, even when the browser builds the popup before giving it focus (0.8.3)
+- Design pass (0.9.0): the unlock screen, sign-in, Add vault and two-step login are gates (the brand mark, one column,
+  Touch ID as the main action with the master password under "or use master password", Vaults as a footer link, a wrong
+  password marked on its field, "Unlocking…" while it runs). Windows wider than the popup fill their width and height
+  (the vault list scrolls inside a tall window); the Vaults view and the Touch ID window follow the same button rules
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover

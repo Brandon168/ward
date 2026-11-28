@@ -116,6 +116,14 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     window closes. A re-prompt login asks for the master password in the popup only, not again in the window. Reloading
     the window closes it.
 
+22. **Unlock screen and windows (0.9.0)**: lock Ward and open the popup: one vault shows as a card (initial, label,
+    email); with Touch ID set up, "Unlock with Touch ID" is the big button, and "or use master password" sits
+    under it with the password field and a plain Unlock. Type a wrong password and press Enter: the field turns red and
+    is selected, the message says "Wrong master password". While it checks, the button reads "Unlocking…". Two locked
+    vaults: both are listed, one password opens them. "Vaults" is the footer link. Resize the popup window wider and taller
+    (e.g. 500x560): the screen is centred in it; the vault list fills the height and scrolls inside it, with no second
+    scrollbar. Repeat in dark mode. Add vault (from Vaults) and a two-step login (email code) use the same layout.
+
 ### Automated two-step checks
 
 - Email: run Vaultwarden with mail going to [Mailpit](https://mailpit.axllent.org/) and pass `MAILPIT`:

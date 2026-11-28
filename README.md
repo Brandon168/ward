@@ -81,6 +81,8 @@ Loading from a specific commit means nothing changes until you pull and reload o
 - Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code.
 - Copied passwords, codes and card details are cleared from the clipboard after 30 s (setting).
 - Settings: Account (log out per vault), saving offers, copying, locking, Touch ID, appearance (follows the system).
+- Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up and the master password
+  under it; in a window wider than the popup it is centred in the window.
 
 - Logins: search, fill (popup, in-page menu under the login field, Cmd+Shift+L), copy, add, edit, delete
 - TOTP codes, passkeys (stored in Bitwarden's format, so the official apps can use them), save/update prompts
