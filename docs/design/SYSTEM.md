@@ -93,8 +93,12 @@ colour in a view. The only literal colours are the avatar palette and the vault 
   fills, a passkey row signs in to the page's own site (like Fill; no window). When Ward holds the page's passkey
   autofill request, passkey rows come first (their detail line starts with "Passkey · ") and the menu ends with one
   `.link` row, "Use device or security key", the same escape hatch as the passkey window.
+  Under a card or address field the rows are cards or identities with the popup's icon avatars (card on `#374151`,
+  person on `#0891b2`), the item's name and the list's detail line ("Visa •••• 1111 · 03/29", "Ann Lee · Austin");
+  a click fills the whole form.
   While a vault is locked and nothing can be filled, the menu has one row instead: a grey lock avatar, "Ward is
-  locked", "Unlock to fill your logins" ("Sign in to Ward" with no vault), which opens Ward.
+  locked", "Unlock to fill your logins" ("… your cards" / "… your addresses" under those fields; "Sign in to Ward"
+  with no vault), which opens Ward.
 - Feedback goes on the control that caused it (a copied button turns `--ok`), not in toasts.
 
 ## Copy

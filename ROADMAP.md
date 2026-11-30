@@ -45,6 +45,11 @@
   Touch ID as the main action with the master password under "or use master password", Vaults as a footer link, a wrong
   password marked on its field, "Unlocking…" while it runs). Windows wider than the popup fill their width and height
   (the vault list scrolls inside a tall window); the Vaults view and the Touch ID window follow the same button rules
+- Cards and addresses from the page (0.10.0): Ward's menu opens under card and address fields too (name, address, city,
+  state, ZIP, email, phone; card number, expiry, security code) and lists identities or cards, most recently used first;
+  a click fills the whole form. The right-click menu lists identities on https pages, and cards on a checkout (once a
+  card field was clicked, or inside a payment provider's frame), each with Fill and copy entries. Forms with floating
+  labels, autocomplete="off" and state dropdowns that list names (Skipify's paylink) are recognised
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover
@@ -54,8 +59,8 @@
    conflicts).
 3. Security review leftovers: M4 (server-controlled equivalent domains and match types), L2, L4, L5, M6
    (replace Never lock with Touch ID).
-4. Cards and identities: in-page menu on card/address fields; custom fields; card fill in more payment
-   providers' frames as they turn up.
+4. Cards and identities: card fill in more payment providers' frames as they turn up; Ward's in-page menu
+   inside a payment provider's small card frame (it would be cut off there, so it doesn't open; right-click covers it).
 5. Browser behaviour test in CI: headless Chromium with the extension, a local https test site and an
    egress-logging proxy that fails on any request to an unexpected host.
 6. Faster per-page code: a tiny loader that pulls in the menu only when a login field appears.

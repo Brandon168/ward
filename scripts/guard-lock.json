@@ -82,6 +82,7 @@
     "https://${rpid}",
     "https://${u}",
     "https://${value}",
+    "https://*.${d}",
     "https://api.bitwarden.${cloud[1]}",
     "https://identity.bitwarden.${cloud[1]}",
     "https://vault.bitwarden.com",

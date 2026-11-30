@@ -1,8 +1,9 @@
-// Service worker: passkey requests, the toolbar badge, the autofill shortcut, the in-page login menu and the
-// "save this login?" offer. It reads the vaults the popup has opened (session storage); writing stays in the
-// extension-owned save confirmation and passkey windows.
+// Service worker: passkey requests, the toolbar badge, the autofill shortcut, the in-page menu (logins, and cards and
+// addresses on checkout and address forms), the right-click menu and the "save this login?" offer. It reads the
+// vaults the popup has opened (session storage); writing stays in the extension-owned save confirmation and passkey
+// windows.
 import * as bw from './bw.js';
-import { fillTab, formFrameAllowed } from './autofill.js';
+import { fillTab, fillFormTab, formFrameAllowed, PAYMENT_PATTERNS } from './autofill.js';
 import { withStateLock, lockEverything, shouldAutoLock, autoLockMinutes } from './coord.js';
 import { syncOpenVault, liveHub, freshTokens, SYNC_EVERY_MIN } from './sync.js';
 import { securityKeyPrompt } from './twostep.js';
@@ -221,10 +222,32 @@ async function scheduleClipboardClear() {
 }
 chrome.alarms?.onAlarm?.addListener((a) => { if (a.name === 'ward-clipboard') clipboardWrite('').catch(() => {}); });
 
-// --- right-click menu (Ward): Ward > a login for this site > Fill / Copy username / password / one-time code -----
-// Rebuilt for the active tab; every click re-checks that the login still matches the tab's page before using it.
+// --- right-click menu (Ward): Ward > a login for this site > Fill / Copy username / password / one-time code, then
+// identities (any https page) and cards (on a tab where a card field was clicked, or inside a payment provider's
+// frame) > Fill / Copy ... Rebuilt for the active tab; every click re-checks the item before using it.
 let menuTimer;
 const refreshMenu = () => { clearTimeout(menuTimer); menuTimer = setTimeout(() => buildMenu().catch(() => {}), 250); };
+// Cards and identities that can fill, most recently used first (then by name). Reprompt items need the popup.
+const formItems = (v, type) => v.items.filter((i) => i.type === type && !i.reprompt && (type === 3 ? i.card : i.identity))
+  .sort((x, y) => (v.used[`${y.a}:${y.id}`] || 0) - (v.used[`${x.a}:${x.id}`] || 0) || String(x.name).localeCompare(String(y.name)));
+const fullName = (d) => [d.firstName, d.middleName, d.lastName].filter(Boolean).join(' ');
+const cardDetail = (c) => `${c.brand || 'Card'} •••• ${(c.number || '').replace(/\D/g, '').slice(-4) || '????'}`;
+const cardExpiry = (c) => (c.expMonth && c.expYear ? `${String(c.expMonth).padStart(2, '0')}/${String(c.expYear).slice(-2)}` : '');
+// What a row says under the item's name, as in the popup's list.
+const formDetail = (i) => (i.type === 3 ? [cardDetail(i.card), cardExpiry(i.card)] : [fullName(i.identity), i.identity.city || i.identity.email])
+  .filter(Boolean).join(' · ') || 'Identity';
+// Right-click copies: [id, title, value, secret (cleared from the clipboard after 30 s)]
+const FORM_COPIES = {
+  3: [['cnum', 'Copy card number', (c) => (c.number || '').replace(/\s+/g, ''), true], ['ccode', 'Copy security code', (c) => c.code, true],
+    ['cexp', 'Copy expiry', cardExpiry], ['cname', 'Copy name on card', (c) => c.cardholderName]],
+  4: [['iname', 'Copy name', fullName], ['iaddr', 'Copy address', (d) => [d.address1, d.address2, d.address3, d.city,
+    [d.state, d.postalCode].filter(Boolean).join(' '), d.country].filter(Boolean).join(', ')],
+  ['iemail', 'Copy email', (d) => d.email], ['iphone', 'Copy phone', (d) => d.phone]],
+};
+const formCopy = (what, i) => (FORM_COPIES[i.type] || []).find(([id]) => id === what);
+// Tabs where the in-page menu saw a card field (tab id -> the page's origin): their right-click menu lists cards.
+const cardTabs = new Map();
+const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
 async function buildMenu() {
   if (!chrome.contextMenus) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -234,9 +257,15 @@ async function buildMenu() {
   const v = await vault();
   if (!v.accounts.length || !v.open) return chrome.contextMenus.create({ id: 'ward|open', parentId: 'ward', title: v.accounts.length ? 'Unlock Ward…' : 'Open Ward…', contexts });
   const logins = http(tab?.url) ? forSite(v, tab.url).filter((i) => !i.reprompt).slice(0, 4) : [];
-  if (!logins.length) {
+  const ids = https(tab?.url) ? formItems(v, 4).slice(0, 3) : [];
+  const cards = https(tab?.url) ? formItems(v, 3).slice(0, 3) : [];
+  // cards everywhere on this tab once a card field was clicked; otherwise only inside a payment provider's frame
+  const cardsHere = cards.length && cardTabs.get(tab.id) === originOf(tab.url);
+  const only = cardsHere ? {} : { documentUrlPatterns: PAYMENT_PATTERNS };
+  if (!logins.length && !ids.length && !cardsHere) {
     chrome.contextMenus.create({ id: 'ward|none', parentId: 'ward', title: 'No logins for this site', enabled: false, contexts });
-    return chrome.contextMenus.create({ id: 'ward|open', parentId: 'ward', title: 'Open Ward…', contexts });
+    chrome.contextMenus.create({ id: 'ward|open', parentId: 'ward', title: 'Open Ward…', contexts });
+    if (!cards.length) return;
   }
   for (const i of logins) {
     const k = `${i.a}:${i.id}`, parentId = `ward|item|${k}`;
@@ -246,6 +275,18 @@ async function buildMenu() {
     if (i.password && i.viewPassword !== false) chrome.contextMenus.create({ id: `ward|pass|${k}`, parentId, title: 'Copy password', contexts });
     if (i.totp) chrome.contextMenus.create({ id: `ward|code|${k}`, parentId, title: 'Copy one-time code', contexts });
   }
+  const forms = [...ids.map((i) => [i, {}]), ...cards.map((i) => [i, only])];
+  forms.forEach(([i, o], n) => {
+    const k = `${i.a}:${i.id}`, parentId = `ward|item|${k}`;
+    if (n === 0 && logins.length) chrome.contextMenus.create({ id: 'ward|sep', parentId: 'ward', type: 'separator', contexts, ...o });
+    const detail = formDetail(i);
+    chrome.contextMenus.create({ id: parentId, parentId: 'ward', title: `${i.name}${detail ? ` — ${detail}` : ''}`.slice(0, 80), contexts, ...o });
+    chrome.contextMenus.create({ id: `ward|form|${k}`, parentId, title: 'Fill', contexts, ...o });
+    const data = i.type === 3 ? i.card : i.identity;
+    for (const [what, title, value] of FORM_COPIES[i.type]) {
+      if (value(data)) chrome.contextMenus.create({ id: `ward|${what}|${k}`, parentId, title, contexts, ...o });
+    }
+  });
 }
 chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const [, what, k] = String(info.menuItemId).split('|');
@@ -253,6 +294,20 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   if (!k || !http(tab?.url)) return;
   const v = await vault();
   const version = stateVersion;
+  if (what === 'form' || Object.values(FORM_COPIES).flat().some(([id]) => id === what)) { // a card or identity, on https only
+    const item = https(tab.url) && v.items.find((i) => `${i.a}:${i.id}` === k && (i.type === 3 || i.type === 4) && !i.reprompt);
+    if (!item) return refreshMenu();
+    if (what === 'form') {
+      const keyName = `${item.a}:key`, before = (await session.get(keyName))[keyName];
+      const guard = async () => version === stateVersion && !!before && (await session.get(keyName))[keyName] === before;
+      if (await fillFormTab(tab.id, item, guard).catch(() => 0) && version === stateVersion) await markUsed(item, version);
+      return;
+    }
+    const copy = formCopy(what, item), value = copy?.[2](item.type === 3 ? item.card : item.identity);
+    if (!value || version !== stateVersion) return;
+    if (await clipboardWrite(value) && copy[3]) scheduleClipboardClear();
+    return;
+  }
   const item = forSite(v, tab.url).find((i) => `${i.a}:${i.id}` === k && !i.reprompt); // still this site's login?
   if (!item) return refreshMenu();
   if (what === 'fill') {
@@ -507,6 +562,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender)
+    : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
+    : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
     : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit).then(() => null)
     : m?.wardClipboardClear === true && sender.id === chrome.runtime.id && !sender.tab ? scheduleClipboardClear().then(() => null)
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
@@ -581,6 +638,53 @@ async function fillFromMenu(k, sender) {
   if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
   return { username: item.username, password: item.password, code };
 }
+
+// Ward: the menu under a card or address field. inpage.js asks after a click in a field that looks like one; the
+// frame's own formfill.js (injected here) says which kind it is, so the classifier isn't loaded on every page. Rows
+// carry names and a detail line only (a card's brand and last four digits); the values go out on a click, through
+// fillFormTab, to the frames formFrameAllowed lets that kind fill.
+const frameOf = (sender) => (sender.documentId ? { tabId: sender.tab.id, documentIds: [sender.documentId] } : { tabId: sender.tab.id, frameIds: [sender.frameId] });
+async function formMenu(sender) {
+  const top = sender.tab.url;
+  if (!https(sender.url) || !https(top)) return [];
+  const allowed = (kind) => formFrameAllowed(kind, top, sender.url);
+  if (!allowed('card') && !allowed('identity')) return [];
+  let kind;
+  try {
+    const ask = () => chrome.scripting.executeScript({ target: frameOf(sender), func: () => (globalThis.wardFieldKind ? wardFieldKind() || '' : null) });
+    kind = (await ask())?.[0]?.result;
+    if (kind === null) { // first time in this frame
+      await chrome.scripting.executeScript({ target: frameOf(sender), files: ['formfill.js'] });
+      kind = (await ask())?.[0]?.result;
+    }
+  } catch { return []; }
+  if ((kind !== 'card' && kind !== 'identity') || !allowed(kind)) return [];
+  if (kind === 'card' && cardTabs.get(sender.tab.id) !== originOf(top)) {
+    cardTabs.set(sender.tab.id, originOf(top));
+    if (sender.tab.active) refreshMenu(); // the right-click menu lists cards on this tab from now on
+  }
+  const v = await vault();
+  const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
+  const out = formItems(v, kind === 'card' ? 3 : 4).slice(0, 5).map((i) => ({ k: `${i.a}:${i.id}`, form: kind, name: i.name || '(no name)', detail: formDetail(i), vault: label(i.a) }));
+  const what = kind === 'card' ? 'cards' : 'addresses';
+  if (!out.length && v.open < v.accounts.length) out.push({ k: 'locked', locked: true, what });
+  if (!v.accounts.length) out.push({ k: 'locked', locked: true, signin: true, what });
+  return out;
+}
+async function fillFormFromMenu(k, sender) {
+  if (!https(sender.url) || !https(sender.tab.url)) return 0;
+  const v = await vault();
+  const version = stateVersion;
+  const item = v.items.find((i) => `${i.a}:${i.id}` === k && (i.type === 3 || i.type === 4) && !i.reprompt);
+  if (!item || !formFrameAllowed(item.type === 3 ? 'card' : 'identity', sender.tab.url, sender.url)) return 0;
+  const keyName = `${item.a}:key`, before = (await session.get(keyName))[keyName];
+  if (!before) return 0;
+  const guard = async () => version === stateVersion && (await session.get(keyName))[keyName] === before;
+  const n = await fillFormTab(sender.tab.id, item, guard).catch(() => 0);
+  if (n && version === stateVersion) await markUsed(item, version);
+  return n;
+}
+chrome.tabs.onRemoved.addListener((tabId) => cardTabs.delete(tabId));
 
 // --- passkeys: check the request and open a Ward window for it; that window (popup.js passkeyView) answers the
 // page directly. The origin comes from Chrome (sender.origin), never from the page.

@@ -1115,7 +1115,7 @@ function settingsView() {
     h('p', { className: 'muted' }, 'Logging out removes the vault and its saved tokens from this browser. To end every session on the server too, use "Deauthorize sessions" in the web vault.'),
     h('h2', {}, 'Saving'),
     toggle('offerLogins', 'Offer to save new and changed logins', 'After you sign in with a password Ward does not have yet'),
-    toggle('offerForms', 'Offer to save cards and addresses', 'After you submit a checkout or address form with a card or address you typed. Off: Ward does not watch card or address fields at all.'),
+    toggle('offerForms', 'Offer to save cards and addresses', 'After you submit a checkout or address form with a card or address you typed. Off: Ward does not watch what you type into card or address fields (filling them from its menu still works).'),
     h('p', { className: 'muted' }, 'Never offered on these sites:'), neverList,
     h('h2', {}, 'Passkeys'),
     toggle('passkeyMenu', 'Passkey sign-in in Ward\'s menu under sign-in fields', 'When a site offers passkey sign-in on its username field, Ward\'s menu there lists your passkeys for it first, and the browser\'s own list stays out of the way ("Use device or security key" opens it). Off: the browser shows its list, on top of Ward\'s menu.'),

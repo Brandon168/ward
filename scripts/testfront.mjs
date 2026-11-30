@@ -1,6 +1,7 @@
 // Shared by scripts/bench.mjs and scripts/e2e-twostep.mjs (not shipped, not run in CI):
 // - startFront(): a local TLS front. https://vault.test proxies to a throwaway Vaultwarden (HTTP and WebSocket),
-//   https://login.test serves a plain sign-in page (and /passkey, one with passkey autofill; /popover, one that closes on a press outside). Chromium reaches them through the returned flags; every other
+//   https://login.test serves a plain sign-in page (and /passkey, one with passkey autofill; /popover, one that closes on a press outside;
+//   /checkout, a billing and card form). Chromium reaches them through the returned flags; every other
 //   host is blocked. Vaultwarden needs DOMAIN=https://vault.test for security keys (WebAuthn checks the origin).
 // - register(): a new Vaultwarden account with Ward's own crypto (registration is not part of the extension).
 import { createServer as https } from 'node:https';
@@ -59,6 +60,18 @@ addEventListener('mouseup', (e) => { const pop = document.getElementById('pop');
 <form id="pop" onsubmit="return false" style="width:300px;margin-top:8px"><input id="u" name="username" style="display:block;width:100%;padding:8px">
 <input id="p" name="password" type="password" style="display:block;width:100%;padding:8px;margin-top:8px"></form></body></html>`;
 
+// https://login.test/checkout: a billing form like Skipify's paylink: floating labels that aren't tied to their fields,
+// no names or autocomplete hints (autocomplete="off"), a state <select> that lists names with codes as values, and card
+// fields in the same page.
+const field = (label, attrs = '') => `<div class="f"><input autocomplete="off" ${attrs}><label>${label}</label></div>`;
+const CHECKOUT = `<!doctype html><html><head><meta charset="utf-8"><title>Checkout</title>
+<style>body{font:15px system-ui;padding:40px}.f{position:relative;margin:10px 0;width:320px}.f input,.f select{width:100%;padding:18px 8px 6px;box-sizing:border-box}
+.f label{position:absolute;left:9px;top:3px;font-size:11px;color:#666;pointer-events:none}</style></head>
+<body><form onsubmit="return false"><h3>Billing address</h3>${field('First name', 'id="fn"')}${field('Last name')}${field('Address')}${field('City')}
+<div class="f"><select id="st"><option value=""></option><option value="CA">California</option><option value="TX">Texas</option></select><label>State</label></div>
+${field('Zip code', 'id="zip"')}<h3>Payment</h3>${field('Card number', 'id="cn"')}${field('MM / YY', 'id="exp"')}${field('CVC', 'id="cvc"')}
+<button>Pay</button></form></body></html>`;
+
 export async function startFront({ upstream = 'http://localhost:8099', port = 8443 } = {}) {
   const work = mkdtempSync(join(homedir(), '.cache', 'ward-front-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=vault.test',
@@ -67,7 +80,7 @@ export async function startFront({ upstream = 'http://localhost:8099', port = 84
   const server = https({ key: readFileSync(join(work, 'key.pem')), cert: readFileSync(join(work, 'cert.pem')) }, (req, res) => {
     if ((req.headers.host || '').startsWith('login.test')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(req.url === '/passkey' ? PASSKEY : req.url === '/popover' ? POPOVER : SIGNIN);
+      return res.end(req.url === '/passkey' ? PASSKEY : req.url === '/popover' ? POPOVER : req.url === '/checkout' ? CHECKOUT : SIGNIN);
     }
     const p = request({ host: up.hostname, port: up.port, path: req.url, method: req.method, headers: { ...req.headers, host: up.host } }, (r) => {
       res.writeHead(r.statusCode, r.headers);

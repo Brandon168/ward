@@ -78,7 +78,9 @@ Loading from a specific commit means nothing changes until you pull and reload o
   Alt+Tab or Cmd+\`); it closes when you close it or Ward locks, and opens where you last moved it.
 - Custom fields (text, hidden such as API keys, checkbox, linked) on logins, cards, identities and notes: shown in
   the details, added, edited and removed in the edit form.
-- Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code.
+- Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code; on
+  https pages also your identities (Fill / Copy name, address, email, phone) and, on a checkout, your cards (Fill /
+  Copy number, security code, expiry, name on card).
 - Copied passwords, codes and card details are cleared from the clipboard after 30 s (setting).
 - Settings: Account (log out per vault), saving offers, copying, locking, Touch ID, appearance (follows the system).
 - Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up and the master password
@@ -103,7 +105,9 @@ Loading from a specific commit means nothing changes until you pull and reload o
 - Cards, identities and secure notes: browse, search, add, edit, copy; **Fill** puts a card or identity into a
   checkout or address form (https pages only). Cards may fill the site's own frames and known payment-provider
   frames (Stripe, Braintree, Adyen, PayPal, Square, Shopify and others); identities the site's own frames only.
-  The form filler (`formfill.js`) is injected only when you press Fill.
+  Ward's menu also opens under card and address fields (click a "First name", "Address", "Zip code" or "Card
+  number" field): it lists your identities or cards, most recently used first, and a click fills the whole form.
+  The form filler (`formfill.js`) is injected only when you press Fill or click such a field, never on every page.
 - Saving cards and addresses: after you submit a checkout or address form, Ward offers to save a card or address
   you typed that isn't in the vault yet (review window with checkboxes; the security code only if you tick it).
   Only values you typed count (a page can't plant them), https pages only, card fields from the site or known

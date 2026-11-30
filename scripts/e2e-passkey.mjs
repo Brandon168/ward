@@ -5,7 +5,8 @@
 // the site's key verifies the signature; the page aborting for its own button falls through to Ward's passkey window;
 // "Use device or security key" hands the request to the browser (a virtual authenticator here); a login popover that
 // closes on presses outside it (like southwest.com) still fills from the menu (/popover); locked, the menu has one
-// "Ward is locked" row that opens Ward. Not in CI (needs
+// "Ward is locked" row that opens Ward; a billing form like Skipify's fills an address and a card from the menu under
+// its fields (/checkout). Not in CI (needs
 // Chromium); run it after changing page.js, bridge.js, the menu in inpage.js or the passkey part of background.js:
 //   docker run -d --name ward-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true -e DOMAIN=https://vault.test \
 //     -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 vaultwarden/server:1.37.5
@@ -41,9 +42,9 @@ async function menuButtons(pg) {
     return { text: text(n).replace(/\s+/g, ' ').trim(), x: (q[0] + q[2]) / 2, y: (q[1] + q[5]) / 2 };
   }));
 }
-async function openMenu(pg) {
+async function openMenu(pg, sel = '#u') {
   await pg.eval(`document.activeElement?.blur(), document.querySelector('bwlite-menu')?.remove(), 0`);
-  await pg.clickSel('#u');
+  await pg.clickSel(sel);
   await pg.waitFor(`!!document.querySelector('bwlite-menu')`, 10000);
   await sleep(600); // the menu ignores clicks for 400 ms after it appears
   return menuButtons(pg);
@@ -61,6 +62,10 @@ try {
   const item = { totp: '', notes: '', uris: ['https://login.test/'] };
   await bw.saveCipher(s, l.userKey, null, { ...item, name: 'Login test', username: 'ben', password: '', passkey: made.passkey });
   await bw.saveCipher(s, l.userKey, null, { ...item, name: 'Login test (password)', username: 'ann', password: 'pw-ann' });
+  await bw.saveCipher(s, l.userKey, null, { type: 4, name: 'Home', notes: '', identity: { firstName: 'Ann', lastName: 'Lee',
+    address1: '1 Main St', city: 'Austin', state: 'TX', postalCode: '78701', email: 'ann@example.com' } });
+  await bw.saveCipher(s, l.userKey, null, { type: 3, name: 'Visa', notes: '', card: { cardholderName: 'Ann Lee',
+    number: '4111111111111111', expMonth: '3', expYear: '2029', code: '123' } });
 
   // Ward's popup (as a tab: headless Chromium has no toolbar): log in.
   const ext = new URL((await b.waitTarget((t) => t.type === 'service_worker' && t.url.includes('nnejaecbmnadljdpinaljbdpfcoocain'))).url).host;
@@ -138,7 +143,27 @@ try {
     'the popover kept its fields and Ward filled them');
   console.log('a popover that closes on outside presses still fills from the menu');
 
-  // 5. Locked: the menu shows one "Ward is locked" row; picking it opens Ward (the toolbar popup, or a window).
+  // 5. A billing form like Skipify's paylink (floating labels, autocomplete="off", a state <select>): the menu under
+  // "First name" lists the identity and a click fills the address; under "Card number" the card, and a click fills it.
+  const co = await b.newPage('https://login.test/checkout');
+  await co.send('DOM.enable');
+  await sleep(500);
+  rows = await openMenu(co, '#fn');
+  assert.deepEqual(rows.map((r) => r.text), ['Home Ann Lee · Austin'], `address menu: ${JSON.stringify(rows.map((r) => r.text))}`);
+  await co.click(rows[0].x, rows[0].y);
+  await co.waitFor(`document.getElementById('zip').value === '78701'`, 5000);
+  assert.deepEqual(await co.eval(`[...document.querySelectorAll('input, select')].map((i) => i.value)`),
+    ['Ann', 'Lee', '1 Main St', 'Austin', 'TX', '78701', '', '', ''], 'the address filled, the card fields left alone');
+  rows = await openMenu(co, '#cn');
+  assert.deepEqual(rows.map((r) => r.text), ['Visa Visa •••• 1111 · 03/29'], `card menu: ${JSON.stringify(rows.map((r) => r.text))}`);
+  await co.click(rows[0].x, rows[0].y);
+  await co.waitFor(`document.getElementById('cvc').value === '123'`, 5000);
+  assert.deepEqual(await co.eval(`['cn', 'exp'].map((id) => document.getElementById(id).value)`), ['4111111111111111', '03/29']);
+  console.log('address and card forms fill from the in-page menu');
+  await co.close();
+  await pop.send('Page.bringToFront');
+
+  // 6. Locked: the menu shows one "Ward is locked" row; picking it opens Ward (the toolbar popup, or a window).
   await p.eval(`document.querySelector('button[title="Lock all vaults"]').click()`);
   await sleep(500);
   await pop.goto('https://login.test/popover');
@@ -150,7 +175,7 @@ try {
   const unlockWin = await b.attach((await b.waitTarget((t) => !before.has(t.targetId) && /popup\.html$/.test(t.url), 10000)).targetId);
   console.log('locked: the menu says so and its row opens Ward');
 
-  // 6. Unlocked in the window that row opened, a click on the same (still focused) field lists the logins: no reload.
+  // 7. Unlocked in the window that row opened, a click on the same (still focused) field lists the logins: no reload.
   await unlockWin.send('Runtime.enable');
   await unlockWin.waitFor(`!!document.querySelector('input[type=password]')`);
   await unlockWin.clickSel('input[type=password]');

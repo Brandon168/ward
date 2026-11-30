@@ -1,6 +1,5 @@
-// Content script in every frame: fills logins, shows the login menu under login fields, notices submitted logins and
-// shows the "save this login?" bar (popup.html in a frame). fillTab (autofill.js) also injects it into tabs opened
-// before the extension was loaded, hence the guard.
+// Content script in every frame: fills logins, shows Ward's menu under login, card and address fields, notices submitted
+// logins, shows the save bar. fillTab (autofill.js) also injects it into tabs opened before Ward loaded, hence the guard.
 if (!globalThis.bwliteFill) {
   // To background.js. When Ward is reloaded or updated under an open page, this copy is cut off (chrome.runtime is gone
   // or sendMessage throws "Extension context invalidated"): it then answers null and stays quiet.
@@ -82,6 +81,8 @@ if (!globalThis.bwliteFill) {
       box-shadow: 0 8px 24px #0000004d, 0 1px 3px #00000033; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
     @media (prefers-color-scheme: light) { .box { --bg: #fff; --panel: #f6f7f9; --raised: #eef0f3; --fg: #14171c; --muted: #6b7280;
       --line: #e3e6ea; --accent: #2f6fec; box-shadow: 0 8px 24px #0f172a1f, 0 1px 3px #0f172a14; } }`;
+  const ICON = { lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3', card: 'M3 6h18v12H3zM3 10h18M7 15h3', // popup.js ICONS
+    person: 'M12 5a3 3 0 1 0 0 6a3 3 0 0 0 0-6M6 19a6 6 0 0 1 12 0' };
   const PALETTE = ['#2f6fec', '#e2553f', '#16a34a', '#9333ea', '#ea8a0c', '#0891b2', '#db2777', '#4b5563']; // popup.js
   const hue = (s) => PALETTE[[...String(s || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length];
   // Ward: the page never sees presses on the menu (southwest.com's login popover closes on any outside mouseup).
@@ -138,18 +139,26 @@ if (!globalThis.bwliteFill) {
       b.append(av, info);
       return b;
     };
-    // Ward: locked (or no vault): one row that opens Ward to unlock, so the field doesn't just stay silent
-    const locked = logins.find((x) => x.locked);
-    if (locked) {
-      const b = row('', '#6b7280', locked.signin ? 'Sign in to Ward' : 'Ward is locked',
-        locked.signin ? 'Sign in to fill your logins' : 'Unlock to fill your logins');
+    const iconRow = (path, colour, name, sub) => {
+      const b = row('', colour, name, sub);
       const svg = (n) => document.createElementNS('http://www.w3.org/2000/svg', n), icon = b.firstChild.appendChild(svg('svg'));
       for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
         'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) icon.setAttribute(k, v);
-      icon.appendChild(svg('path')).setAttribute('d', 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3'); // popup.js ICONS.lock
-      pick(b, { wardUnlock: true });
+      icon.appendChild(svg('path')).setAttribute('d', path);
+      return b;
+    };
+    // Ward: locked (or no vault): one row that opens Ward to unlock, so the field doesn't just stay silent
+    const locked = logins.find((x) => x.locked);
+    if (locked) {
+      pick(iconRow(ICON.lock, '#6b7280', locked.signin ? 'Sign in to Ward' : 'Ward is locked',
+        `${locked.signin ? 'Sign in' : 'Unlock'} to fill your ${locked.what || 'logins'}`), { wardUnlock: true });
     }
-    for (const l of logins.filter((x) => !x.device && !x.locked)) {
+    // Ward: cards or identities under a card or address field; a pick fills the whole form (background.js)
+    for (const l of logins.filter((x) => x.form)) {
+      const card = l.form === 'card';
+      pick(iconRow(card ? ICON.card : ICON.person, card ? '#374151' : '#0891b2', l.name, [l.detail, l.vault].filter(Boolean).join(' · ')), { wardFormFill: l.k });
+    }
+    for (const l of logins.filter((x) => !x.device && !x.locked && !x.form)) {
       const sub = [l.pk && 'Passkey', l.username || '(no username)', l.vault].filter(Boolean).join(' · ');
       // a passkey row answers the page's passkey autofill request (background.js signs); the others fill
       pick(row((l.name || '?').trim()[0]?.toUpperCase() || '?', hue(l.name), l.name || '(no name)', sub), l.pk ? { wardPasskey: l.k } : null, l.k);
@@ -172,14 +181,22 @@ if (!globalThis.bwliteFill) {
       menuWatch.observe(menu);
     } catch { menuWatch = null; }
   }
+  // Ward: maybe a card or address field (formfill.js decides). Not in a small frame (Stripe's card box): cut off there
+  const FIELDISH = /cc-|card|cv[vc]|csc|exp|\bmm\b|zip|post|addr|street|city|town|name|given|family|phone|mobile|tel|mail|state|province|region|country|apart|suite|company/i;
+  const formish = (f) => location.protocol === 'https:' && (window === top || innerHeight > 150) && (f instanceof HTMLInputElement ? /^(text|email|tel|number)$/.test(f.type) : f instanceof HTMLTextAreaElement)
+    && FIELDISH.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder} ${f.getAttribute('aria-label') || ''} ${
+      [...(f.labels || [])].map((l) => l.textContent).join(' ')} ${(f.parentElement?.textContent || '').slice(0, 80)}`);
   async function maybeShow(f) {
     if (filling || f === menuFor) return;
     closeMenu();
+    if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) || !userFocused(f)) return;
     const { user, pw } = loginFields(false);
-    if ((f !== user && f !== pw) || f.autocomplete === 'new-password' || !userFocused(f)) return;
+    let rows;
     // wardHeld (bridge.js): Ward holds this page's passkey autofill request, so ask for its passkeys too
-    const logins = await ask({ bwliteMenu: true, ...(globalThis.wardHeld && { pk: true }) });
-    if (logins?.length && document.activeElement === f && !menu) showMenu(f, logins);
+    if ((f === user || f === pw) && f.autocomplete !== 'new-password') rows = await ask({ bwliteMenu: true, ...(globalThis.wardHeld && { pk: true }) });
+    // else, or nothing to fill (a checkout's email field): cards or identities
+    if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
+    if (rows?.length && document.activeElement === f && !menu) showMenu(f, rows);
   }
   // click too: a field the page focused before this script ran (autofocus) gets no focusin when clicked
   document.addEventListener('focusin', (e) => maybeShow(e.target), true);

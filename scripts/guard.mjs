@@ -32,7 +32,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js'];
 // 262 -> 266 KB (2026-11-14): item details in a window of their own (0.8.1); Touch ID's window helper now serves both.
 // 266 -> 270 KB (2026-11-28): the gate (unlock, sign-in, two-step) and its wait labels, the window layout and the list's
 // titles (0.9.0): the screens Ward shows most, rebuilt on one component.
-const BUDGET = { pageScriptsBytes: 30_000, firstPartyJsBytes: 270_000 };
+// 270 -> 282 KB (2026-11-30): cards and identities from the page (0.10.0): the in-page menu under card and address
+// fields, identities and cards in the right-click menu, floating labels and state names in formfill.js.
+const BUDGET = { pageScriptsBytes: 30_000, firstPartyJsBytes: 282_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

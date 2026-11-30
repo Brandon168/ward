@@ -1,5 +1,6 @@
 // Fills checkout and address forms with a card or an identity (Ward). Injected on demand, only into the frames
-// autofill.js chose, when you press Fill on a card or identity in the popup; it is not loaded on every page.
+// autofill.js chose, when you press Fill on a card or identity (popup, in-page menu, right-click menu), and into a frame
+// where the in-page menu asks what kind of field was clicked; it is not loaded on every page.
 // Fields are recognised by their autocomplete token first (the standard), then by name/id/placeholder/label text.
 (() => {
   if (globalThis.wardFillForm) return;
@@ -28,11 +29,12 @@
     ['organization', /company|organi[sz]ation|business.?name|employer/],
     ['address-line2', /address.?(line)?.?2|\baddr2\b|apartment|\bapt\b|suite|\bunit\b|building|flat\b/],
     ['address-line3', /address.?(line)?.?3|\baddr3\b/],
-    ['address-line1', /address.?(line)?.?1|\baddr1\b|street|^address$|billing.?address$|shipping.?address$|\baddress\b/],
+    // zip, city, country and state before the plain address rule: "address[zip]", "billing-address-city"
     ['postal-code', /zip|postal|post.?code|postcode/],
     ['address-level2', /\bcity\b|town|locality|suburb/],
     ['country', /country|nation/],
     ['address-level1', /\bstate\b|province|region|county|prefecture/],
+    ['address-line1', /address.?(line)?.?1|\baddr1\b|street|^address$|billing.?address$|shipping.?address$|\baddress\b/],
     ['name', /full.?name|your.?name|^name$|\bname\b/],
   ];
 
@@ -40,7 +42,7 @@
   function classify({ ac = '', type = '', text = '' }, want) {
     const token = ac.toLowerCase().split(/\s+/).filter((t) => !/^(section-|shipping$|billing$|home$|work$|mobile$)/.test(t)).at(-1);
     if (token && AC.has(token)) return ok(token, want);
-    if (/^(off|on|new-password|current-password|username|one-time-code)$/.test(token || '')) return null;
+    if (/^(new-password|current-password|username|one-time-code)$/.test(token || '')) return null; // "off" falls through: sites set it to stop the browser's own autofill
     const t = text.toLowerCase();
     if (type === 'email') return ok('email', want);
     if (type === 'tel' && !/card|cc|cvc|cvv|zip|postal/.test(t)) return ok('tel', want);
@@ -51,6 +53,17 @@
   globalThis.wardClassify = classify;
   globalThis.wardValueFor = (kind, d, el = {}) => valueFor(kind, d, { getAttribute: () => '', ...el });
 
+  // A state <select> may list "TX" or "Texas": both spellings for a US state, as saved first.
+  const US = 'AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,'
+    + 'FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,'
+    + 'MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,'
+    + 'NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,PR Puerto Rico,'
+    + 'RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,'
+    + 'WV West Virginia,WI Wisconsin,WY Wyoming';
+  const usState = (s) => {
+    const t = String(s || '').trim().toLowerCase(), hit = t && US.split(',').find((e) => e.slice(0, 2).toLowerCase() === t || e.slice(3).toLowerCase() === t);
+    return hit ? [s, hit.slice(0, 2), hit.slice(3)] : s;
+  };
   const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
   // What to put in a field of this kind; an array is a list of acceptable spellings (for <select>).
   function valueFor(kind, d, el) {
@@ -78,7 +91,7 @@
       case 'address-line3': return d.address3;
       case 'street-address': return [d.address1, d.address2, d.address3].filter(Boolean).join(el.tagName === 'TEXTAREA' ? '\n' : ', ');
       case 'address-level2': return d.city;
-      case 'address-level1': return d.state;
+      case 'address-level1': return usState(d.state);
       case 'postal-code': return d.postalCode;
       case 'country': case 'country-name': return d.country;
       case 'email': return d.email;
@@ -88,10 +101,23 @@
   }
 
   const labelText = (el) => [...(el.labels || [])].map((l) => l.textContent).join(' ')
-    || el.closest?.('label')?.textContent || document.getElementById(el.getAttribute('aria-labelledby') || '')?.textContent || '';
+    || el.closest?.('label')?.textContent || document.getElementById(el.getAttribute('aria-labelledby') || '')?.textContent
+    || floatingLabel(el);
+  // A floating label that isn't tied to its field (<div><input><span>First name</span></div>): the short text of the
+  // nearest wrapper around this field and no other.
+  const floatingLabel = (el) => {
+    let box = el;
+    for (let i = 0; i < 3 && (box = box.parentElement); i++) {
+      if (box.querySelectorAll('input:not([type=hidden]), select, textarea').length > 1) return '';
+      const t = box.textContent.replace(el.textContent, '').replace(/\s+/g, ' ').trim(); // not a select's own options
+      if (t) return t.length <= 60 ? t : '';
+    }
+    return '';
+  };
   const hints = (el) => ({
     ac: el.getAttribute('autocomplete') || '', type: (el.type || '').toLowerCase(),
-    text: [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('data-testid'), labelText(el)]
+    text: [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('data-testid'), labelText(el),
+      el.tagName === 'SELECT' && el.options[0]?.value === '' && el.options[0].text] // a select's "State" placeholder option
       .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(),
   });
   const usable = (el) => {
@@ -188,6 +214,16 @@
     document.addEventListener('change', (e) => e.isTrusted && soon(), true);
     globalThis.wardOnSubmit = () => { clearTimeout(timer); draft(true); }; // called by inpage.js's submit capture
     soon();
+  };
+
+  // The focused field's kind for Ward's in-page menu (background.js asks after a click in a likely field): 'card',
+  // 'identity' or null. Card first: "Name on card" is a card field, not the identity's name.
+  globalThis.wardFieldKind = () => {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || SKIP.test(el.type || '') || !usable(el)) return null;
+    const h = hints(el);
+    if (classify(h, 'card')) return 'card';
+    return el.type !== 'password' && classify(h, 'identity') ? 'identity' : null;
   };
 
   // want: 'card' | 'identity'; d: the card or identity fields. Returns how many fields were filled.

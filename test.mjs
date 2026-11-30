@@ -320,6 +320,20 @@ console.log('touch id checks ok');
   assert.equal(I({ type: 'tel', text: 'phone' }), 'tel');
   assert.equal(I({ text: 'company Company name' }), 'organization');
   assert.equal(I({ text: 'fullName Full name' }), 'name');
+  // a billing form like Skipify's paylink: floating labels only, autocomplete="off", a state <select>
+  assert.equal(I({ ac: 'off', text: 'First name' }), 'given-name');
+  assert.equal(I({ ac: 'off', text: 'Last name' }), 'family-name');
+  assert.equal(I({ ac: 'off', text: 'Address' }), 'address-line1');
+  assert.equal(I({ ac: 'off', text: 'City' }), 'address-level2');
+  assert.equal(I({ text: 'st State' }), 'address-level1');
+  assert.equal(I({ ac: 'off', text: 'Zip code' }), 'postal-code');
+  assert.equal(C({ ac: 'off', text: 'First name' }), null, 'and none of them is a card field');
+  assert.equal(C({ ac: 'off', text: 'Card number' }), 'cc-number');
+  assert.equal(I({ text: 'address[zip]' }), 'postal-code', 'zip before the plain address rule');
+  assert.equal(I({ text: 'billing-address-city' }), 'address-level2');
+  assert.deepEqual([...ctx.wardValueFor('address-level1', { state: 'TX' })], ['TX', 'TX', 'Texas'], 'a state select may list codes or names');
+  assert.deepEqual([...ctx.wardValueFor('address-level1', { state: 'texas' })], ['texas', 'TX', 'Texas']);
+  assert.equal(ctx.wardValueFor('address-level1', { state: 'Ontario' }), 'Ontario');
   // never cross-fill: login fields and the other kind
   assert.equal(I({ ac: 'username', text: 'username' }), null, 'login fields are left alone');
   assert.equal(I({ ac: 'current-password' }), null);
@@ -708,6 +722,93 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   chrome.tabs.query = realQuery;
   await sessionStore.remove(['m:key', 'm:list']);
   await localStore.set({ accounts: [] });
+}
+{ // Ward: cards and identities from the page: the in-page menu under card/address fields, and the right-click menu
+  await localStore.set({ accounts: [{ id: 'f', server: 'https://vault.example', email: 'f@x.y', label: 'F' }], used: { 'f:i2': 5 } });
+  await sessionStore.set({ 'f:key': testSessionKey, 'f:list': JSON.stringify([
+    { id: 'i1', type: 4, name: 'Home', uris: [], identity: { firstName: 'Ann', lastName: 'Lee', address1: '1 Main St', city: 'Austin', state: 'TX', postalCode: '78701' } },
+    { id: 'i2', type: 4, name: 'Work', uris: [], identity: { firstName: 'Ann', lastName: 'Lee', email: 'ann@work.example' } },
+    { id: 'i3', type: 4, name: 'Guarded', uris: [], reprompt: true, identity: { firstName: 'G' } },
+    { id: 'c1', type: 3, name: 'Visa', uris: [], card: { brand: 'Visa', number: '4111 1111 1111 1111', expMonth: '3', expYear: '2029', code: '987' } }]) });
+  const realExec = chrome.scripting.executeScript, realQuery = chrome.tabs.query;
+  const frames = [{ frameId: 0, documentId: 'd0', result: 'https://shop.example/checkout' }, { frameId: 1, documentId: 'd1', result: 'https://js.stripe.com/v3/' },
+    { frameId: 2, documentId: 'd2', result: 'https://ads.example/' }];
+  let kinds = [], fills = [], injected = 0;
+  chrome.scripting.executeScript = async (x) => {
+    if (x.files) return (injected++, []);
+    if (x.args) return (fills.push([x.target.documentIds[0], x.args[1], x.args[2]]), [{ result: 2 }]);
+    if (x.target.allFrames) return frames;
+    return [{ result: kinds.length ? kinds.shift() : null }]; // wardFieldKind in the clicked frame (null: formfill.js not there yet)
+  };
+  const tab = { id: 31, url: 'https://shop.example/checkout', active: true };
+  const top = { tab, url: tab.url, frameId: 0, documentId: 'd0' }, stripe = { tab, url: 'https://js.stripe.com/v3/', frameId: 1, documentId: 'd1' };
+  kinds = [null, 'identity'];
+  let rows = await sendRuntime({ wardFormMenu: true }, top);
+  assert.equal(injected, 1, 'the first question in a frame injects formfill.js');
+  assert.deepEqual(rows.map((r) => [r.name, r.form, r.detail]), [['Work', 'identity', 'Ann Lee · ann@work.example'], ['Home', 'identity', 'Ann Lee · Austin']],
+    'an address field lists identities, most recently used first, never re-prompt ones');
+  assert.ok(!/1 Main|78701/.test(JSON.stringify(rows)), 'rows carry names and a detail line, not the address');
+  kinds = ['card'];
+  rows = await sendRuntime({ wardFormMenu: true }, stripe);
+  assert.deepEqual(rows.map((r) => [r.name, r.detail]), [['Visa', 'Visa •••• 1111 · 03/29']], 'a card field in a payment frame lists cards');
+  assert.ok(!/4111 1111|987/.test(JSON.stringify(rows)), 'never the number or the code');
+  kinds = ['identity'];
+  assert.deepEqual(await sendRuntime({ wardFormMenu: true }, stripe), [], 'identities never fill a payment provider\'s frame');
+  kinds = [''];
+  assert.deepEqual(await sendRuntime({ wardFormMenu: true }, top), [], 'a field that is neither: no menu');
+  kinds = ['identity'];
+  assert.deepEqual(await sendRuntime({ wardFormMenu: true }, { ...top, url: 'http://shop.example/', tab: { ...tab, url: 'http://shop.example/' } }), [], 'not on http pages');
+  // a pick fills the whole form, in the frames that kind may fill
+  assert.equal(await sendRuntime({ wardFormFill: 'f:i1' }, top), 2);
+  assert.deepEqual(fills.map(([d, k, v]) => [d, k, v.address1]), [['d0', 'identity', '1 Main St']], 'an identity fills the page\'s own site only');
+  assert.ok((await localStore.get('used')).used['f:i1'], 'and counts as used');
+  fills = [];
+  await sendRuntime({ wardFormFill: 'f:c1' }, stripe);
+  assert.deepEqual(fills.map(([d, k]) => [d, k]), [['d0', 'card'], ['d1', 'card']], 'a card also fills the payment frame, never another site\'s');
+  fills = [];
+  assert.equal(await sendRuntime({ wardFormFill: 'f:i3' }, top), 0, 're-prompt items never fill from the page');
+  assert.equal(await sendRuntime({ wardFormFill: 'f:c1' }, { ...top, url: 'https://ads.example/', frameId: 2, documentId: 'd2' }), 0, 'nor from another site\'s frame');
+  assert.equal(fills.length, 0);
+  // right-click menu: identities on https pages; cards on a tab where a card field was clicked (tab 31, above) ...
+  chrome.tabs.query = async () => [tab];
+  await localStore.set({ used: {} });
+  await new Promise((r) => setTimeout(r, 320));
+  const entry = (title) => menuItems.find((m) => m.title === title);
+  assert.ok(entry('Home — Ann Lee · Austin') && entry('Work — Ann Lee · ann@work.example'), 'the right-click menu lists identities');
+  assert.ok(entry('Visa — Visa •••• 1111 · 03/29') && !entry('Visa — Visa •••• 1111 · 03/29').documentUrlPatterns, 'and cards, on a checkout tab');
+  assert.ok(!menuItems.some((m) => /Guarded|No logins/.test(m.title || '')), 'no re-prompt items, and no "No logins" when there is something to fill');
+  assert.deepEqual(menuItems.filter((m) => m.parentId === 'ward|item|f:i1').map((m) => m.title), ['Fill', 'Copy name', 'Copy address']);
+  assert.deepEqual(menuItems.filter((m) => m.parentId === 'ward|item|f:c1').map((m) => m.title), ['Fill', 'Copy card number', 'Copy security code', 'Copy expiry']);
+  // ... elsewhere, cards only inside a payment provider's frame
+  chrome.tabs.query = async () => [{ id: 32, url: 'https://blog.example/comment', active: true }];
+  await localStore.set({ used: {} });
+  await new Promise((r) => setTimeout(r, 320));
+  assert.ok(entry('Visa — Visa •••• 1111 · 03/29').documentUrlPatterns.includes('https://*.stripe.com/*'), 'cards elsewhere: payment frames only');
+  assert.ok(!entry('Home — Ann Lee · Austin').documentUrlPatterns, 'identities on any https page');
+  chrome.tabs.query = async () => [{ id: 33, url: 'http://plain.example/', active: true }];
+  await localStore.set({ used: {} });
+  await new Promise((r) => setTimeout(r, 320));
+  assert.ok(entry('No logins for this site') && !entry('Home — Ann Lee · Austin'), 'http pages: nothing to fill');
+  const click = (id, url = tab.url) => Promise.all(menuClicks.map((fn) => fn({ menuItemId: id }, { id: 31, url })));
+  await click('ward|form|f:i1');
+  assert.deepEqual(fills.map(([d, k]) => [d, k]), [['d0', 'identity']], 'Fill from the right-click menu uses the same frame rules');
+  const a = alarmsCreated.length;
+  await click('ward|iaddr|f:i1');
+  assert.equal(offscreenMessages.at(-1)?.text, '1 Main St, Austin, TX 78701', 'Copy address: one line');
+  assert.equal(alarmsCreated.length, a, 'an address is not cleared from the clipboard');
+  await click('ward|cnum|f:c1');
+  assert.equal(offscreenMessages.at(-1)?.text, '4111111111111111');
+  assert.equal(alarmsCreated.length, a + 1, 'a card number is');
+  const n = offscreenMessages.length;
+  fills = [];
+  await click('ward|form|f:i3');
+  await click('ward|cnum|f:c1', 'http://plain.example/');
+  assert.equal(fills.length + offscreenMessages.length, n, 're-prompt items and http pages: nothing');
+  chrome.scripting.executeScript = realExec;
+  chrome.tabs.query = realQuery;
+  await sessionStore.remove(['f:key', 'f:list']);
+  await localStore.set({ accounts: [], used: {} });
+  console.log('cards and identities from the page (in-page and right-click menus) ok');
 }
 { // Ward: passkey autofill (mediation: conditional). Held when an open vault has a passkey for it; the menu lists the
   // passkeys first; a pick signs and answers that document only, once; "device", abort, lock and the setting give it back.

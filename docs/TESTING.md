@@ -70,7 +70,9 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     nothing is filled. Hover any row for its icons. Copy a password, wait 30 s, paste: empty. The code button is a pie with no
     digits; it empties as the code runs out and turns red for the last 5 s. In a long vault, scrolling to the end of
     the list (or arrowing past the last row) draws the next rows; typing in the search stays instant.
-14. **Right-click** a username or password field: Ward → your login → Fill / Copy ….
+14. **Right-click** a username or password field: Ward → your login → Fill / Copy …. On an address form, Ward also
+    lists your identities (Fill / Copy name, address, email, phone); after clicking a card field (or inside Stripe's
+    card box) your cards too. A site with nothing to fill says "No logins for this site".
 15. **Settings → Account → Log out** removes the vault (asks "Sure?" first). **Appearance** follows the system unless set.
 16. **Generator (0.5.0)**: the dice button in the toolbar → Password: change the length and sets; New gives another;
     Copy, wait 30 s, paste: empty. Passphrase: 5 words by default, separator and Capitalize apply. Username: random word,
@@ -124,6 +126,14 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     (e.g. 500x560): the screen is centred in it; the vault list fills the height and scrolls inside it, with no second
     scrollbar. Repeat in dark mode. Add vault (from Vaults) and a two-step login (email code) use the same layout.
 
+23. **Cards and addresses from the page (0.10.0)**: on a checkout or address form (e.g. a Skipify paylink:
+    "First name", "Last name", "Address", "City", a State dropdown, "Zip code"), click "First name": Ward's menu lists
+    your identities (person avatar, name, "First Last · City"). Pick one: every address field fills, the State
+    dropdown included, card fields untouched. Click "Card number": the menu lists your cards ("Visa •••• 1111 ·
+    03/29"); pick one: number, expiry and security code fill. The login menu on sign-in pages is unchanged. A
+    re-prompt identity or card is not listed (use the popup). Locked: "Ward is locked · Unlock to fill your
+    addresses". Repeat in dark mode.
+
 ### Automated two-step checks
 
 - Email: run Vaultwarden with mail going to [Mailpit](https://mailpit.axllent.org/) and pass `MAILPIT`:
@@ -139,9 +149,11 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
 - Security key: with that container (`DOMAIN=https://vault.test` matters), `node scripts/e2e-twostep.mjs` logs in through
   Ward's real popup in headless Chromium with a virtual authenticator.
 - Passkey autofill: with the same container, `node scripts/e2e-passkey.mjs` signs in on a test page from Ward's in-page
-  menu (and checks the signature), checks the page's abort and "Use device or security key" (a virtual authenticator).
+  menu (and checks the signature), checks the page's abort and "Use device or security key" (a virtual authenticator),
+  and fills an address and a card from the menu on a Skipify-like billing form.
 
 ## What's not there yet
 
-No in-page menu for card fields yet (use the popup). Touch ID covers the vaults that were open when you set it up.
+Ward's in-page menu doesn't open inside a payment provider's small card frame such as Stripe's (it would be cut off
+there): use right-click or the popup. Touch ID covers the vaults that were open when you set it up.
 See ROADMAP.md.

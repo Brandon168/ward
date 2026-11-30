@@ -27,7 +27,13 @@ export async function fillTab(tabId, item, equiv, code = null, guard = async () 
 // --- cards and identities (Ward) ---------------------------------------------------------------------------
 // Card fields often sit in a payment provider's iframe. A card may fill frames of the page's own site and of these
 // providers only; an identity only the page's own site. The top page must be https.
-export const PAYMENT_HOSTS = /(^|\.)(stripe\.com|stripecdn\.com|braintreegateway\.com|braintree-api\.com|adyen\.com|adyenpayments\.com|checkout\.com|paypal\.com|squareup\.com|squarecdn\.com|shopifycs\.com|recurly\.com|chargebee\.com|authorize\.net|worldpay\.com|globalpay\.com|cybersource\.com|spreedly\.com|bluesnap\.com|paddle\.com|mollie\.com|vgs\.io|verygoodvault\.com|basistheory\.com|clover\.com|helcim\.com)$/i;
+const PAYMENT_DOMAINS = ['stripe.com', 'stripecdn.com', 'braintreegateway.com', 'braintree-api.com', 'adyen.com', 'adyenpayments.com',
+  'checkout.com', 'paypal.com', 'squareup.com', 'squarecdn.com', 'shopifycs.com', 'recurly.com', 'chargebee.com', 'authorize.net',
+  'worldpay.com', 'globalpay.com', 'cybersource.com', 'spreedly.com', 'bluesnap.com', 'paddle.com', 'mollie.com', 'vgs.io',
+  'verygoodvault.com', 'basistheory.com', 'clover.com', 'helcim.com'];
+export const PAYMENT_HOSTS = new RegExp(`(^|\\.)(${PAYMENT_DOMAINS.join('|').replace(/\./g, '\\.')})$`, 'i');
+// The same hosts as match patterns, for right-click menu entries shown only inside a payment provider's frame.
+export const PAYMENT_PATTERNS = PAYMENT_DOMAINS.map((d) => `https://*.${d}/*`);
 
 export function formFrameAllowed(kind, topUrl, frameUrl) {
   let top, f;
