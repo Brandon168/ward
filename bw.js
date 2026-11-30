@@ -506,6 +506,16 @@ const validMatch = (m) => m === null || (Number.isInteger(m) && m >= 0 && m < MA
 let defaultMatch = 0;
 export const setDefaultMatch = (m) => (defaultMatch = DEFAULT_MATCHES.includes(m) ? m : 0);
 export const getDefaultMatch = () => defaultMatch;
+
+// Ward: Settings > Autofill > Blocked sites, host names kept in this browser. Each also covers its subdomains, as a
+// `*://*.host/*` match pattern does; anything that isn't a plain host name is ignored.
+export const blockedSites = (list) => (Array.isArray(list) ? list : []).filter((h) => typeof h === 'string' && /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(h));
+export function siteBlocked(list, url) {
+  if (!list.length) return false;
+  let host;
+  try { host = new URL(url).hostname; } catch { return false; }
+  return list.some((b) => host === b || host.endsWith(`.${b}`));
+}
 // Ward: a plain-http page only matches URIs saved with an explicit http:// scheme, or schemeless URIs for local
 // hosts (IP literals, localhost, .local/.lan/.home.arpa/.internal). Otherwise an on-path attacker could downgrade
 // or inject http://anything.bank.com and have the bank's https login offered and filled there.

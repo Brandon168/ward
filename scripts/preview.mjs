@@ -76,7 +76,7 @@ for (const [file, name, view, hash] of VIEWS) {
   console.log(`wrote preview/${file} (${Math.round(html.length / 1024)} KB)`);
 }
 
-// preview/ward-inpage.html: a sample sign-in page running the real inpage.js (the menu under login fields and the
+// preview/ward-inpage.html: a sample sign-in page running the real inpage.js and menu.js (the menu under login fields and the
 // save bar), with a fake chrome.runtime. Click the username or password field to open the menu.
 // preview/ward-inpage-passkey.html: the same page asking for passkey autofill, which Ward holds (bridge.js would set
 // wardHeld), so the menu lists the site's passkey first and ends with "Use device or security key".
@@ -115,6 +115,7 @@ const inpagePage = (passkey, locked) => `<!doctype html>
   addEventListener('load', () => listeners.forEach((f) => f({ bwliteBar: '00000000-0000-0000-0000-000000000000', what: 'login' })));
 </script>
 <script>${inline(read('inpage.js'))}</script>
+<script>${inline(read('menu.js'))}</script>
 </head>
 <body>
 <form onsubmit="return false"><label>Username<input name="username" autocomplete="username${passkey ? ' webauthn' : ''}"></label>
@@ -128,7 +129,7 @@ writeFileSync(join(root, 'preview', 'ward-inpage-passkey.html'), inpagePage(true
 writeFileSync(join(root, 'preview', 'ward-inpage-locked.html'), inpagePage(false, true));
 
 // preview/ward-inpage-address.html: a checkout page like Skipify's paylink (floating labels, a state select, card
-// fields) running the real inpage.js. Click a billing field for identities, a card field for cards; a pick fills the
+// fields) running the real inpage.js and menu.js. Click a billing field for identities, a card field for cards; a pick fills the
 // form (here the fake chrome.runtime fills it; in Ward, background.js and formfill.js do).
 const addressPage = `<!doctype html>
 <html>
@@ -165,8 +166,9 @@ const addressPage = `<!doctype html>
     onMessage: { addListener: (f) => listeners.push(f) },
   } };
 </script>
-<script>{ const location = { protocol: 'https:' }; // preview only: inpage.js offers cards and addresses on https pages
+<script>{ const location = { protocol: 'https:' }; // preview only: menu.js offers cards and addresses on https pages
 ${inline(read('inpage.js'))}
+${inline(read('menu.js'))}
 }</script>
 </head>
 <body>

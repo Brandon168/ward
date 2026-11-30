@@ -36,17 +36,6 @@
           "bridge.js"
         ],
         "run_at": "document_start"
-      },
-      {
-        "matches": [
-          "https://*/*",
-          "http://*/*"
-        ],
-        "js": [
-          "inpage.js"
-        ],
-        "run_at": "document_start",
-        "all_frames": true
       }
     ],
     "web_accessible_resources": [],
@@ -64,7 +53,8 @@
     "background.js": {
       "fetch": 1,
       "WebSocket": 1,
-      "openWindow": 2
+      "openWindow": 2,
+      "pageScripts": 2
     },
     "bw.js": {
       "fetch": 2
@@ -102,6 +92,7 @@
     "icons/48.png",
     "inpage.js",
     "manifest.json",
+    "menu.js",
     "offscreen.html",
     "offscreen.js",
     "page.js",

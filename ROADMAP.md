@@ -50,6 +50,11 @@
   a click fills the whole form. The right-click menu lists identities on https pages, and cards on a checkout (once a
   card field was clicked, or inside a payment provider's frame), each with Fill and copy entries. Forms with floating
   labels, autocomplete="off" and state dropdowns that list names (Skipify's paylink) are recognised
+- Settings > Autofill (0.11.0), after Bitwarden, 1Password, Dashlane, Chrome and Safari: switches for the menu on
+  sign-in fields and on card and address fields, the login count on the toolbar icon, the right-click menu and the
+  one-time code copied on fill (Copying), plus Blocked sites (no menu, save offers or passkey prompts; "Block <site>"
+  for the current page). The page scripts moved out of the manifest: background.js registers inpage.js (and menu.js,
+  the menu, now its own file) from the switches, so what is off costs a page nothing. No autofill on page load
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover
@@ -63,4 +68,5 @@
    inside a payment provider's small card frame (it would be cut off there, so it doesn't open; right-click covers it).
 5. Browser behaviour test in CI: headless Chromium with the extension, a local https test site and an
    egress-logging proxy that fails on any request to an unexpected host.
-6. Faster per-page code: a tiny loader that pulls in the menu only when a login field appears.
+6. Faster per-page code: a tiny loader that pulls in the menu only when a login field appears (0.11.0 already leaves
+   menu.js off pages where the menus are switched off or the site is blocked).

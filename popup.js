@@ -148,7 +148,8 @@ async function run(btn, err, fn, busy) {
 async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
-    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave', 'clearClipboard', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
+      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
   if (mode === 'pk') {
@@ -746,7 +747,7 @@ async function fill(item, confirmed) {
   if (item.reprompt && !confirmed) return repromptView(item, () => fill(item, true));
   if (typeOf(item) === 3 || typeOf(item) === 4) return fillForm(item, key);
   let code = null;
-  if (item.totp) code = (await bw.totp(item.totp).catch(() => null))?.code;
+  if (item.totp && st.copyTotp !== false) code = (await bw.totp(item.totp).catch(() => null))?.code; // Settings > Copying
   const guard = async () => {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
@@ -1043,24 +1044,42 @@ function focusOnOpen(el) {
   }, { once: true });
 }
 
-// Ward: Settings. Saving offers (logins; cards and addresses), sites never offered, locking, Touch ID.
+// Ward: Settings. Autofill (the in-page menu, badge, right-click menu, blocked sites), saving offers (logins; cards and
+// addresses), sites never offered, locking, Touch ID. Kept in this browser (chrome.storage.local), not in the vault.
 function settingsView() {
   if (mode === 'save') return closeSave();
   const toggle = (key, label, title) => {
     const box = h('input', { type: 'checkbox', checked: st[key] !== false, onchange: () => local.set({ [key]: (st[key] = box.checked) }) });
     return h('label', { className: 'check', title }, box, label);
   };
-  const neverList = h('div', { className: 'list' });
-  const drawNever = () => {
-    const hosts = Array.isArray(st.neverSave) ? st.neverSave : [];
-    neverList.replaceChildren(...(hosts.length ? hosts.map((host) => h('div', { className: 'row' }, h('div', { className: 'info' }, h('span', {}, host)),
-      h('div', { className: 'actions' }, h('button', { className: 'quiet', title: `Offer to save on ${host} again`, onclick: async () => {
-        st.neverSave = hosts.filter((x) => x !== host);
-        await local.set({ neverSave: st.neverSave });
-        drawNever();
-      } }, 'remove')))) : [h('p', { className: 'muted' }, 'None.')]));
+  // A list of host names with a remove button each: sites never offered for saving, blocked sites.
+  const siteList = (key, removeTitle) => {
+    const list = h('div', { className: 'list' });
+    const draw = () => {
+      const hosts = Array.isArray(st[key]) ? st[key] : [];
+      list.replaceChildren(...(hosts.length ? hosts.map((site) => h('div', { className: 'row' }, h('div', { className: 'info' }, h('span', {}, site)),
+        h('div', { className: 'actions' }, h('button', { className: 'quiet', title: removeTitle(site), onclick: async () => {
+          st[key] = hosts.filter((x) => x !== site);
+          await local.set({ [key]: st[key] });
+          draw();
+        } }, 'remove')))) : [h('p', { className: 'muted' }, 'None.')]));
+    };
+    draw();
+    return Object.assign(list, { draw });
   };
-  drawNever();
+  const neverList = siteList('neverSave', (site) => `Offer to save on ${site} again`);
+  const blockedList = siteList('blockedSites', (site) => `Show Ward's menu and save offers on ${site} again`);
+  // Block the page the popup was opened on, unless it already is (an entry covers its subdomains)
+  const blockable = !!host && bw.blockedSites([host]).length > 0 && !bw.siteBlocked(bw.blockedSites(st.blockedSites), pageUrl);
+  const blockHere = blockable && h('button', {
+    className: 'link', title: `No in-page menu, save offers or passkey prompts on ${host}`,
+    onclick: async () => {
+      st.blockedSites = [...new Set(bw.blockedSites(st.blockedSites).concat(host))];
+      await local.set({ blockedSites: st.blockedSites });
+      blockedList.draw();
+      blockHere.remove();
+    },
+  }, `Block ${host}`);
   const neverLock = h('input', {
     type: 'checkbox', checked: !!st.neverLock,
     onchange: async () => {
@@ -1113,6 +1132,13 @@ function settingsView() {
   render(title('Settings'),
     h('h2', {}, 'Account'), ...accountRows,
     h('p', { className: 'muted' }, 'Logging out removes the vault and its saved tokens from this browser. To end every session on the server too, use "Deauthorize sessions" in the web vault.'),
+    h('h2', {}, 'Autofill'),
+    toggle('menuLogins', 'Show Ward\'s menu on sign-in fields', 'Off: no menu under username and password fields. The toolbar icon still shows the logins for the site; fill from it, the shortcut or the right-click menu.'),
+    toggle('menuForms', 'Show Ward\'s menu on card and address fields', 'Off: no menu under checkout and address fields. Fill cards and addresses from the toolbar icon or the right-click menu.'),
+    toggle('badgeCount', 'Show the number of logins on the toolbar icon', 'How many saved logins match the page, on Ward\'s icon'),
+    toggle('contextMenu', 'Show Ward in the right-click menu', 'Fill and copy from the right-click menu in a field'),
+    h('p', { className: 'muted' }, 'Blocked sites: no in-page menu, save offers or passkey prompts. The toolbar icon still fills.'),
+    blockedList, blockHere,
     h('h2', {}, 'Saving'),
     toggle('offerLogins', 'Offer to save new and changed logins', 'After you sign in with a password Ward does not have yet'),
     toggle('offerForms', 'Offer to save cards and addresses', 'After you submit a checkout or address form with a card or address you typed. Off: Ward does not watch what you type into card or address fields (filling them from its menu still works).'),
@@ -1120,6 +1146,7 @@ function settingsView() {
     h('h2', {}, 'Passkeys'),
     toggle('passkeyMenu', 'Passkey sign-in in Ward\'s menu under sign-in fields', 'When a site offers passkey sign-in on its username field, Ward\'s menu there lists your passkeys for it first, and the browser\'s own list stays out of the way ("Use device or security key" opens it). Off: the browser shows its list, on top of Ward\'s menu.'),
     h('h2', {}, 'Copying'),
+    toggle('copyTotp', 'Copy the one-time code when filling a login', 'For logins with a TOTP secret: the current code goes on the clipboard, ready to paste at the next step'),
     toggle('clearClipboard', 'Clear copied passwords and codes after 30 s', 'Usernames and emails are left alone. The clipboard is emptied even if you copied something else since.'),
     h('h2', {}, 'Locking'),
     h('label', { className: 'check', title: 'Keeps the vault keys on this computer so the vaults stay open after a browser restart. Anyone with access to this browser profile can then open them.' }, neverLock, 'Never lock'),

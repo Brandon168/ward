@@ -134,6 +134,16 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     re-prompt identity or card is not listed (use the popup). Locked: "Ward is locked · Unlock to fill your
     addresses". Repeat in dark mode.
 
+24. **Settings → Autofill (0.11.0)**: all five switches are on (Autofill: menu on sign-in fields, on card and address
+    fields, number on the toolbar icon, right-click menu; Copying: one-time code on fill). Turn off "Show Ward's menu on
+    sign-in fields", reload a login page and click the username: no menu, the toolbar icon still shows the count and its
+    Fill works, as do Cmd+Shift+L and right-click. A passkey-autofill page shows the browser's own passkey list. Turn
+    off "card and address fields": no menu on a checkout; the popup's Fill still fills. Turn off the number: the icon
+    has no count. Turn off the right-click menu: no Ward entry. Turn off the one-time code: Fill on a login with a TOTP
+    leaves the clipboard alone. On a login page, Settings → "Block this-site.com": reload, click the username: no
+    menu, no save offer after signing in, no Ward passkey window; the toolbar icon still fills. A subdomain of a
+    blocked site is blocked too. "remove" undoes it. Repeat the Settings view in dark mode.
+
 ### Automated two-step checks
 
 - Email: run Vaultwarden with mail going to [Mailpit](https://mailpit.axllent.org/) and pass `MAILPIT`:
@@ -150,7 +160,8 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
   Ward's real popup in headless Chromium with a virtual authenticator.
 - Passkey autofill: with the same container, `node scripts/e2e-passkey.mjs` signs in on a test page from Ward's in-page
   menu (and checks the signature), checks the page's abort and "Use device or security key" (a virtual authenticator),
-  and fills an address and a card from the menu on a Skipify-like billing form.
+  and fills an address and a card from the menu on a Skipify-like billing form; a blocked site and the menus switched
+  off get no menu (it checks which page scripts Chromium has registered).
 
 ## What's not there yet
 

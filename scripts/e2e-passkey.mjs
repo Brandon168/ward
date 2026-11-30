@@ -6,8 +6,8 @@
 // "Use device or security key" hands the request to the browser (a virtual authenticator here); a login popover that
 // closes on presses outside it (like southwest.com) still fills from the menu (/popover); locked, the menu has one
 // "Ward is locked" row that opens Ward; a billing form like Skipify's fills an address and a card from the menu under
-// its fields (/checkout). Not in CI (needs
-// Chromium); run it after changing page.js, bridge.js, the menu in inpage.js or the passkey part of background.js:
+// its fields (/checkout); a blocked site, or the menus switched off in Settings > Autofill, gets no menu. Not in CI (needs
+// Chromium); run it after changing page.js, bridge.js, inpage.js, menu.js or the passkey part of background.js:
 //   docker run -d --name ward-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true -e DOMAIN=https://vault.test \
 //     -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 vaultwarden/server:1.37.5
 //   node scripts/e2e-passkey.mjs
@@ -190,6 +190,31 @@ try {
   rows = await menuButtons(pop);
   assert.ok(rows.some((r) => r.text.endsWith('ann')), `unlocked menu without a reload: ${JSON.stringify(rows.map((r) => r.text))}`);
   console.log('unlocked: the menu lists logins again without a reload');
+
+  // 8. Settings > Autofill (0.11.0): the page scripts are registered from the switches. A blocked site gets none
+  // (excludeMatches), so no menu; with both menus off only inpage.js runs on pages; switched back on, the menu returns.
+  const setLocal = (o) => unlockWin.eval(`chrome.storage.local.set(${JSON.stringify(o)}).then(() => true)`);
+  const scripts = async () => { await sleep(300); return unlockWin.eval(`chrome.scripting.getRegisteredContentScripts().then((s) => JSON.stringify(s.map((x) => [x.js, x.excludeMatches || []])))`); };
+  const noMenu = async (why) => {
+    await pop.goto('https://login.test/popover');
+    await sleep(500);
+    await pop.clickSel('#u');
+    await sleep(1500);
+    assert.equal(await pop.eval(`!!document.querySelector('bwlite-menu')`), false, why);
+  };
+  await setLocal({ blockedSites: ['login.test'] });
+  assert.equal(await scripts(), JSON.stringify([[['inpage.js', 'menu.js'], ['*://*.login.test/*']]]));
+  await noMenu('no menu on a blocked site');
+  await setLocal({ blockedSites: [], menuLogins: false, menuForms: false });
+  assert.equal(await scripts(), JSON.stringify([[['inpage.js'], []]]));
+  await noMenu('no menu with the menus turned off');
+  await setLocal({ menuLogins: true, menuForms: true });
+  assert.equal(await scripts(), JSON.stringify([[['inpage.js', 'menu.js'], []]]));
+  await pop.goto('https://login.test/popover');
+  await sleep(500);
+  rows = await openMenu(pop);
+  assert.ok(rows.some((r) => r.text.endsWith('ann')), `menu back on: ${JSON.stringify(rows.map((r) => r.text))}`);
+  console.log('Settings > Autofill: blocked sites and the menu switches decide which page scripts run');
   console.log('passkey autofill e2e ok');
 } finally {
   await b.close();

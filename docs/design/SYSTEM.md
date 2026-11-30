@@ -10,7 +10,7 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | --- | --- | --- |
 | Toolbar popup: vault list, edit, settings, vaults, unlock | `popup.js` views | `popup.css` |
 | Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details in their own window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`), `body.window` | `popup.css` |
-| In-page UI: login menu under fields, "found a login to save" bar | `inpage.js`, closed shadow roots | `THEME` in `inpage.js`, a copy of the popup's tokens |
+| In-page UI: menu under fields, "found a login to save" bar | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
 
 All of them use the same tokens, type, avatars, rows and buttons. There is no third look.
 
@@ -30,8 +30,8 @@ colour in a view. The only literal colours are the avatar palette and the vault 
 - Vault colours: `COLORS` in `popup.js`, one per vault by order.
 - Light and dark are both first-class. Check every change in both.
 
-`inpage.js` can't load `popup.css` (it renders inside the page), so it carries a copy of the colour tokens and
-`PALETTE`. `node test.mjs` fails if the copies drift ("design tokens in step").
+`inpage.js` can't load `popup.css` (it renders inside the page), so it carries a copy of the colour tokens, and
+`menu.js` a copy of `PALETTE`. `node test.mjs` fails if the copies drift ("design tokens in step").
 
 ## Components (`popup.css`)
 
@@ -99,6 +99,8 @@ colour in a view. The only literal colours are the avatar palette and the vault 
   While a vault is locked and nothing can be filled, the menu has one row instead: a grey lock avatar, "Ward is
   locked", "Unlock to fill your logins" ("… your cards" / "… your addresses" under those fields; "Sign in to Ward"
   with no vault), which opens Ward.
+- Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when
+  empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com").
 - Feedback goes on the control that caused it (a copied button turns `--ok`), not in toasts.
 
 ## Copy

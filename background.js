@@ -23,7 +23,8 @@ async function vault() {
 }
 async function build() {
   const version = stateVersion;
-  const stored = await local.get(['accounts', 'used', 'neverSave', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch']);
+  const stored = await local.get(['accounts', 'used', 'neverSave', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch',
+    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp']);
   const seen = new Set();
   const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
@@ -109,10 +110,19 @@ async function build() {
   // Ward settings: both save offers are on unless turned off in the popup's Settings
   const offerLogins = stored.offerLogins !== false, offerForms = stored.offerForms !== false;
   const passkeyMenu = stored.passkeyMenu !== false; // passkey autofill in the menu under sign-in fields
+  // Settings > Autofill (all on unless turned off): the menu under sign-in fields and under card and address fields,
+  // the login count on the toolbar icon, the right-click menu, the one-time code copied on fill; blocked sites.
+  const menuLogins = stored.menuLogins !== false, menuForms = stored.menuForms !== false, badgeCount = stored.badgeCount !== false;
+  const contextMenu = stored.contextMenu !== false, copyTotp = stored.copyTotp !== false, blockedSites = bw.blockedSites(stored.blockedSites);
   bw.setDefaultMatch(stored.defaultMatch); // match type for URLs without their own (Settings > Matching)
-  return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, items, open, equiv, rank });
+  return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp,
+    blockedSites, items, open, equiv, rank });
 }
 const forSite = (v, url) => bw.forSite(v.items, url, (i) => v.equiv.get(i.a), v.rank, v.used);
+// Blocked sites (Settings > Autofill): no menu, save offers or passkey prompts where the frame or the tab is one.
+const blockedAt = (v, ...urls) => urls.some((u) => u && bw.siteBlocked(v.blockedSites, u));
+// The one-time code a fill puts on the clipboard, unless Settings > Copying turned that off.
+const fillCode = async (v, item) => (v.copyTotp && item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null);
 const markUsed = (i, version = null) => {
   const job = usedWrite.catch(() => {}).then(async () => {
     if (version !== null && version !== stateVersion) return false;
@@ -128,7 +138,8 @@ const markUsed = (i, version = null) => {
 // --- badge: number of logins for the tab's page --------------------------------
 
 async function badge(tabId, url) {
-  const n = http(url) ? forSite(await vault(), url).length : 0;
+  const v = await vault();
+  const n = v.badgeCount && http(url) ? forSite(v, url).length : 0;
   await chrome.action.setBadgeText({ tabId, text: n ? String(n) : '' }).catch(() => {});
 }
 let redraw;
@@ -146,6 +157,32 @@ chrome.storage.onChanged.addListener((changes, area) => {
   redraw = setTimeout(async () => (await chrome.tabs.query({})).forEach((t) => badge(t.id, t.url)), 300);
 });
 chrome.action.setBadgeBackgroundColor({ color: '#555' });
+
+// --- in-page scripts (Ward) --------------------------------------------------------------------------------------
+// inpage.js (fill, save offers, the save bar) and menu.js (the menu under fields) are registered from Settings rather
+// than listed in the manifest, so a page gets only what is on, and blocked sites get neither. Where nothing is
+// registered, the popup's Fill, the shortcut and the right-click menu inject inpage.js to fill (fillTab).
+const PAGE_SCRIPTS = 'ward-page';
+let registering = Promise.resolve();
+const registerPageScripts = () => (registering = registering.then(async () => {
+  if (!chrome.scripting?.registerContentScripts) return;
+  const s = await local.get(['offerLogins', 'offerForms', 'menuLogins', 'menuForms', 'blockedSites']);
+  const menus = s.menuLogins !== false || s.menuForms !== false, offers = s.offerLogins !== false || s.offerForms !== false;
+  const js = menus ? ['inpage.js', 'menu.js'] : offers ? ['inpage.js'] : [];
+  // `*://*.host/*` (the host and its subdomains), with the stars escaped so the guard doesn't read a comment
+  const excludeMatches = bw.blockedSites(s.blockedSites).map((h) => `*://\x2a.${h}/\x2a`);
+  const [have] = await chrome.scripting.getRegisteredContentScripts({ ids: [PAGE_SCRIPTS] });
+  const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+  if (have && js.length && same(have.js, js) && same(have.excludeMatches, excludeMatches)) return;
+  if (have) await chrome.scripting.unregisterContentScripts({ ids: [PAGE_SCRIPTS] });
+  if (js.length) {
+    await chrome.scripting.registerContentScripts([{ id: PAGE_SCRIPTS, js, matches: chrome.runtime.getManifest().host_permissions, excludeMatches,
+      allFrames: true, runAt: 'document_start', persistAcrossSessions: true }]);
+  }
+}).catch((e) => console.warn('Ward could not register its page scripts', e)));
+const PAGE_SETTINGS = ['offerLogins', 'offerForms', 'menuLogins', 'menuForms', 'blockedSites'];
+chrome.storage.onChanged.addListener((changes, area) => area === 'local' && PAGE_SETTINGS.some((k) => k in changes) && registerPageScripts());
+registerPageScripts(); // every start: cheap when nothing changed, and it repairs a registration an update dropped
 
 // --- auto-lock (Ward): lock on screen lock / sleep and after the chosen minutes of system idle -----------------
 // chrome.idle wakes the service worker; the detection interval is re-applied on every start and setting change.
@@ -192,7 +229,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   const [item] = forSite(v, tab.url).filter((i) => !i.reprompt); // re-prompt logins need the master password, in the popup
   if (!item) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   if (version !== stateVersion) return;
-  const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
+  const code = await fillCode(v, item);
   if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) {
     await markUsed(item, version);
     if (code) scheduleClipboardClear(); // the page put the one-time code on the clipboard
@@ -252,9 +289,10 @@ async function buildMenu() {
   if (!chrome.contextMenus) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   await chrome.contextMenus.removeAll();
+  const v = await vault();
+  if (!v.contextMenu) return; // Settings > Autofill: no right-click menu
   const contexts = ['editable'];
   chrome.contextMenus.create({ id: 'ward', title: 'Ward', contexts });
-  const v = await vault();
   if (!v.accounts.length || !v.open) return chrome.contextMenus.create({ id: 'ward|open', parentId: 'ward', title: v.accounts.length ? 'Unlock Ward…' : 'Open Ward…', contexts });
   const logins = http(tab?.url) ? forSite(v, tab.url).filter((i) => !i.reprompt).slice(0, 4) : [];
   const ids = https(tab?.url) ? formItems(v, 4).slice(0, 3) : [];
@@ -311,7 +349,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const item = forSite(v, tab.url).find((i) => `${i.a}:${i.id}` === k && !i.reprompt); // still this site's login?
   if (!item) return refreshMenu();
   if (what === 'fill') {
-    const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
+    const code = await fillCode(v, item);
     if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) {
       await markUsed(item, version);
       if (code) scheduleClipboardClear();
@@ -328,7 +366,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
 
 // session storage pending:<tabId> -> { at, username, url, origin, offer? }: the service worker is stopped when idle,
 // often between the two steps of a two-step login
-async function submitted(tabId, url, credentials) {
+async function submitted(tabId, url, credentials, tabUrl) {
   if (!credentials || typeof credentials !== 'object') return;
   let { username, password } = credentials;
   if (!Number.isInteger(tabId) || !http(url) || typeof username !== 'string' || typeof password !== 'string') return;
@@ -341,7 +379,7 @@ async function submitted(tabId, url, credentials) {
   username ||= prev?.username || '';
   const version = stateVersion;
   const v = await vault();
-  if (version !== stateVersion || !v.open || !v.offerLogins || v.neverSave.includes(new URL(url).hostname)) return session.remove(key);
+  if (version !== stateVersion || !v.open || !v.offerLogins || v.neverSave.includes(new URL(url).hostname) || blockedAt(v, url, tabUrl)) return session.remove(key);
   const logins = forSite(v, url);
   const lower = username.toLowerCase();
   const same = username ? logins.filter((i) => i.username.toLowerCase() === lower) : logins.length === 1 ? logins : [];
@@ -390,7 +428,7 @@ async function watchFrame(sender) {
   if (watched.has(key)) return null;
   if (!formFrameAllowed('card', sender.tab.url, sender.url) && !formFrameAllowed('identity', sender.tab.url, sender.url)) return null;
   const v = await vault();
-  if (!v.open || !v.offerForms) return null; // nothing to save into, or card/address offers are off: don't even watch
+  if (!v.open || !v.offerForms || blockedAt(v, sender.url, sender.tab.url)) return null; // nothing to save into, offers off, or blocked: don't watch
   watched.add(key);
   const target = sender.documentId ? { tabId: sender.tab.id, documentIds: [sender.documentId] } : { tabId: sender.tab.id, frameIds: [sender.frameId] };
   await chrome.scripting.executeScript({ target, files: ['formfill.js'] }).catch(() => {});
@@ -425,7 +463,7 @@ async function offerDraft(tabId, tab) {
   await session.remove(key); // offered once, or dropped
   const version = stateVersion;
   const v = await vault();
-  if (version !== stateVersion || !v.open || !v.offerForms || v.neverSave.includes(new URL(d.origin).hostname)) return;
+  if (version !== stateVersion || !v.open || !v.offerForms || v.neverSave.includes(new URL(d.origin).hostname) || blockedAt(v, d.origin)) return;
   const number = (d.card.number || '').replace(/\D/g, '');
   const card = luhn(number) && !v.items.some((i) => i.type === 3 && (i.card?.number || '').replace(/\D/g, '') === number)
     ? { ...d.card, number, brand: bw.cardBrand(number) } : null;
@@ -564,7 +602,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender)
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
     : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
-    : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit).then(() => null)
+    : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit, sender.tab.url).then(() => null)
     : m?.wardClipboardClear === true && sender.id === chrome.runtime.id && !sender.tab ? scheduleClipboardClear().then(() => null)
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
       ? twoStepKey().then(() => null)
@@ -587,6 +625,10 @@ async function menu(sender, pk) {
   const v = await vault();
   const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
   const held = pk && await heldFor(sender);
+  if (!v.menuLogins || blockedAt(v, sender.url, sender.tab.url)) { // Settings > Autofill: no menu here; the browser takes a held request
+    if (held) release(held, sender.tab.id).catch(() => {});
+    return [];
+  }
   const rows = (held && v.passkeyMenu ? heldKeys(v, held) : []).slice(0, 4).map(({ i, p, n }) =>
     ({ k: `${i.a}:${i.id}:${n}`, pk: true, username: p.userName || i.username, name: i.name, vault: label(i.a) }));
   const listed = new Set(rows.map((r) => r.k.slice(0, r.k.lastIndexOf(':'))));
@@ -633,7 +675,7 @@ async function fillFromMenu(k, sender) {
   if (!await markUsed(item, version)) return null;
   const beforeCode = await session.get(`${item.a}:key`);
   if (!beforeCode[`${item.a}:key`]) return null;
-  const code = item.totp ? (await bw.totp(item.totp).catch(() => null))?.code || null : null;
+  const code = await fillCode(v, item);
   const afterCode = await session.get(`${item.a}:key`);
   if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
   return { username: item.username, password: item.password, code };
@@ -647,6 +689,8 @@ const frameOf = (sender) => (sender.documentId ? { tabId: sender.tab.id, documen
 async function formMenu(sender) {
   const top = sender.tab.url;
   if (!https(sender.url) || !https(top)) return [];
+  const v = await vault();
+  if (!v.menuForms || blockedAt(v, sender.url, top)) return []; // Settings > Autofill: no menu under card and address fields here
   const allowed = (kind) => formFrameAllowed(kind, top, sender.url);
   if (!allowed('card') && !allowed('identity')) return [];
   let kind;
@@ -663,7 +707,6 @@ async function formMenu(sender) {
     cardTabs.set(sender.tab.id, originOf(top));
     if (sender.tab.active) refreshMenu(); // the right-click menu lists cards on this tab from now on
   }
-  const v = await vault();
   const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
   const out = formItems(v, kind === 'card' ? 3 : 4).slice(0, 5).map((i) => ({ k: `${i.a}:${i.id}`, form: kind, name: i.name || '(no name)', detail: formDetail(i), vault: label(i.a) }));
   const what = kind === 'card' ? 'cards' : 'addresses';
@@ -710,6 +753,7 @@ async function relyingParty(kind, o, origin, useful) {
 async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentId }) {
   const fallback = { bwliteRes: bwliteReq, fallback: true };
   const version = stateVersion;
+  if (blockedAt(await vault(), origin)) return fallback; // a blocked site: the browser handles its passkeys
   const rpId = await relyingParty(kind, o, origin, (rp) => mayAnswer(kind, rp));
   if (!rpId || version !== stateVersion) return fallback;
   const key = crypto.randomUUID();
@@ -751,7 +795,8 @@ async function hold({ bwliteReq: id, options: o }, { origin, url, tab, documentI
   const version = stateVersion;
   const rpId = await relyingParty('get', o, origin, async (rp) => {
     const v = await vault();
-    return v.passkeyMenu && (heldKeys(v, { rpId: rp, options: o }).length > 0 || forSite(v, url).some((i) => !i.reprompt));
+    // only while the menu under sign-in fields can show the passkeys (Settings > Autofill, Passkeys; not blocked)
+    return v.passkeyMenu && v.menuLogins && !blockedAt(v, url) && (heldKeys(v, { rpId: rp, options: o }).length > 0 || forSite(v, url).some((i) => !i.reprompt));
   });
   if (!rpId || version !== stateVersion) return fallback;
   await session.set({ [`cpk:${tab.id}`]: { id, options: o, origin, rpId, documentId } });

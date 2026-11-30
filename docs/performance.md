@@ -35,6 +35,11 @@ modules (~17 ms, mostly bytes: `bw.js` and the suffix list), storage and the sta
 menu 14.3 → 14.3 ms, asleep 75.7 → 79.9 ms (within run-to-run spread; lower in the reversed runs), Fill 8.0 → 7.7 ms,
 popup list 71.5 → 70.4 ms. The menu asks for passkeys only on pages whose passkey request Ward holds.
 
+0.11.0 (Settings > Autofill; inpage.js and menu.js registered from Settings instead of the manifest) against 0.10.0,
+alternating runs with 15 rounds each (50 items) on a busy VM: warm in-page menu 17.6 / 24.5 → 16.2 / 16.7 ms, Fill
+from the menu 7.8 / 10.0 → 7.4 / 8.8 ms, asleep within run-to-run spread (72–119 ms both). With the menus off a page no
+longer runs the menu's code at all, and a blocked site gets no Ward page script besides the passkey bridge.
+
 ## What made the difference
 
 - **Matching a page against the vault** no longer parses every saved URL: base domains are worked out when the vault

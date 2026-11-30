@@ -82,7 +82,15 @@ Loading from a specific commit means nothing changes until you pull and reload o
   https pages also your identities (Fill / Copy name, address, email, phone) and, on a checkout, your cards (Fill /
   Copy number, security code, expiry, name on card).
 - Copied passwords, codes and card details are cleared from the clipboard after 30 s (setting).
-- Settings: Account (log out per vault), saving offers, copying, locking, Touch ID, appearance (follows the system).
+- Settings: Account (log out per vault), Autofill, saving offers, copying, locking, Touch ID, appearance (follows the
+  system). Settings live in each browser, so a work browser can differ from a personal one.
+- Autofill settings (0.11.0), each on unless turned off: Ward's menu on sign-in fields; on card and address fields;
+  the number of matching logins on the toolbar icon; Ward in the right-click menu; the one-time code copied when a
+  login fills (Copying). **Blocked sites** (one click on "Block this-site.com" in Settings): no in-page menu, save
+  offers or passkey prompts there or on its subdomains, while the toolbar icon, Cmd+Shift+L and the right-click menu
+  still fill. What is off costs a page nothing: Ward registers its page scripts from these settings and leaves blocked
+  sites out. There is no autofill on page load: Ward fills only when you ask, as Bitwarden does by default (it warns
+  that the option lets a compromised page take the password).
 - Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up and the master password
   under it; in a window wider than the popup it is centred in the window.
 

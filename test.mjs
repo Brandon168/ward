@@ -468,6 +468,8 @@ const makeArea = (area) => {
   };
 };
 const localStore = makeArea('local'), sessionStore = makeArea('session');
+const manifestJson = JSON.parse(await readFile(new URL('./manifest.json', import.meta.url), 'utf8'));
+const registered = new Map(); // content scripts background.js registers (Settings > Autofill)
 globalThis.chrome = {
   storage: {
     local: localStore, session: sessionStore,
@@ -481,8 +483,12 @@ globalThis.chrome = {
     onUpdated: { addListener: (fn) => tabUpdates.push(fn) }, onRemoved: { addListener: () => {} },
   },
   windows: { create: async (o) => createdWindows.push(o), update: async () => {} },
-  runtime: { id: 'ward-test', onMessage: { addListener: (fn) => runtimeListeners.push(fn) }, sendMessage: async (m) => (offscreenMessages.push(m), { ok: true }) },
-  scripting: { executeScript: async () => [] },
+  runtime: { id: 'ward-test', onMessage: { addListener: (fn) => runtimeListeners.push(fn) }, sendMessage: async (m) => (offscreenMessages.push(m), { ok: true }),
+    getManifest: () => manifestJson },
+  scripting: { executeScript: async () => [],
+    registerContentScripts: async (list) => list.forEach((x) => { if (registered.has(x.id)) throw new Error(`Duplicate script ID '${x.id}'`); registered.set(x.id, x); }),
+    getRegisteredContentScripts: async ({ ids } = {}) => [...registered.values()].filter((x) => !ids || ids.includes(x.id)),
+    unregisterContentScripts: async ({ ids } = {}) => ids.forEach((id) => registered.delete(id)) },
   contextMenus: { create: (o) => menuItems.push(o), removeAll: async () => { menuItems.length = 0; }, onClicked: { addListener: (fn) => menuClicks.push(fn) } },
   offscreen: { hasDocument: async () => false, createDocument: async () => {}, closeDocument: async () => {} },
   alarms: { create: (name, o) => alarmsCreated.push([name, o]) },
@@ -723,6 +729,82 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   await sessionStore.remove(['m:key', 'm:list']);
   await localStore.set({ accounts: [] });
 }
+{ // Ward 0.11.0: Settings > Autofill. background.js registers inpage.js and menu.js from the switches, leaving blocked
+  // sites out; the menus, the badge, the right-click menu, save offers, passkey prompts and the code copied on fill
+  // follow the switches and the blocked sites.
+  const page = 'https://menu.example/login', at = (tab, url = page) => ({ tab: { id: tab, url: page, active: true }, url, origin: new URL(url).origin, frameId: 0 });
+  await localStore.set({ accounts: [{ id: 'm', server: 'https://vault.example', email: 'm@x.y', label: 'M' }] });
+  await sessionStore.set({ 'm:key': testSessionKey, 'm:list': JSON.stringify([
+    { id: 'l1', name: 'Menu site', username: 'mia', password: 'pw-m', uris: ['https://menu.example'], totp: 'JBSWY3DPEHPK3PXP' },
+    { id: 'l2', name: 'Guarded', username: 'g', password: 'pw-g', uris: ['https://menu.example'], reprompt: true }]) });
+  const realQuery = chrome.tabs.query;
+  chrome.tabs.query = async () => [{ id: 21, url: page, active: true }];
+  const reg = () => registered.get('ward-page');
+  assert.deepEqual(reg()?.js, ['inpage.js', 'menu.js'], 'by default every page gets inpage.js and the menu');
+  assert.deepEqual([reg().matches, reg().excludeMatches, reg().allFrames, reg().runAt], [['https://*/*', 'http://*/*'], [], true, 'document_start']);
+  await localStore.set({ menuLogins: false, menuForms: false });
+  assert.deepEqual(reg()?.js, ['inpage.js'], 'both menus off: no menu code on pages, save offers still watched');
+  await localStore.set({ offerLogins: false, offerForms: false });
+  assert.equal(reg(), undefined, 'menus and save offers off: nothing runs on pages');
+  await localStore.remove(['menuLogins', 'menuForms', 'offerLogins', 'offerForms']);
+  await localStore.set({ blockedSites: ['okta.com', 'not a host', 'menu.example'] });
+  assert.deepEqual(reg()?.excludeMatches, ['*://*.okta.com/*', '*://*.menu.example/*'], 'blocked sites (and their subdomains) get no page scripts');
+  assert.ok(bw.siteBlocked(['okta.com'], 'https://acme.okta.com/app') && !bw.siteBlocked(['okta.com'], 'https://notokta.com/'), 'a blocked site covers its subdomains only');
+
+  // blocked: no menu (also for another site's frame in the tab), no save offer, passkeys go to the browser
+  assert.deepEqual(await sendRuntime({ bwliteMenu: true }, at(21)), [], 'no menu on a blocked site');
+  assert.deepEqual(await sendRuntime({ bwliteMenu: true }, at(21, 'https://other.example/frame')), [], 'nor in a frame of a blocked tab');
+  await sendRuntime({ bwliteSubmit: { username: 'neo', password: 'pw-neo' } }, at(22));
+  assert.equal((await sessionStore.get('pending:22'))['pending:22'], undefined, 'no save offer on a blocked site');
+  const pkGet = { bwliteReq: 'blk-1', kind: 'get', options: { challenge: 'AA' }, conditional: true };
+  assert.deepEqual(await sendRuntime(pkGet, at(21)), { bwliteRes: 'blk-1', fallback: true }, 'a blocked site\'s passkey autofill stays with the browser');
+  assert.deepEqual(await sendRuntime({ ...pkGet, conditional: false }, at(21)), { bwliteRes: 'blk-1', fallback: true }, 'and so does its passkey sign-in');
+  await localStore.remove('blockedSites');
+  assert.deepEqual(reg()?.excludeMatches, []);
+  assert.deepEqual((await sendRuntime({ bwliteMenu: true }, at(21))).map((r) => r.username), ['mia'], 'unblocked: the menu is back');
+  await sendRuntime({ bwliteSubmit: { username: 'neo', password: 'pw-neo' } }, at(22));
+  assert.equal((await sessionStore.get('pending:22'))['pending:22']?.offer?.kind, 'add', 'and save offers');
+  assert.equal((await sendRuntime(pkGet, at(21))).hold, true, 'and Ward holds passkey autofill for its menu');
+  await sessionStore.remove(['pending:22', 'cpk:21']);
+
+  // the menu under sign-in fields off: no rows, and passkey autofill stays with the browser
+  await localStore.set({ menuLogins: false });
+  assert.deepEqual(await sendRuntime({ bwliteMenu: true }, at(21)), [], 'menu under sign-in fields off');
+  assert.equal((await sendRuntime({ ...pkGet, bwliteReq: 'blk-2' }, at(21))).fallback, true, 'no menu to show passkeys in: the browser keeps them');
+  // the menu under card and address fields off: Ward doesn't even look at the field
+  await localStore.set({ menuForms: false });
+  const realExec = chrome.scripting.executeScript, execs = [];
+  chrome.scripting.executeScript = async (x) => (execs.push(x), []);
+  assert.deepEqual(await sendRuntime({ wardFormMenu: true }, at(31, 'https://menu.example/checkout')), [], 'menu under card and address fields off');
+  assert.equal(execs.length, 0);
+  chrome.scripting.executeScript = realExec;
+  await localStore.remove(['menuLogins', 'menuForms']);
+
+  // the badge, the right-click menu, the code on fill
+  const realBadge = chrome.action.setBadgeText, badges = [];
+  chrome.action.setBadgeText = async (o) => badges.push(o.text);
+  const loaded = async () => { for (const fn of tabUpdates) await fn(21, { status: 'complete' }, { id: 21, url: page, status: 'complete' }); await new Promise((r) => setTimeout(r, 20)); };
+  await loaded();
+  assert.equal(badges.at(-1), '2', 'the badge counts this site\'s logins');
+  await localStore.set({ badgeCount: false });
+  await loaded();
+  assert.equal(badges.at(-1), '', 'badge count off');
+  chrome.action.setBadgeText = realBadge;
+  await localStore.set({ contextMenu: false });
+  await new Promise((r) => setTimeout(r, 320));
+  assert.equal(menuItems.length, 0, 'right-click menu off');
+  assert.match((await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21))).code, /^\d{6}$/, 'a fill copies the one-time code');
+  await localStore.set({ copyTotp: false });
+  assert.equal((await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21))).code, null, 'unless that is turned off');
+  await localStore.remove(['badgeCount', 'contextMenu', 'copyTotp']);
+  await new Promise((r) => setTimeout(r, 320));
+  assert.ok(menuItems.length > 0, 'right-click menu back on');
+  chrome.tabs.query = realQuery;
+  await sessionStore.remove(['m:key', 'm:list']);
+  await localStore.set({ accounts: [] });
+}
+console.log('autofill settings ok');
+
 { // Ward: cards and identities from the page: the in-page menu under card/address fields, and the right-click menu
   await localStore.set({ accounts: [{ id: 'f', server: 'https://vault.example', email: 'f@x.y', label: 'F' }], used: { 'f:i2': 5 } });
   await sessionStore.set({ 'f:key': testSessionKey, 'f:list': JSON.stringify([
@@ -1227,9 +1309,23 @@ assert.equal(expirySave.app.children.length, 0, 'expired save UI is cleared');
     session: { 'set:key': popupKey, 'set:list': JSON.stringify(popupList('set')) } });
   await sp.api.start();
   sp.api.settingsView();
-  const boxes = (node) => (node?.tagName === 'INPUT' && node.type === 'checkbox' ? [node] : []).concat(...(node?.children || []).map(boxes));
-  const [logins, forms] = boxes(sp.app);
+  const find = (pred) => (function walk(n) { return pred(n) ? n : (n?.children || []).reduce((f, c) => f || walk(c), null); })(sp.app);
+  const box = (text) => find((n) => n?.tagName === 'LABEL' && textOf(n).includes(text))?.children.find((c) => c.tagName === 'INPUT');
+  const [logins, forms] = [box('Offer to save new and changed logins'), box('Offer to save cards and addresses')];
   assert.deepEqual([logins.checked, forms.checked], [true, true], 'both offers are on by default');
+  const autofill = ['Show Ward\'s menu on sign-in fields', 'Show Ward\'s menu on card and address fields', 'Show the number of logins on the toolbar icon',
+    'Show Ward in the right-click menu', 'Copy the one-time code when filling a login'].map(box);
+  assert.ok(autofill.every((b) => b?.checked === true), 'Settings > Autofill: every switch is on by default');
+  autofill[0].checked = false;
+  await autofill[0].listeners.change();
+  assert.equal((await sp.local.get('menuLogins')).menuLogins, false);
+  // Block the popup's page (example.com, makePopup's tab)
+  const block = find((n) => n?.tagName === 'BUTTON' && n.textContent === 'Block example.com');
+  await block.onclick();
+  assert.deepEqual([...(await sp.local.get('blockedSites')).blockedSites], ['example.com'], 'Block adds the page\'s host');
+  assert.match(textOf(sp.app), /example\.com/);
+  await find((n) => n?.title === 'Show Ward\'s menu and save offers on example.com again').onclick();
+  assert.deepEqual([...(await sp.local.get('blockedSites')).blockedSites], [], 'and remove takes it off');
   forms.checked = false;
   await forms.listeners.change();
   assert.equal((await sp.local.get('offerForms')).offerForms, false);
@@ -1396,7 +1492,7 @@ for (const pw of ['wrong', 'right']) {
   // Settings: clearing off means no clear request
   up.api.settingsView();
   const boxes = (node) => (node?.tagName === 'INPUT' && node.type === 'checkbox' ? [node] : []).concat(...(node?.children || []).map(boxes));
-  const clearBox = boxes(up.app)[3]; // after the two save offers and passkey autofill
+  const clearBox = boxes(up.app)[8]; // after Autofill (4), the two save offers, passkey autofill and copying the code on fill
   clearBox.checked = false;
   await clearBox.listeners.change();
   assert.equal((await up.local.get('clearClipboard')).clearClipboard, false);
@@ -1409,6 +1505,7 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
 {
   const css = await readFile(new URL('./popup.css', import.meta.url), 'utf8');
   const inpage = await readFile(new URL('./inpage.js', import.meta.url), 'utf8');
+  const menuJs = await readFile(new URL('./menu.js', import.meta.url), 'utf8');
   const popupJs = await readFile(new URL('./popup.js', import.meta.url), 'utf8');
   const vars = (block) => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]));
   const dark = vars(css.match(/:root \{([^}]*)\}/)[1]), light = { ...dark, ...vars(css.match(/:root\[data-theme="light"\] \{([^}]*)\}/)[1]) };
@@ -1420,7 +1517,7 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
     assert.equal(pageLight[k], light[k], `inpage.js --${k} (light) matches popup.css`);
   }
   const palette = (src) => src.match(/const PALETTE = (\[[^\]]*\])/)[1].replace(/'/g, '"');
-  assert.deepEqual(JSON.parse(palette(inpage)), JSON.parse(palette(popupJs)), 'inpage.js avatar palette matches popup.js');
+  assert.deepEqual(JSON.parse(palette(menuJs)), JSON.parse(palette(popupJs)), 'menu.js avatar palette matches popup.js');
 }
 console.log('design tokens in step ok');
 // page.js: the credential it hands the page takes the toJSON that @github/webauthn-json assigns (in strict mode).
@@ -1513,7 +1610,7 @@ console.log('design tokens in step ok');
   assert.equal(posted.at(-1).wardCondEnd, silent, 'and Ward drops it');
   console.log('page passkey autofill checks ok');
 }
-const inpageSource = await readFile('./inpage.js', 'utf8');
+const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await readFile('./menu.js', 'utf8');
 { // a click on a page with no password field and no single username-like field (Google's OAuth consent page) used to
   // throw in capture(): loginFields gave user = false and `false?.value.trim()` failed
   const on = {}, sent = [];
@@ -1553,12 +1650,15 @@ const inpageSource = await readFile('./inpage.js', 'utf8');
 }
 assert.equal(inpageSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
 assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');
-assert.match(inpageSource, /const verdict = genuine\(e\);\s*if \(verdict === 'wait'\) return;\s*if \(verdict !== 'ok'\) return closeMenu\(\);/, 'a menu click fills only when it is genuine');
-assert.match(inpageSource, /menuGuard\.observe\(menu, \{ attributes: true \}\)/, 'the page cannot move or restyle the menu');
+assert.equal(menuSource.includes('attachShadow({ mode: \'closed\' })'), true, 'usernames in the menu stay in a closed shadow root');
+assert.ok(!/bwliteMenu|wardFormMenu|bwlite-menu/.test(inpageSource), 'the menu lives in menu.js only, so a page with it turned off runs none of it');
+assert.ok(!(manifestJson.content_scripts || []).some((c) => c.js.includes('inpage.js') || c.js.includes('menu.js')), 'inpage.js and menu.js are registered from Settings, not the manifest');
+assert.match(menuSource, /const verdict = genuine\(e\);\s*if \(verdict === 'wait'\) return;\s*if \(verdict !== 'ok'\) return closeMenu\(\);/, 'a menu click fills only when it is genuine');
+assert.match(menuSource, /menuGuard\.observe\(menu, \{ attributes: true \}\)/, 'the page cannot move or restyle the menu');
 assert.match(inpageSource, /typed\.get\(i\) === i\.value/, 'only typed passwords are offered for saving');
-assert.match(inpageSource, /const genuine = \(e\) => \{\s*if \(!e\.isTrusted[^\n]*\n[\s\S]*?elementFromPoint/, 'genuine: trusted click on the menu itself');
-assert.match(inpageSource, /trackVisibility: true/, 'genuine: IntersectionObserver v2 occlusion check');
-assert.match(inpageSource, /!userFocused\(f\)\) return;/, 'the menu opens only after real user focus');
+assert.match(menuSource, /const genuine = \(e\) => \{\s*if \(!e\.isTrusted[^\n]*\n[\s\S]*?elementFromPoint/, 'genuine: trusted click on the menu itself');
+assert.match(menuSource, /trackVisibility: true/, 'genuine: IntersectionObserver v2 occlusion check');
+assert.match(menuSource, /!userFocused\(f\)\) return;/, 'the menu opens only after real user focus');
 assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActive\) return;/, 'save capture needs user activation');
 
 { // Generator: sets, lengths, uniform picks, passphrases from the EFF list, usernames

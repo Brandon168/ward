@@ -18,10 +18,12 @@ const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
 const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
-  'page.js', 'inpage.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
+  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
-// Scripts injected into web pages: they run on every site, so they get the tightest budget.
-const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js'];
+// Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are
+// registered by background.js from Settings (registerContentScripts, pinned below as pageScripts); with every
+// Autofill and Saving switch on, a page gets all four.
+const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // pageScriptsBytes is what every page pays and stays strict. firstPartyJsBytes is a sanity cap: popup.js parses in
 // ~1.4 ms (measured 2026-11-06), so the popup is not split; raise this only with a reason in the commit.
 // 230 -> 240 KB (2026-11-07): two-step login, the generator and the speed work (chunked list, caches, fast paths).
@@ -34,7 +36,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js'];
 // titles (0.9.0): the screens Ward shows most, rebuilt on one component.
 // 270 -> 282 KB (2026-11-30): cards and identities from the page (0.10.0): the in-page menu under card and address
 // fields, identities and cards in the right-click menu, floating labels and state names in formfill.js.
-const BUDGET = { pageScriptsBytes: 30_000, firstPartyJsBytes: 282_000 };
+// pageScriptsBytes 30,000 -> 31,000 (2026-11-30): the menu moved out of inpage.js into menu.js (0.11.0), so a page
+// with the menu turned off, or a blocked site, pays 12 KB less; the hand-over between the two files costs ~600 bytes.
+// 282 -> 288 KB (2026-11-30): Settings > Autofill (0.11.0): the switches, blocked sites, registering the page scripts.
+const BUDGET = { pageScriptsBytes: 31_000, firstPartyJsBytes: 288_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
@@ -57,6 +62,7 @@ const NETWORK = {
   openWindow: /\bwindow\.open\s*\(|chrome\.(tabs|windows)\.create\s*\(/g,
   nativeMessaging: /\bconnectNative\b|\bsendNativeMessage\b/g,
   externalMessaging: /\bonMessageExternal\b|\bonConnectExternal\b/g,
+  pageScripts: /\b(register|update)ContentScripts\b/g, // scripts registered on web pages outside the manifest
 };
 // Never allowed in first-party code.
 const FORBIDDEN = {
