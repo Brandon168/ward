@@ -268,7 +268,8 @@ export async function decryptVault(sync, userKey, prev, full) {
       const [name, notes, username, password, totp, ...uris] = await Promise.all(
         [c.name, c.notes, l.username, l.password, l.totp, ...(l.uris || []).map((u) => u.uri)].map((x) => decStr(x, key)));
       const passkeys = l.fido2Credentials?.length ? await Promise.all(l.fido2Credentials.map(async (f) =>
-        Object.fromEntries(await Promise.all(PASSKEY_FIELDS.map(async (k) => [k, await decStr(f[k], key)]))))) : undefined;
+        ({ ...Object.fromEntries(await Promise.all(PASSKEY_FIELDS.map(async (k) => [k, await decStr(f[k], key)]))),
+          creationDate: typeof f.creationDate === 'string' ? f.creationDate : undefined }))) : undefined; // plain text in the cipher; the details show it
       const m = l.uris?.some((u) => u.match != null) ? l.uris.map((u) => u.match) : undefined; // per-URI match type, when any is set
       return withDomains({ id: c.id, rev: c.revisionDate, raw: c, key, name, notes, username, password, totp, uris, m, passkeys,
         fields: full ? await decFields(c, key) : undefined, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }); // undefined keeps the cached JSON small

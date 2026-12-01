@@ -2,7 +2,8 @@
 // End to end: passkey autofill (0.7.0) through Ward's real popup, service worker and in-page menu in headless Chromium.
 // The vault holds a passkey for login.test; https://login.test/passkey (scripts/testfront.mjs) asks for passkey
 // autofill on its username field. Checks: Ward's menu lists the passkey first, a click signs in without a window and
-// the site's key verifies the signature; the page aborting for its own button falls through to Ward's passkey window;
+// the site's key verifies the signature; the page aborting for its own button gets Ward's passkey pill, whose "Use
+// passkey" signs in and whose Esc hands the request to the browser, and a page that tampers with it gets the window;
 // "Use device or security key" hands the request to the browser (a virtual authenticator here); a login popover that
 // closes on presses outside it (like southwest.com) still fills from the menu (/popover); locked, the menu has one
 // "Ward is locked" row that opens Ward; a billing form like Skipify's fills an address and a card from the menu under
@@ -27,12 +28,12 @@ const b = await launch({ extensions: [root], args: front.args });
 const b64 = (s) => Buffer.from(s, 'base64');
 
 // Ward's menu sits in a closed shadow root; DevTools can still see it (pierce), and clicks go in as real input.
-async function menuButtons(pg) {
+async function menuButtons(pg, tag = 'BWLITE-MENU') {
   const { root: doc } = await pg.send('DOM.getDocument', { depth: -1, pierce: true });
   const found = [];
   const text = (n) => (n.nodeType === 3 ? n.nodeValue : (n.children || []).map(text).join(' '));
   const walk = (n, inMenu) => {
-    inMenu ||= n.nodeName === 'BWLITE-MENU';
+    inMenu ||= n.nodeName === tag;
     if (inMenu && n.nodeName === 'BUTTON') found.push(n);
     for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, inMenu);
   };
@@ -48,6 +49,12 @@ async function openMenu(pg, sel = '#u') {
   await pg.waitFor(`!!document.querySelector('bwlite-menu')`, 10000);
   await sleep(600); // the menu ignores clicks for 400 ms after it appears
   return menuButtons(pg);
+}
+// Ward's passkey pill (pill.js) at the top of the page, once it takes clicks (400 ms after it appears)
+async function pillButtons(pg) {
+  await pg.waitFor(`!!document.querySelector('ward-pill')`, 10000);
+  await sleep(600);
+  return menuButtons(pg, 'WARD-PILL');
 }
 const pkWindows = async () => (await b.targets()).filter((t) => t.url.includes('popup.html#pk='));
 
@@ -99,20 +106,39 @@ try {
   console.log('passkey autofill signs in from the menu');
 
   // 2. The site aborts autofill for its own button: the request ends, the menu goes back to passwords only, and the
-  // button's (modal) request opens Ward's passkey window as before.
+  // button's (modal) request shows Ward's pill at the top of the page (no window); "Use passkey" there signs in.
   await pg.eval('log.length = 0, restart(), 0');
   await sleep(300);
   await pg.clickSel('#modal');
   await pg.waitFor(`log.some((x) => x.how === 'autofill' && x.error === 'AbortError')`, 5000);
+  let pill = await pillButtons(pg);
+  assert.deepEqual(pill.map((r) => r.text), ['Use passkey', ''], `pill buttons: ${JSON.stringify(pill.map((r) => r.text))}`);
+  assert.equal((await pkWindows()).length, 0, 'no Ward window while the pill shows');
+  await pg.click(pill[0].x, pill[0].y);
+  const modal = (await pg.waitFor(`log.some((x) => x.how === 'modal') && log`, 10000)).find((x) => x.how === 'modal');
+  assert.equal(modal.user, 'user-ben', `the pill signed in: ${JSON.stringify(modal)}`);
+  assert.deepEqual([modal.client.type, modal.client.origin], ['webauthn.get', 'https://login.test']);
+  const signedModal = Buffer.concat([b64(modal.signed.auth), nodeCrypto.createHash('sha256').update(b64(modal.signed.data)).digest()]);
+  assert.ok(nodeCrypto.verify('sha256', signedModal, { key: Buffer.from(made.result.response.publicKey, 'base64url'), format: 'der', type: 'spki' }, b64(modal.signed.sig)),
+    'the site verifies the pill\'s signature');
+  assert.equal(await pg.eval(`!!document.querySelector('ward-pill')`), false, 'the pill is gone');
+  console.log('abort ends autofill; the modal request shows the pill and one click signs in');
+  rows = await openMenu(pg);
+  assert.deepEqual(rows.map((r) => r.text), ['L Login test ben', 'L Login test (password) ann'], 'no passkey rows once the site aborted');
+
+  // 2b. A page that restyles the pill gets Ward's passkey window instead; Cancel there ends the request.
+  await pg.eval('log.length = 0, restart(), 0');
+  await sleep(300);
+  await pg.eval('document.activeElement?.blur(), 0'); // closes the menu, which covers the button
+  await pg.clickSel('#modal');
+  await pillButtons(pg);
+  await pg.eval(`document.querySelector('ward-pill').style.opacity = '0.01', 0`);
   const win = await b.attach((await b.waitTarget((t) => t.url.includes('popup.html#pk='), 10000)).targetId);
   await win.send('Runtime.enable');
   await win.waitFor(`document.body.innerText.includes('Sign in to login.test')`);
-  console.log('abort ends autofill; the modal request opens Ward\'s window');
   await win.eval(`[...document.querySelectorAll('button')].find((x) => x.textContent === 'Cancel').click()`).catch(() => {});
   await pg.waitFor(`log.some((x) => x.how === 'modal' && x.error === 'NotAllowedError')`, 10000);
-  rows = await openMenu(pg);
-  assert.deepEqual(rows.map((r) => r.text), ['L Login test ben', 'L Login test (password) ann'], 'no passkey rows once the site aborted');
-  console.log('Cancel in the window ends it; the menu is back to logins');
+  console.log('a page that tampers with the pill gets Ward\'s window; Cancel there ends it');
 
   // 3. "Use device or security key": the browser's own prompt (a virtual authenticator holding another passkey).
   await pg.send('WebAuthn.enable', { enableUI: false });
@@ -131,6 +157,16 @@ try {
   assert.equal(dev.user, 'user-dev', `the browser's authenticator answered: ${JSON.stringify(dev)}`);
   assert.equal((await pkWindows()).length, 0, 'and no Ward window');
   console.log('"Use device or security key" hands it to the browser');
+  // and Esc on the pill does the same for a modal request
+  await pg.eval('log.length = 0, 0');
+  await pg.clickSel('#modal');
+  await pillButtons(pg);
+  await pg.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  const esc = (await pg.waitFor(`log.some((x) => x.how === 'modal') && log`, 10000)).find((x) => x.how === 'modal');
+  assert.equal(esc.user, 'user-dev', `Esc hands the pill's request to the browser: ${JSON.stringify(esc)}`);
+  assert.equal(await pg.eval(`!!document.querySelector('ward-pill')`), false, 'the pill is gone');
+  console.log('Esc on the pill hands the request to the browser');
 
   // 4. A login popover that closes on a press outside it (southwest.com): picking a row still fills, the popover stays.
   const pop = await b.newPage('https://login.test/popover');

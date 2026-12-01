@@ -11,6 +11,7 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | Toolbar popup: vault list, edit, settings, vaults, unlock | `popup.js` views | `popup.css` |
 | Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details in their own window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`), `body.window` | `popup.css` |
 | In-page UI: menu under fields, "found a login to save" bar | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
+| The passkey pill: a site asks for a passkey Ward holds | `pill.js`, injected into the page's top frame only then, closed shadow root | its own copy of `THEME`, `PALETTE` and the icons it uses |
 
 All of them use the same tokens, type, avatars, rows and buttons. There is no third look.
 
@@ -20,18 +21,21 @@ Defined once in `popup.css` `:root` (dark) and `:root[data-theme="light"]`. Use 
 colour in a view. The only literal colours are the avatar palette and the vault colours below.
 
 - Colour: `--bg`, `--panel` (inputs, hovered rows), `--raised` (buttons, selected rows), `--fg`, `--muted`, `--line`,
-  `--accent` (the one accent; primary buttons, focus), `--on-accent`, `--ok`, `--err`.
-- Shape: `--radius` 8px for controls; 10px for rows and the search field; 12px for the in-page boxes; 7px avatars.
+  `--accent` (the one accent; primary buttons, focus), `--on-accent`, `--ok`, `--err`. A generated value colours its
+  digits `--accent` and its symbols `--err` (`.genout .d`, `.s`); the strength meter is `--err`, `--accent`, `--ok`.
+- Shape: `--radius` 8px for controls; 10px for rows and the search field; 12px for the in-page boxes; 7px avatars. The
+  passkey pill alone is fully round (999px): its bar, its mark and its buttons.
 - Type: system font, 13px/1.4 body; h1 15px/650; small and labels 11.5px; section and group headers 10.5 to 11px
   uppercase, letter-spaced, muted.
 - Spacing: 12px window padding; 6, 8 or 10px gaps.
 - Avatars: 28px rounded squares, white initial on `PALETTE[hue(name)]` (`popup.js`); cards, identities and notes use
-  their icon. A new login's avatar uses the name it will be saved under, so it matches the vault later.
+  their icon. The detail pane's head uses the same avatar at 40px (`.av.big`, 10px radius, `avatar(i, true)`). A new login's avatar uses the name it will be saved under, so it matches the vault later.
 - Vault colours: `COLORS` in `popup.js`, one per vault by order.
 - Light and dark are both first-class. Check every change in both.
 
 `inpage.js` can't load `popup.css` (it renders inside the page), so it carries a copy of the colour tokens, and
-`menu.js` a copy of `PALETTE`. `node test.mjs` fails if the copies drift ("design tokens in step").
+`menu.js` a copy of `PALETTE`; `pill.js` copies all three (and the icon paths it draws). `node test.mjs` fails if the
+copies drift ("design tokens in step").
 
 ## Components (`popup.css`)
 
@@ -43,7 +47,7 @@ colour in a view. The only literal colours are the avatar palette and the vault 
   escape hatch or `.danger` goes last, pushed right (`.link.end` or `.danger`). Use `.inline.wrap` where labels can
   overflow 380px.
 - Lists: `.list` of `.item` rows: avatar, `.info` (`b` name, `small` detail), then actions. In the vault list the
-  actions float in `.acts` and show on hover or selection; in prompts (`.item.choice`) they are always visible.
+  actions float in `.acts` and show on hover or selection (in the split view on hover only: the details pane holds the selected item's); in prompts (`.item.choice`) they are always visible.
 - Views: one `h1` title (`title()`), optional `h2` sections, `.muted` helper text, `.err` under the form. A wrong
   master password marks its field with `aria-invalid="true"` (the border turns `--err`) and selects it, so typing
   replaces it (the unlock screen; other fields keep their error line under the form).
@@ -55,20 +59,50 @@ colour in a view. The only literal colours are the avatar palette and the vault 
   button and the password form sits below an `.or` divider ("or use master password"), its Unlock is plain. The way
   out is a `footer` of `.link`s (Vaults, Skip, Cancel, Send the code again), centred. In a window wider than 400px the
   gate is centred in the window, vertically too (`popup.css`, `main:has(> .gate)`).
-- Windows wider than the toolbar popup (380px) fill their width and height (`@media (min-width: 400px)` in `popup.css`):
-  the view keeps one column, 560px at most, centred; the vault list takes the window's height and scrolls inside it, so
-  a window never shows a second scrollbar. The toolbar popup stays 380px, and the windows Ward opens for a page
-  (`body.window`) keep their content height (`fitWindow()`). Check a change at 380px and at 500x560.
+- The toolbar popup is 680 x 580 (`:root.popup`, marked by `theme.js` before the first paint from
+  `chrome.extension.getViews({ type: 'popup' })`). Its vault view is split (below); every other view is one column,
+  560px at most, centred (`@media (min-width: 400px)`), and a long one scrolls the popup. Tabs at least 600px wide
+  split too; narrower ones keep the one-column list (`splitView()`), filling the window's height with the list
+  scrolling inside it, so a window never shows a second scrollbar. The windows Ward opens for a page (`body.window`)
+  keep their own width and content height (`fitWindow()`). Check a change in the popup (680 x 580), at 380px and at
+  500x560.
+- Split vault view (`vaultView()`, `.split`): the bar across the top (brand, the search field, then the icon buttons:
+  New item, Generator, Sync, Lock, Settings); under it the list on the left (`.side`, 300px: chips, groups, rows,
+  the status line and the vaults footer) and the selected item's details on the right (`.pane`), divided by `--line`
+  rules, each scrolling on its own. Something is always selected: this site's best login, else the first row; arrows
+  move the selection, Enter fills (or opens what can't be filled), as in the one-column list.
+- Detail pane (`.pane .detail`, `showDetail()`): built from the list's own entry when the selection changes, never
+  per keystroke while it stays, with no decrypt. Head (`.bar.dhead`): the big avatar, the name as `h1`, the pop-out
+  icon at the right. Then one action row: Fill (primary, when it can fill here), Edit (primary otherwise), and the
+  `.link.end` "All details" (the details view: custom fields, which the list doesn't hold). Then the fields in one
+  card (`.details.card`: the item details' `.kv` rows inside a `--line` border, 10px radius, rows divided by `--line`),
+  and a muted "Last edited Mon D, YYYY" line. Notes stay encrypted until their eye or copy is pressed. A re-prompt
+  item shows nothing secret until its re-prompt is answered: its eye, copy and pop-out ask for the master password
+  first, and the pane shows its values (masked) for the rest of that popup.
 - Other ways to do the same step (two-step methods): one `p.muted.switch` line, "Or use" followed by `.link` buttons.
-- Generated values: `.genout`, a monospace panel box (`--panel`, `--line`, 10px radius) that selects as a whole. Tab
-  rows that switch a view's mode reuse the vault list's chips (`nav.kinds`, `button.on`).
+- Generated values: `.genout`, a monospace panel box (`--panel`, `--line`, 10px radius) that selects as a whole; a
+  password or passphrase colours its digits and symbols (`paintValue()`). Under it the strength meter (`.meter`, a 4px
+  `--line` track filled by bits of randomness: `--err` under 60 bits, `--accent` under 90, `--ok` above; hidden for
+  usernames), then the muted bits line. Tab rows that switch a view's mode reuse the vault list's chips
+  (`nav.kinds`, `button.on`).
+- Generator panel (`genPanel()`, `.genpanel`): in the split view the Generator button slides a panel over the detail
+  pane from the right (0.18 s, none with reduced motion); the list stays usable beside it. A `.bar` with the title
+  "Password generator" and a close icon (× or Escape), one action row: Copy, the `.quiet` regenerate icon (`redo`), and
+  Fill (primary, pushed right) only when the page the popup was opened on has a password field to fill (asked once as
+  the panel opens; a username is never filled); then the value, the meter, the type chips and the options. Without
+  Fill, Copy is primary. Fill writes the value into the page's own top frame (in a form with several password fields,
+  not the current password) and the panel stays open. Forms that need a value (the edit form) still open the whole
+  generator view with Use and Cancel (`generatorView({ use, back })`), as does the one-column list.
 - Forms: `label` wraps its input (`field()`); checkboxes are `label.check`. A field with several controls (a login's URLs)
   is a `div.field` (same look as a label): its caption in a `span`, one `.inline` row per entry (input, then a `select`
   with an `ariaLabel`, then a `.quiet` remove icon), then a `.link` add button ("Add URL").
 - Item details (`itemView()`): `.details` holds `.kv` rows: `.info` with a `small` caption over `.val`, the value in full
   (wrapped, never cut off; `.mono` for secrets and codes), then `.actions` icon buttons in the list's style: eye
   (show/hide, secrets start masked, `.masked`), globe (open a website), copy. Read-only facts (a linked field, a
-  passkey) are rows without actions. One action row closes the view: Fill (primary, when it can fill), Edit, Back.
+  passkey) are rows without actions. A passkey is a row of its own: caption "Passkey", the value "created Jun 7, 2026"
+  (from its `creationDate`; its user name when that isn't known), the full user name and site in the row's `title`,
+  and the passkey icon (`passkey`, a person with a key) in a muted `.slot` where the actions go. One action row closes
+  the view: Fill (primary, when it can fill), Edit, Back.
   The title sits in a `.bar` with a `.bar` icon button at the right: the pop-out icon (`launch`, a square with an arrow), "Open in a new window"
   (`popOut()`). That window (`#item=`) is an extension window: brand bar, the item's name as the title (and as the
   window's title, "GitHub · Ward", so the window switcher names it), the same rows, then Edit and Close. It has no
@@ -99,10 +133,24 @@ colour in a view. The only literal colours are the avatar palette and the vault 
   While a vault is locked and nothing can be filled, the menu has one row instead: a grey lock avatar, "Ward is
   locked", "Unlock to fill your logins" ("… your cards" / "… your addresses" under those fields; "Sign in to Ward"
   with no vault), which opens Ward.
+- The passkey pill (`pill.js`) is Ward's first answer when a site asks for a passkey (a modal sign-in, e.g. after its
+  "Use passkey" button) and an open vault holds one for it. A bar centred at the top of the page, 12px down: the mark
+  (the shield on an accent circle), the passkey's login (name over username, the vault after it with several), one
+  primary "Use passkey" with the passkey icon, and a `.quiet` × . Its border is `--accent` with a soft accent ring, so
+  it reads as a question waiting for an answer. With more passkeys for the site, a tab hangs under it, "Other logins"
+  and a chevron; it opens a 300px in-page box of rows (avatar, name, username) and ends with the `.link` "Use device or
+  security key". One genuine click on "Use passkey" or a row signs in (the menu's checks: visible, unmoved, 400 ms
+  after it appeared or changed). × or Esc hands the request to the browser's own prompt. A page that moves or
+  restyles the pill gets the passkey window instead, and so does anything the pill can't do (a locked vault, saving a
+  passkey, a page Ward can't script): the window stays the fallback.
 - Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when
   empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com"). A list that grants
   trust (Sign-in cards) is never offered for the current page: it adds through an `.inline` row under the list (input,
   then an "Add" button) with an `.err` line, typed by hand.
+- Two panes (the popup's vault view): selecting shows, acting is explicit. A click or an arrow key selects a row and
+  shows its details beside the list; Fill, Enter or a double-click fills. A tool that serves the list (the generator)
+  slides over the detail pane instead of replacing the popup, and closes back to it. Work follows the selection, not
+  the keystroke: the pane is rebuilt only when the selected item changes.
 - Feedback goes on the control that caused it (a copied button turns `--ok`), not in toasts.
 
 ## Copy

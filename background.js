@@ -632,6 +632,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       : Promise.resolve({ bwliteRes: m.bwliteReq, fallback: true })
     : m?.bwliteMenu === true && sender.tab && http(sender.url) ? menu(sender, m.pk === true && senderOrigin, m.site)
     : typeof m?.wardPasskey === 'string' && m.wardPasskey.length < 300 && senderOrigin ? pickHeld(m.wardPasskey, sender)
+    : requestId(m?.wardPill) && typeof m.pick === 'string' && m.pick.length < 300 && senderOrigin ? pickPill(m.wardPill, m.pick, sender)
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender, m.site)
@@ -797,20 +798,86 @@ async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentI
   const key = crypto.randomUUID();
   // One window per tab; the lock makes check-and-set atomic against a page firing many requests at once. The window
   // closes itself at `expires` (page.js uses the same clamp plus slack), so a stale record frees the tab.
+  // A sign-in an open vault has a passkey for shows Ward's pill in the page (pill.js); anything else, or a page where
+  // the pill can't show, gets the window.
+  const v = await vault();
+  const keys = kind === 'get' && documentId ? pillRows(v, { rpId, options: o }) : [];
+  const record = { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId, ...(keys.length && { pill: true }),
+    expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) };
   const busy = await withStateLock(async () => {
-    if (Object.entries(await session.get(null)).some(([k, r]) => k.startsWith('pk:') && r?.tabId === tab.id && r.expires > Date.now())) return true;
-    await session.set({ [`pk:${key}`]: { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId,
-      expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) } });
+    const all = Object.entries(await session.get(null));
+    // a newer request replaces the tab's pill (a page the tab left, or the site asking again); the window stays one per tab
+    const gone = all.filter(([k, r]) => k.startsWith('pk:') && r?.tabId === tab.id && r.pill);
+    if (all.some(([k, r]) => k.startsWith('pk:') && r?.tabId === tab.id && !r.pill && r.expires > Date.now())) return true;
+    await session.remove(gone.map(([k]) => k));
+    await session.set({ [`pk:${key}`]: record });
+    for (const [, r] of gone) {
+      chrome.tabs.sendMessage(tab.id, { bwliteRes: r.id, error: { name: 'NotAllowedError', message: 'Replaced by a newer request' } },
+        { documentId: r.documentId }).catch(() => {});
+    }
   });
   if (busy) return { bwliteRes: bwliteReq, error: { name: 'NotAllowedError', message: 'A passkey request is already pending' } };
   if (version !== stateVersion) return session.remove(`pk:${key}`).then(() => fallback);
+  if (keys.length) {
+    if (await showPill(record, key, keys, v)) return null;
+    await session.set({ [`pk:${key}`]: { ...record, pill: false } });
+  }
   try {
-    await wardWindow({ url: `popup.html#pk=${key}`, type: 'popup', width: 410, height: 320 }, tab.windowId);
+    await pkWindow(key, tab.windowId);
   } catch (e) {
     await session.remove(`pk:${key}`);
     throw e;
   }
   return null;
+}
+const pkWindow = (key, windowId) => wardWindow({ url: `popup.html#pk=${key}`, type: 'popup', width: 410, height: 320 }, windowId);
+
+// --- the passkey pill (pill.js): Ward's first answer to a passkey sign-in. Its rows carry names and usernames only;
+// a genuine click on one signs here, as a passkey row in the menu does (user verification: an unlocked vault plus that
+// click). "device" (× or Esc) hands the request to the browser; "window" (the page tampered with the pill, or the
+// passkey is gone) moves it to Ward's passkey window. The record is the window's, so either can answer it, once.
+const pillRows = (v, r) => heldKeys(v, r).slice(0, 6);
+async function showPill(r, key, keys, v) {
+  const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
+  const rows = keys.map(({ i, p, n }) => ({ k: `${i.a}:${i.id}:${n}`, name: i.name, username: p.userName || i.username, vault: label(i.a) }));
+  const target = { tabId: r.tabId, documentIds: [r.documentId] };
+  try {
+    await chrome.scripting.executeScript({ target, files: ['pill.js'] });
+    const [res] = await chrome.scripting.executeScript({ target, func: (d) => globalThis.wardPill?.(d) === true,
+      args: [{ key, site: r.rpId, expires: r.expires - Date.now(), rows }] });
+    return res?.result === true;
+  } catch { return false; } // a page Ward can't script (the Web Store, a PDF viewer), or a browser without documentIds
+}
+async function pickPill(key, pick, sender) {
+  const name = `pk:${key}`, r = (await session.get(name))[name];
+  if (!r?.pill || r.tabId !== sender.tab.id || sender.frameId !== 0 || r.documentId !== sender.documentId || r.origin !== sender.origin
+    || !(r.expires > Date.now())) return null;
+  // answers the page once: whoever takes the record first (this pill or the window it handed over to) sends the answer
+  const answer = async (res) => {
+    const mine = await withStateLock(async () => {
+      if ((await session.get(name))[name]?.id !== r.id) return false;
+      await session.remove(name);
+      return true;
+    });
+    if (mine) await chrome.tabs.sendMessage(r.tabId, { bwliteRes: r.id, ...res }, { documentId: r.documentId }).catch(() => {});
+    return mine;
+  };
+  const toWindow = async () => {
+    await session.set({ [name]: { ...r, pill: false } });
+    await pkWindow(key, sender.tab.windowId).catch(() => answer({ fallback: true }));
+    return null;
+  };
+  if (pick === 'device') return answer({ fallback: true });
+  if (pick === 'window') return toWindow();
+  const version = stateVersion;
+  const v = await vault();
+  const hit = pillRows(v, r).find(({ i, n }) => `${i.a}:${i.id}:${n}` === pick);
+  if (!hit) return toWindow(); // locked or synced meanwhile: the window unlocks or shows what is there now
+  const keyName = `${hit.i.a}:key`, before = (await session.get(keyName))[keyName];
+  if (!before) return toWindow();
+  const result = await bw.passkeyGet(hit.p, r.options, r.origin);
+  if ((await session.get(keyName))[keyName] !== before || version !== stateVersion || !await markUsed(hit.i, version)) return toWindow();
+  return answer({ result });
 }
 
 // e.g. www.facebook.com signing in with rpId accounts.meta.com, allowed by https://accounts.meta.com/.well-known/webauthn

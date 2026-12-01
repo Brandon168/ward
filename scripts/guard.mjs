@@ -18,7 +18,7 @@ const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
 const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
-  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
+  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
 // Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are
 // registered by background.js from Settings (registerContentScripts, pinned below as pageScripts); with every
@@ -43,7 +43,11 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // (popup.js) and copying the password at the next paste (0.12.0): bridge.js reports a trusted paste, ~460 bytes on every page.
 // pageScriptsBytes 31,500 -> 32,500, first-party 296 -> 302 KB (2026-12-01): sign-in cards from a trusted app (0.13.0):
 // the menu and fill read data-ward-site and the card's own autocomplete roles (~920 bytes); Settings > Sign-in cards.
-const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 302_000 };
+// first-party 302 -> 315 KB (2026-12-01): the toolbar popup's split view (list beside the selected item's details, one
+// detail builder shared with the details view) and the generator panel (coloured value, strength meter, Fill a sign-up form).
+// first-party 315 -> 330 KB (2026-12-01): the passkey pill (pill.js, 0.14.0, ~11 KB), injected only into a page that asks
+// for a passkey Ward holds, so no page pays for it otherwise; pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 330_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

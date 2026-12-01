@@ -36,7 +36,7 @@ async function bodyShot(p, name) {
 
 try {
   for (const dark of [false, true]) {
-    const p = await page('ward-popup.html', { dark });
+    const p = await page('ward-popup.html', { dark, width: 720 }); // the toolbar popup is 680 px wide (split view)
     await p.waitFor(`document.querySelectorAll('.item').length > 3`);
     await bodyShot(p, `popup-${dark ? 'dark' : 'light'}.png`);
     if (!dark) {
@@ -58,6 +58,15 @@ try {
   writeFileSync(join(out, 'inpage-menu.png'), await p.screenshot({ x: 118, y: 0, width: 505, height: 372 })); // save bar, field, menu
   console.log('docs/screenshots/inpage-menu.png');
   await p.close();
+  // The passkey pill at the top of a page that asks for a passkey, light and dark.
+  for (const dark of [false, true]) {
+    const q = await page('ward-inpage-pill.html', { dark, width: 640, height: 420 });
+    await q.waitFor(`!!document.querySelector('ward-pill')`);
+    const name = `passkey-pill-${dark ? 'dark' : 'light'}.png`;
+    writeFileSync(join(out, name), await q.screenshot({ x: 100, y: 0, width: 440, height: 110 }));
+    console.log(`docs/screenshots/${name}`);
+    await q.close();
+  }
 } finally {
   await b.close();
 }

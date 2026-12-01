@@ -5,7 +5,7 @@ const key = btoa(String.fromCharCode(...new Uint8Array(64)));
 const view = window.WARD_VIEW || 'popup';
 const list = [
   { id: 'gh', name: 'GitHub', username: 'brandon@example.com', password: 'pw1', uris: ['https://github.com'], totp: 'JBSWY3DPEHPK3PXP', a: 'v',
-    passkeys: [{ rpId: 'github.com', credentialId: '0b6f7c1e-2f4a-4d6b-9c1e-1a2b3c4d5e6f', userName: 'brandon@example.com' }] },
+    passkeys: [{ rpId: 'github.com', credentialId: '0b6f7c1e-2f4a-4d6b-9c1e-1a2b3c4d5e6f', userName: 'brandon@example.com', creationDate: '2026-06-07T18:11:05Z' }] },
   { id: 'gw', name: 'GitHub (work)', username: 'ann@company.example', password: 'pw2', uris: ['https://github.com'], totp: 'JBSWY3DPEHPK3PXQ', a: 'v' },
   { id: 'am', name: 'Amazon', username: 'ann@example.com', password: 'pw3', uris: ['https://amazon.com'], a: 'v' },
   { id: 've', name: 'Vercel', username: 'brandon@example.com', password: 'pw4', uris: ['https://vercel.com'], a: 'v' },
@@ -14,7 +14,7 @@ const list = [
   { id: 'vi', type: 3, name: 'Visa', uris: [], card: { brand: 'Visa', number: '4111111111111111', code: '123', expMonth: '3', expYear: '2029', cardholderName: 'Ann Lee' }, a: 'v' },
   { id: 'ho', type: 4, name: 'Home', uris: [], identity: { firstName: 'Ann', lastName: 'Lee', city: 'Springfield', email: 'ann@example.com' }, a: 'v' },
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
-];
+].map((i) => ({ rev: '2026-11-08T00:00:00Z', ...i, ...(['gh', 'wf'].includes(i.id) && { note: true }) })); // the details pane's "Last edited"; items with notes
 // The unlock screen's views: every vault is locked (no keys in session storage). 'locked-several' adds a second vault.
 const LOCKED = ['locked', 'locked-touch', 'locked-several', 'locked-error', 'locked-busy'];
 const locked = LOCKED.includes(view);
@@ -72,7 +72,9 @@ window.wardPreviewSeed = async (bw) => {
     const raw = { id: i.id, type: i.type || 1, revisionDate: '2026-11-08T00:00:00Z', name: await e(i.name), notes: await e(x.notes), reprompt: i.reprompt ? 1 : 0,
       fields: x.fields ? await fields(x.fields) : null };
     if (raw.type === 1) raw.login = { username: await e(i.username), password: await e(i.password), totp: await e(i.totp),
-      uris: await Promise.all(i.uris.map(async (u) => ({ uri: await e(u), match: null }))) };
+      uris: await Promise.all(i.uris.map(async (u) => ({ uri: await e(u), match: null }))),
+      fido2Credentials: i.passkeys && await Promise.all(i.passkeys.map(async (p) => ({ credentialId: await e(p.credentialId), rpId: await e(p.rpId),
+        userName: await e(p.userName), creationDate: p.creationDate }))) };
     if (i.card) raw.card = Object.fromEntries(await Promise.all(Object.entries(i.card).map(async ([f, v]) => [f, await e(v)])));
     if (i.identity) raw.identity = Object.fromEntries(await Promise.all(Object.entries(i.identity).map(async ([f, v]) => [f, await e(v)])));
     localData[`v:c:${i.id}`] = raw;
@@ -86,6 +88,10 @@ window.wardPreviewSeed = async (bw) => {
     if (pw) (pw.value = 'not-the-password', pw.form.requestSubmit());
     return;
   }
+  if (view === 'generator') { // the split view's generator panel, over GitHub's details
+    for (let n = 0; n < 50 && !document.querySelector('button[title="Generator"]'); n++) await new Promise((r) => setTimeout(r, 50));
+    return document.querySelector('button[title="Generator"]')?.click();
+  }
   if (view !== 'item') return;
   for (let n = 0; n < 50 && !document.querySelector('.item.sel button[title^="Open"]'); n++) await new Promise((r) => setTimeout(r, 50));
   document.querySelector('.item.sel button[title^="Open"]')?.click();
@@ -98,7 +104,7 @@ window.chrome = {
   tabs: { query: async () => [{ id: 1, url: 'https://github.com/login', windowId: 1 }], get: async () => ({ id: 1, url: 'https://github.com/login', windowId: 1 }),
     sendMessage: async () => null, create: async () => ({}) },
   runtime: { sendMessage: async () => null, getManifest: () => ({ version: 'preview' }) },
-  scripting: { executeScript: async () => [] }, action: { openPopup: async () => {} },
+  scripting: { executeScript: async (o) => (o.func?.name === 'passwordFields' ? [{ result: 2 }] : []) }, // the sample page has a sign-up form action: { openPopup: async () => {} },
   windows: { create: async () => {}, update: async () => {}, getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }) },
 };
 // The sandbox has no clipboard, localStorage or Web Locks (which hang there): copies go to the console, the theme

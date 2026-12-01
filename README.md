@@ -48,6 +48,10 @@ Method, caveats and every number: [docs/benchmarks.md](docs/benchmarks.md).
 <img src="docs/screenshots/inpage-menu.png" width="400" alt="The menu under a login field, and the save bar after signing in">
 <img src="docs/screenshots/save-login.png" width="300" alt="Save this login? window">
 </p>
+<p>
+<img src="docs/screenshots/passkey-pill-light.png" width="440" alt="The passkey pill at the top of a page asking for a passkey: the login, Use passkey and a close button, with Other logins under it">
+<img src="docs/screenshots/passkey-pill-dark.png" width="440" alt="The same passkey pill in dark mode">
+</p>
 
 Screenshots use sample data (`node scripts/screenshots.mjs`).
 
@@ -105,8 +109,17 @@ Loading from a specific commit means nothing changes until you pull and reload o
 - Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up and the master password
   under it; in a window wider than the popup it is centred in the window.
 
+- Popup (0.14.0): the list on the left (this site's logins first) and the selected item's details on the right: Fill,
+  Edit, the fields in one card (username, password, one-time code, passkey with its creation date, websites, notes)
+  and "Last edited". The generator slides in over the details: Copy, regenerate, Fill, digits and symbols coloured,
+  a strength bar.
 - Logins: search, fill (popup, in-page menu under the login field, Cmd+Shift+L), copy, add, edit, delete
 - TOTP codes, passkeys (stored in Bitwarden's format, so the official apps can use them), save/update prompts
+- Passkey pill: when a site asks for a passkey (its "Sign in with passkey" button) and your vault has one for it, a
+  small bar appears centred at the top of the page with the login and **Use passkey**: one click signs in, no window.
+  **Other logins** under it lists the site's other passkeys; × or Esc hands the sign-in to the browser's own prompt
+  (a phone, a security key, the computer's passkeys). Locked, or when a site wants to save a passkey, Ward's window
+  opens as before.
 - Passkey autofill: when a site offers passkey sign-in on its username field, Ward's menu under that field lists
   your passkeys for the site first and one click signs in; the browser's own passkey list no longer covers Ward's
   menu. "Use device or security key" there hands the sign-in to the browser (its saved passkeys, a phone, a security

@@ -47,8 +47,14 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
      the browser's prompt (phone, security key); cancel it and click the field again: Ward's passkey is back.
    - On a site where Ward has only passwords and the passkey is in the browser or on your phone (e.g. chase.com):
      only Ward's menu shows; **Use device or security key** opens the browser's prompt with that passkey.
-   - The site's own "sign in with passkey" button still opens Ward's window. Lock Ward and click the field again: the
-     browser's passkey list shows instead. Settings → Passkeys off: the browser's list, as before 0.7.0.
+   - **Passkey pill (0.14.0)**: the site's own "sign in with passkey" button (e.g. a "Verify your identity" step) shows
+     Ward's pill centred at the top of the page instead of a window: the login, **Use passkey** and ×. Click **Use
+     passkey**: signed in, the pill is gone. With two passkeys for the site, **Other logins** opens the other one and
+     "Use device or security key"; a click on a row signs in as that account. × or Esc: the browser's own prompt. Lock
+     Ward and press the site's button again: Ward's window opens (it unlocks), not the pill. Creating a passkey still
+     opens the window. Check the pill in light and dark (System Settings) on a light and a dark site.
+   - Lock Ward and click the field again: the browser's passkey list shows instead. Settings → Passkeys off: the
+     browser's list, as before 0.7.0.
 10. **Cards / Identities / Notes** (tabs under the toolbar):
     - Add a test card (e.g. `4111 1111 1111 1111`, any future expiry, `123`) and an identity; open a secure note.
     - On a real checkout page, open Ward (it opens on Cards when the page looks like checkout and has no logins),
@@ -173,7 +179,8 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
 - Security key: with that container (`DOMAIN=https://vault.test` matters), `node scripts/e2e-twostep.mjs` logs in through
   Ward's real popup in headless Chromium with a virtual authenticator.
 - Passkey autofill: with the same container, `node scripts/e2e-passkey.mjs` signs in on a test page from Ward's in-page
-  menu (and checks the signature), checks the page's abort and "Use device or security key" (a virtual authenticator),
+  menu and from the passkey pill (and checks both signatures), checks the page's abort, "Use device or security key" and
+  Esc on the pill (a virtual authenticator), that a page restyling the pill gets Ward's window instead,
   and fills an address and a card from the menu on a Skipify-like billing form; a blocked site and the menus switched
   off get no menu (it checks which page scripts Chromium has registered).
 

@@ -63,6 +63,11 @@
   its address; 0.13.1 dropped the built-in default) a form marked `data-ward-site="<host>"` gets that site's logins in the in-page menu, Fill and the
   popup's list, and fills the card's fields by their autocomplete roles. Honored only in the app's top frame, by the
   origin Chrome reports; ignored everywhere else. No save offers and no "Add this site" on those apps.
+- Passkey pill and split popup (0.14.0): a site asking for a passkey Ward holds gets a pill centred at the top of the
+  page (the login, Use passkey, ×; "Other logins" for the site's other passkeys; Esc or × hands it to the browser),
+  injected only then (pill.js); the passkey window stays for saving, a locked vault and pages Ward can't script. The
+  toolbar popup splits into the list and the selected item's details (passkey row with its creation date), and the
+  generator opens as a panel over the details with a coloured value and a strength bar.
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover

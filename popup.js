@@ -34,6 +34,12 @@ const guarded = (i, fn) => (i.reprompt ? repromptView(i, fn) : fn());
 const [mode, modeKey] = location.hash.slice(1).split('=');
 let pk, sv, popped;
 if (mode) document.body.classList.add('window'); // a window of its own, not the toolbar popup
+// The toolbar popup (theme.js marks it before the first paint) and tabs at least 600 px wide show the vault list and the
+// selected item side by side (vaultView's split view); narrower ones keep one column.
+const toolbar = !mode && !!document.documentElement.classList?.contains('popup');
+const wideQuery = !mode && !toolbar && typeof matchMedia === 'function' ? matchMedia('(min-width: 600px)') : null;
+const splitView = () => toolbar || !!wideQuery?.matches;
+wideQuery?.addEventListener?.('change', () => document.getElementById('search') && vaultView()); // a tab resized across 600 px
 let saveCancelled = false;
 let saveTimer;
 
@@ -671,6 +677,7 @@ async function loadItem(i) {
 const openItem = async (i, opts, confirmed) => (i.reprompt && !confirmed
   ? repromptView(i, () => openItem(i, opts, true).catch((e) => status(e.message))) : itemView(await loadItem(i), opts));
 
+const answered = new Set(); // 'account:cipher' of re-prompt items whose re-prompt was answered in this popup
 // Bitwarden's master password re-prompt: the password must open this vault's key again, then the list comes back and next runs.
 function repromptView(i, next) {
   const a = acct(i.a);
@@ -683,6 +690,7 @@ function repromptView(i, next) {
       run(btn, err, async () => {
         const k = a && keys[a.id] && await bw.unlock(pw.value, a.email, a.kdf, a.protectedKey);
         if (!k || !keys[a.id] || bw.b64(k) !== bw.b64(keys[a.id])) throw new Error('Wrong master password');
+        answered.add(`${i.a}:${i.id}`); // the detail pane shows its secrets (masked) from now on, in this popup only
         vaultView();
         await next();
       });
@@ -845,6 +853,8 @@ const ICONS = {
   gear: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1',
   person: 'M12 5a3 3 0 1 0 0 6a3 3 0 0 0 0-6M6 19a6 6 0 0 1 12 0',
   note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5',
+  passkey: 'M9 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7M3 20a6 6 0 0 1 9.5-4.9M17.5 11a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5M17.5 16v5M17.5 19h2', // as in the in-page menu
+  redo: 'M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5', // generate another
   dice: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M8.5 8.5h0M15.5 8.5h0M12 12h0M8.5 15.5h0M15.5 15.5h0',
 };
 function icon(name, size = 16) {
@@ -859,10 +869,11 @@ function icon(name, size = 16) {
 }
 const PALETTE = ['#2f6fec', '#e2553f', '#16a34a', '#9333ea', '#ea8a0c', '#0891b2', '#db2777', '#4b5563'];
 const hue = (s) => PALETTE[[...String(s || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length];
-function avatar(i) {
-  const t = typeOf(i);
-  if (t === 1) return h('span', { className: 'av', style: `background:${hue(i.name)}` }, (i.name || '?').trim()[0]?.toUpperCase() || '?');
-  return h('span', { className: 'av', style: `background:${t === 3 ? '#374151' : t === 4 ? '#0891b2' : '#6b7280'}` }, icon(t === 3 ? 'card' : t === 4 ? 'person' : 'note', 16));
+// big: the detail pane's 40px avatar (.av.big), its icon at that size
+function avatar(i, big) {
+  const t = typeOf(i), className = big ? 'av big' : 'av';
+  if (t === 1) return h('span', { className, style: `background:${hue(i.name)}` }, (i.name || '?').trim()[0]?.toUpperCase() || '?');
+  return h('span', { className, style: `background:${t === 3 ? '#374151' : t === 4 ? '#0891b2' : '#6b7280'}` }, icon(t === 3 ? 'card' : t === 4 ? 'person' : 'note', big ? 22 : 16));
 }
 
 // Windows background.js opens for a page (passkey, save offers) share one layout, built from the popup's own parts:
@@ -910,7 +921,7 @@ function vaultView() {
   let rows = [], here = [];
   const q = h('input', {
     id: 'search', type: 'search', placeholder: 'Search Ward', value: query, autocomplete: 'off',
-    oninput: () => ((query = q.value), (selectedKey = null), draw(), remember()),
+    oninput: () => ((query = q.value), (selectedKey = null), (typing = true), draw(), (typing = false), remember()),
     onkeydown: (e) => {
       const at = rows.findIndex((r) => r.key === selectedKey);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -984,6 +995,35 @@ function vaultView() {
       if (r.key === key) withActions(r.el, r.item);
     }
     if (scroll) rows.find((r) => r.key === key)?.el.scrollIntoView({ block: 'nearest' });
+    if (!detail) return;
+    // while typing, the pane follows once the typing pauses: a keystroke redraws the list, not the details too
+    clearTimeout(paneTimer);
+    const item = rows.find((r) => r.key === key)?.item;
+    if (typing && detail.firstChild) paneTimer = setTimeout(() => showDetail(item), 150);
+    else showDetail(item);
+  };
+  // The split view's detail pane: the selected item from the list's own entry, built when the selection changes (not
+  // per keystroke while it stays). No decrypt: notes load when shown; a re-prompt item's secrets wait for its re-prompt.
+  let detail = null, shownItem, paneTimer, typing = false;
+  const showDetail = (i) => {
+    if (i === shownItem && detail.firstChild) return;
+    shownItem = i;
+    if (!i) return detail.replaceChildren(h('p', { className: 'empty' }, rows.length ? 'Select an item to see its details.' : ''));
+    const k = keyOf(i), locked = !!i.reprompt && !answered.has(k), name = i.name || '(no name)', pop = 'Open in a new window, to copy values one by one';
+    const ask = (fn) => (locked ? repromptView(i, fn) : fn());
+    const edit = () => ask(() => loadItem(i).then((f) => (f.raw?.edit === false ? itemView(f, fillable(i) ? { fill: () => fill(i, true) } : {}) : editView(f)), (e) => status(e.message)));
+    const fillBtn = fillable(i) && h('button', { className: 'primary', title: `Fill · ${name}`, onclick: () => fill(i) }, 'Fill');
+    const facts = detailRows(i, { locked });
+    const edited = i.rev && new Date(i.rev);
+    detail.replaceChildren(...[
+      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name),
+        h('button', { title: pop, ariaLabel: pop, onclick: () => ask(() => popOut(i).catch((e) => status(e.message))) }, icon('launch', 17))),
+      multi && h('p', { className: 'muted' }, vaultTag(i.a)),
+      h('div', { className: 'inline' }, fillBtn, h('button', { className: fillBtn ? '' : 'primary', onclick: edit }, 'Edit'),
+        h('button', { className: 'link end', title: 'Every field of this item, custom fields too', onclick: () => open(i) }, 'All details')),
+      facts.length ? h('div', { className: 'details card' }, ...facts) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.'),
+      edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`)].filter(Boolean));
+    detail.scrollTop = 0;
   };
   // Worked out once per view, not per keystroke: this site's logins, recent items, and each item's search text.
   here = matchUrl ? bw.forSite(vault, matchUrl, (i) => equiv.get(i.a), rank, st.used) : [];
@@ -1060,7 +1100,9 @@ function vaultView() {
     if (!rows.length) list.append(h('p', { className: 'empty' }, s ? 'Nothing matches.'
       : kind ? `No ${KINDS.find(([t]) => t === kind)[1].toLowerCase()} yet.` : 'No items yet. Press + to add one.'));
     const keep = rows.find((r) => r.key === selectedKey);
-    select(keep ? selectedKey : (here.length && (!kind || kind === 1) ? keyOf(here[0]) : s && rows[0] ? rows[0].key : null));
+    // this site's best login when it is listed, else (searching, or the split view, which always shows an item) the first row
+    const site = here.length && (!kind || kind === 1) && rows.find((r) => r.key === keyOf(here[0]))?.key;
+    select(keep ? selectedKey : site || ((s || detail) && rows[0] ? rows[0].key : null));
   };
   const last = Math.min(...unlocked().map((a) => a.lastSync || 0));
   const ago = last ? Math.round((Date.now() - last) / 60e3) : null;
@@ -1068,13 +1110,18 @@ function vaultView() {
   const syncBtn = barBtn('sync', `Sync now (Ctrl+S)${ago == null ? '' : ` · last synced ${ago < 1 ? 'just now' : ago < 120 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`}`}`,
     () => run(syncBtn, document.getElementById('status'), syncAll), 'sync');
   const stillLocked = locked().length;
-  render(
-    h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'Ward'),
-      barBtn('plus', 'New item', () => editView(null)), barBtn('dice', 'Generator', () => generatorView()), syncBtn, barBtn('lock', 'Lock all vaults', lockAll), barBtn('gear', 'Settings', settingsView)),
-    h('header', {}, icon('search'), q), kinds, list, h('p', { id: 'status', className: 'err' }),
-    (stillLocked > 0 || multi) && h('footer', {},
-      h('span', {}, stillLocked > 0 && h('button', { className: 'link', onclick: unlockView }, `${stillLocked} locked`)),
-      h('button', { className: 'link', onclick: accountsView }, `Vaults (${accounts.length})`)));
+  const split = splitView();
+  const pane = split && h('div', { className: 'pane' }, (detail = h('div', { className: 'detail' })));
+  // the generator: in the split view a panel over the detail pane (the list stays), else a view of its own
+  const genBtn = barBtn('dice', 'Generator', () => (split ? genPanel(pane, genBtn) : generatorView()));
+  const btns = [barBtn('plus', 'New item', () => editView(null)), genBtn, syncBtn, barBtn('lock', 'Lock all vaults', lockAll), barBtn('gear', 'Settings', settingsView)];
+  const search = h('header', {}, icon('search'), q), statusLine = h('p', { id: 'status', className: 'err' });
+  const foot = (stillLocked > 0 || multi) && h('footer', {},
+    h('span', {}, stillLocked > 0 && h('button', { className: 'link', onclick: unlockView }, `${stillLocked} locked`)),
+    h('button', { className: 'link', onclick: accountsView }, `Vaults (${accounts.length})`));
+  if (split) render(h('div', { className: 'bar top' }, h('span', { className: 'brand' }, 'Ward'), search, ...btns),
+    h('div', { className: 'split' }, h('div', { className: 'side' }, kinds, list, statusLine, foot), pane));
+  else render(h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'Ward'), ...btns), search, kinds, list, statusLine, foot);
   // A checkout-looking page with no logins opens on Cards.
   if (!kindPicked && formPage && /checkout|payment|billing|\/pay\b|\/cart|\/order/i.test(new URL(pageUrl).pathname)
     && !here.length && vault.some((i) => typeOf(i) === 3)) kind = 3;
@@ -1258,21 +1305,87 @@ const genPassword = () => {
   return gen.generate({ ...o, type: o.type === 'passphrase' ? 'passphrase' : 'password' });
 };
 
+// The generated value in .genout: digits and symbols coloured (.d, .s), so a password reads at a glance. Usernames plain.
+const paintValue = (v, plain) => {
+  if (plain) return [v];
+  const out = [];
+  let run = '', cls = '';
+  for (const ch of v) {
+    const c = /[0-9]/.test(ch) ? 'd' : /[\p{L}\s]/u.test(ch) ? '' : 's';
+    if (c !== cls && run) (out.push(cls ? h('span', { className: cls }, run) : run), (run = ''));
+    cls = c;
+    run += ch;
+  }
+  if (run) out.push(cls ? h('span', { className: cls }, run) : run);
+  return out;
+};
+// How strong, from the bits of randomness: the meter's fill and colour (.meter, .weak / .fair).
+const meterOf = (bits) => [Math.min(100, Math.round(bits)), bits < 60 ? 'weak' : bits < 90 ? 'fair' : ''];
+
+// The generator panel's Fill: the visible password fields of the page's own top frame (where a sign-up or a new password
+// goes: in a form with several, not the current password), filled with value; without a value it only counts them.
+// Runs in the page; origin: the page the popup was opened on, so a tab that navigated meanwhile gets nothing.
+function passwordFields(origin, value) {
+  if (self.origin !== origin) return 0;
+  const shown = (i) => !i.disabled && !i.readOnly && i.getClientRects().length > 0 && getComputedStyle(i).visibility !== 'hidden';
+  const all = [...document.querySelectorAll('input[type=password]')].filter(shown);
+  const form = document.activeElement?.closest?.('form');
+  let mine = form && all.some((i) => form.contains(i)) ? all.filter((i) => form.contains(i)) : all.filter((i) => i.form === all[0]?.form);
+  if (mine.length > 1) mine = mine.filter((i) => i.autocomplete !== 'current-password');
+  if (mine.length === 3) mine = mine.slice(1); // current, new, confirm
+  if (value == null) return mine.length;
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  for (const el of mine) {
+    el.focus();
+    set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return mine.length;
+}
+const pagePasswordFields = async (value) => {
+  if (!tab?.id || onApp || !/^https:\/\//i.test(pageUrl || '')) return 0;
+  const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, args: [new URL(pageUrl).origin, value ?? null], func: passwordFields })
+    .catch(() => []);
+  return r?.result || 0;
+};
+
+// The split view's generator: a panel that slides over the detail pane (the list stays beside it). × or Escape closes it.
+function genPanel(pane, opener) {
+  const open = pane.querySelector('.genpanel.open');
+  if (open) return open.close(); // the Generator button again closes it
+  const el = h('div', { className: 'genpanel', role: 'dialog', ariaLabel: 'Password generator' });
+  const close = el.close = () => {
+    el.classList.remove('open');
+    setTimeout(() => el.remove(), 200);
+    opener?.focus();
+  };
+  el.addEventListener('keydown', (e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close()));
+  pane.append(el);
+  generatorView({ panel: el, back: close });
+  requestAnimationFrame(() => el.classList.add('open'));
+}
+
 // Ward: the generator (password, passphrase, username). Options persist in local storage (`generator`).
 // use(value): opened from a form, a Use button hands the value back there; back: where Cancel/Done goes.
-function generatorView({ type, use, back = vaultView } = {}) {
+// panel: draw into this element (the split view's generator panel, genPanel) instead of the whole popup; back closes it.
+function generatorView({ type, use, back = vaultView, panel } = {}) {
   if (mode === 'save') return closeSave();
   let o = gen.normalize({ ...st.generator, ...(type && { type }) });
   if (!o.email) o.email = unlocked()[0]?.email || accounts[0]?.email || '';
-  let value = '';
+  let value = '', canFill = false, acts = null, copyBtn = null;
   const out = h('div', { className: 'genout', title: 'Generated value' });
+  const meter = h('div', { className: 'meter', ariaHidden: 'true' }, h('i'));
   const hint = h('p', { className: 'muted' });
   const err = h('p', { className: 'err' });
   const roll = () => {
     err.textContent = '';
     try { value = gen.generate(o); } catch (e) { value = ''; err.textContent = e.message; }
-    out.textContent = value || ' ';
-    const b = gen.bits(o);
+    out.replaceChildren(...(value ? paintValue(value, o.type === 'username') : [' ']));
+    const b = gen.bits(o), [p, level] = meterOf(b);
+    meter.hidden = !b || !value;
+    meter.className = `meter ${level}`.trim();
+    meter.style.setProperty('--p', String(p));
     hint.textContent = b ? `About ${b} bits of randomness` : 'For sign-ups; not a secret';
   };
   const set = (patch, redraw) => {
@@ -1305,19 +1418,46 @@ function generatorView({ type, use, back = vaultView } = {}) {
         o.userType === 'plus' ? text('email', 'Your email', 'you@example.com')
           : o.userType === 'catchall' ? text('domain', 'Your catch-all domain', 'example.com')
             : h('div', { className: 'checks' }, check('capitalize', 'Capitalize'), check('userNumber', 'Add 4 digits'))]);
+  // the panel's Fill: the value into the page's password fields (not a username); the panel stays open, so Copy still works
+  const fillBtn = () => {
+    const b = h('button', { type: 'button', className: 'primary', title: `Fill the password fields on ${host}`, onclick: () => value && run(b, err, async () => {
+      if (!await pagePasswordFields(value)) throw new Error('No password field to fill on this page');
+      setTimeout(() => (b.replaceChildren(icon('check')), setTimeout(() => (b.textContent = 'Fill'), 1100))); // after run() puts the label back
+    }) }, 'Fill');
+    return b;
+  };
   const draw = () => {
     const tabs = h('nav', { className: 'kinds' }, [['password', 'Password'], ['passphrase', 'Passphrase'], ['username', 'Username']]
       .map(([t, l]) => h('button', { type: 'button', className: o.type === t ? 'on' : '', onclick: () => set({ type: t }, true) }, l)));
-    const copyBtn = h('button', { type: 'button', className: use ? '' : 'primary', onclick: () => value && copy(copyBtn, value, o.type !== 'username') }, 'Copy');
+    const fills = panel && canFill && o.type !== 'username';
+    copyBtn = h('button', { type: 'button', className: use || fills ? '' : 'primary', onclick: () => value && copy(copyBtn, value, o.type !== 'username') }, 'Copy');
     out.classList.toggle('words', o.type !== 'password'); // passphrases wrap at the separators, passwords anywhere
-    render(title('Generator'), tabs, out, hint, h('form', { onsubmit: (e) => e.preventDefault() }, ...options(),
-      h('div', { className: 'inline' },
-        use && h('button', { type: 'button', className: 'primary', onclick: () => value && use(value) }, 'Use'),
-        copyBtn, h('button', { type: 'button', title: 'Generate another', onclick: roll }, 'New'),
-        h('button', { type: 'button', onclick: back }, use ? 'Cancel' : 'Done')), err));
+    if (panel) {
+      acts = h('div', { className: 'inline' }, copyBtn,
+        h('button', { type: 'button', className: 'quiet', title: 'Generate another', ariaLabel: 'Generate another', onclick: roll }, icon('redo')), fills && fillBtn());
+      panel.replaceChildren(h('div', { className: 'bar' }, title('Password generator'),
+        h('button', { type: 'button', title: 'Close', ariaLabel: 'Close the generator', onclick: back }, icon('x', 17))),
+      acts, out, meter, hint, tabs, h('form', { onsubmit: (e) => e.preventDefault() }, ...options(), err));
+    } else {
+      render(title('Generator'), tabs, out, meter, hint, h('form', { onsubmit: (e) => e.preventDefault() }, ...options(),
+        h('div', { className: 'inline' },
+          use && h('button', { type: 'button', className: 'primary', onclick: () => value && use(value) }, 'Use'),
+          copyBtn, h('button', { type: 'button', title: 'Generate another', onclick: roll }, 'New'),
+          h('button', { type: 'button', onclick: back }, use ? 'Cancel' : 'Done')), err));
+    }
     roll();
   };
   draw();
+  if (!panel) return;
+  copyBtn.focus();
+  // Fill shows once the page turns out to have a password field to fill (asked once, as the panel opens)
+  pagePasswordFields().then((n) => {
+    if (!n || !panel.isConnected) return;
+    canFill = true;
+    if (o.type === 'username') return;
+    copyBtn.className = '';
+    acts.append(fillBtn());
+  });
 }
 
 // Bitwarden's linked custom fields point at one of the item's own fields (LinkedIdType).
@@ -1379,32 +1519,36 @@ function fieldsEditor(list, orgHidden, t) {
   return { el, read };
 }
 
-// Ward: an item's details. Every value is on screen without the edit form: secrets stay masked until the eye (or a
-// click on the dots) shows them, each value has its copy button, and Edit opens the form. opts.fill: Fill this page.
-function itemView(item, opts = {}) {
-  if (mode === 'save') return closeSave();
-  const win = mode === 'item'; // in its own window (popOut): no Fill (the page in front may be another site's)
+// An item's detail rows (`.kv`): caption over the value in full, its actions at the right. For the details view
+// (a decrypted item: notes and custom fields too) and the split view's detail pane (the list's entry, no decrypt:
+// notes load on their first show or copy). locked: a re-prompt item whose re-prompt isn't answered yet; its secrets
+// stay masked and their eye and copy ask for the master password first (repromptView redraws the pane after).
+// win: in the item's own window (a website opens beside it instead of closing the popup).
+function detailRows(item, { win = false, locked = false } = {}) {
   const t = typeOf(item), c = item.card || {}, d = item.identity || {}, orgHidden = item.viewPassword === false;
   const rows = [];
   const MASK = '••••••••••';
+  const gate = (fn) => (locked ? repromptView(item, fn) : fn());
   const btn = (name, label, fn) => {
     const b = h('button', { type: 'button', title: label, ariaLabel: label }, icon(name));
     b.addEventListener('click', () => fn(b));
     return b;
   };
-  // one detail row: caption, the value in full (wrapped), then its actions
-  const row = (label, value, { secret, copyValue, mono, link, user } = {}) => {
-    if (value == null || value === '') return;
-    const val = h('div', { className: `val${mono || secret ? ' mono' : ''}` }, secret ? MASK : value);
+  // one detail row: caption, the value in full (wrapped), then its actions. load: the value is fetched on first use.
+  const row = (label, value, { secret, copyValue, mono, link, user, load } = {}) => {
+    if (!load && (value == null || value === '')) return;
+    const hide = secret || load;
+    const val = h('div', { className: `val${mono || secret ? ' mono' : ''}` }, hide ? MASK : value);
+    const text = async () => (load ? (value ??= await load()) : value);
     const acts = [];
-    if (secret) {
+    if (hide) {
       let shown = false;
-      const show = (b) => {
+      const show = (b) => (locked ? gate(() => {}) : text().then((v) => {
         shown = !shown;
-        val.textContent = shown ? value : MASK;
+        val.textContent = shown ? v || ' ' : MASK;
         val.classList.toggle('masked', !shown);
         b.title = b.ariaLabel = shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`;
-      };
+      }, (e) => status(e.message)));
       const eye = btn('eye', `Show ${label.toLowerCase()}`, show);
       val.addEventListener('click', () => !shown && show(eye));
       val.classList.add('masked');
@@ -1412,7 +1556,8 @@ function itemView(item, opts = {}) {
     }
     if (link) acts.push(btn('globe', `Open ${value} in a new tab`, () => chrome.tabs.create({ url: link })
       .then((tb) => (win ? chrome.windows.update(tb.windowId, { focused: true }).catch(() => {}) : window.close()), (e) => status(e.message))));
-    acts.push(btn('copy', `Copy ${label.toLowerCase()}`, (b) => (user ? copyUser(b, item) : copy(b, copyValue ?? value, !!secret)).catch((e) => status(e.message))));
+    acts.push(btn('copy', `Copy ${label.toLowerCase()}`, (b) => Promise.resolve().then(() => (user ? copyUser(b, item)
+      : hide ? gate(async () => copy(b, copyValue ?? await text(), !!(secret || load))) : copy(b, copyValue ?? value, false))).catch((e) => status(e.message))));
     rows.push(h('div', { className: 'kv' }, h('div', { className: 'info' }, h('small', {}, label), val), h('div', { className: 'actions' }, ...acts)));
   };
   const note = (label, text) => text && rows.push(h('div', { className: 'kv' }, h('div', { className: 'info' }, h('small', {}, label), h('div', { className: 'val' }, text))));
@@ -1422,7 +1567,7 @@ function itemView(item, opts = {}) {
     else row('Password', item.password, { secret: true });
     if (item.totp) {
       // the digits stay masked like a password; the ring button copies the current code, as in the list
-      const code = codeButton({ ...item, reprompt: false });
+      const code = codeButton({ ...item, reprompt: locked });
       let shown = false;
       const val = h('div', { className: 'val mono masked' }, '••• •••');
       const tick = code._tick;
@@ -1432,16 +1577,23 @@ function itemView(item, opts = {}) {
         bw.totp(item.totp).then((x) => shown && (val.textContent = x.code.replace(/^(\d{3})(\d{3})$/, '$1 $2')), () => {});
       };
       code._tick = () => (tick(), shown && paint());
-      const eye = btn('eye', 'Show one-time code', (b) => ((shown = !shown), paint(), (b.title = b.ariaLabel = `${shown ? 'Hide' : 'Show'} one-time code`)));
+      const eye = btn('eye', 'Show one-time code', (b) => gate(() => ((shown = !shown), paint(), (b.title = b.ariaLabel = `${shown ? 'Hide' : 'Show'} one-time code`))));
       val.addEventListener('click', () => !shown && eye.click());
       rows.push(h('div', { className: 'kv' }, h('div', { className: 'info' }, h('small', {}, 'One-time code'), val), h('div', { className: 'actions' }, eye, code)));
     }
+    // a passkey: when it was made (the user name when the date isn't known), with the passkey mark; nothing to copy
+    (item.passkeys || []).forEach((p, n) => {
+      const made = new Date(p.creationDate || item.raw?.login?.fido2Credentials?.[n]?.creationDate || NaN);
+      const who = [p.userName || p.userDisplayName, p.rpId].filter(Boolean).join(' · ');
+      rows.push(h('div', { className: 'kv', title: who },
+        h('div', { className: 'info' }, h('small', {}, 'Passkey'), h('div', { className: 'val' }, isNaN(made) ? who || 'Saved' : `created ${shortDate(made)}`)),
+        h('div', { className: 'actions' }, h('span', { className: 'slot', title: 'Passkey' }, icon('passkey')))));
+    });
     item.uris.forEach((u, n) => {
       const href = /^https?:\/\//i.test(u) ? u : /^[\w.-]+\.[a-z]{2,}(:\d+)?(\/|$)/i.test(u) ? `https://${u}` : null;
       const m = item.m?.[n];
       row(m != null ? `Website · ${bw.MATCH_TYPES[m].toLowerCase()}` : 'Website', u, { link: href });
     });
-    for (const p of item.passkeys || []) note('Passkey', [p.userName || p.userDisplayName, p.rpId].filter(Boolean).join(' · ') || 'Saved');
   } else if (t === 3) {
     row('Cardholder name', c.cardholderName);
     row('Number', c.number && c.number.replace(/(\d{4})(?=\d)/g, '$1 '), { secret: true, copyValue: c.number });
@@ -1467,6 +1619,20 @@ function itemView(item, opts = {}) {
     else row(label, f.value, { secret: f.type === 1 });
   }
   if (item.notes) row(t === 2 ? 'Note' : 'Notes', item.notes);
+  else if (item.note) row(t === 2 ? 'Note' : 'Notes', undefined, { load: async () => (await loadItem(item)).notes || '' }); // the list's entry: notes stay encrypted until shown
+  return rows;
+}
+// "Jun 7, 2026": a passkey's creation, an item's last edit
+// (by hand: the first Intl formatter loads locale data, ~9 ms, and the detail pane is drawn as the popup opens)
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const shortDate = (d) => `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+
+// Ward: an item's details. Every value is on screen without the edit form: secrets stay masked until the eye (or a
+// click on the dots) shows them, each value has its copy button, and Edit opens the form. opts.fill: Fill this page.
+function itemView(item, opts = {}) {
+  if (mode === 'save') return closeSave();
+  const win = mode === 'item'; // in its own window (popOut): no Fill (the page in front may be another site's)
+  const rows = detailRows(item, { win });
   const readOnly = item.raw?.edit === false;
   const self = (fresh) => (fresh ? loadItem(item).then((f) => itemView(f, opts), () => vaultView()) : itemView(item, opts));
   const fillBtn = opts.fill && h('button', { className: 'primary', onclick: opts.fill }, 'Fill');

@@ -1660,6 +1660,13 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
   }
   const palette = (src) => src.match(/const PALETTE = (\[[^\]]*\])/)[1].replace(/'/g, '"');
   assert.deepEqual(JSON.parse(palette(menuJs)), JSON.parse(palette(popupJs)), 'menu.js avatar palette matches popup.js');
+  // pill.js (the passkey pill) is injected on its own, so it carries the same copy of the tokens, palette and icons
+  const pillJs = await readFile(new URL('./pill.js', import.meta.url), 'utf8');
+  assert.equal(pillJs.match(/const THEME = `([\s\S]*?)`;/)[1], theme, 'pill.js THEME matches inpage.js');
+  assert.deepEqual(JSON.parse(palette(pillJs)), JSON.parse(palette(popupJs)), 'pill.js avatar palette matches popup.js');
+  for (const [, name, d] of pillJs.matchAll(/(\w+): '(M[^']+)'/g)) {
+    if (popupJs.includes(`  ${name}: '`)) assert.ok(popupJs.includes(`  ${name}: '${d}'`), `pill.js icon ${name} matches popup.js`);
+  }
 }
 console.log('design tokens in step ok');
 // page.js: the credential it hands the page takes the toJSON that @github/webauthn-json assigns (in strict mode).
