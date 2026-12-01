@@ -263,19 +263,22 @@ chrome.alarms?.onAlarm?.addListener((a) => { if (a.name === 'ward-clipboard') cl
 // The popup (or the right-click menu) copies a username and arms `pasteNext` (session storage, memory only; it holds the
 // item's key, never a secret). bridge.js reports the next trusted paste on a web page; the password goes on the
 // clipboard (cleared after 30 s, as any copied password), then the one-time code for the paste after that. 60 s each.
+// Only a paste on that login's own site counts (the autofill match, equivalent domains included); a paste elsewhere, say
+// in a chat tab, leaves it armed until it lapses. A login with no URLs is never copied this way.
 const PASTE_WINDOW = 60e3;
 let pasteJob = Promise.resolve();
-const loginOf = (v, k) => v.items.find((i) => `${i.a}:${i.id}` === k && (i.type || 1) === 1 && !i.reprompt && i.password && i.viewPassword !== false);
+const loginOf = (v, k) => v.items.find((i) => `${i.a}:${i.id}` === k && (i.type || 1) === 1 && !i.reprompt && i.uris?.length && i.password && i.viewPassword !== false);
 async function armPaste(k) {
   const v = await vault();
   if (!v.open || !v.pasteNext || !loginOf(v, k)) return false;
   await session.set({ pasteNext: { k, stage: 'password', at: Date.now() } });
   return true;
 }
-const pasted = () => (pasteJob = pasteJob.catch(() => {}).then(async () => {
+const pasted = (url) => (pasteJob = pasteJob.catch(() => {}).then(async () => {
   const { pasteNext: p } = await session.get('pasteNext');
   if (!p) return;
   const v = await vault(), version = stateVersion, item = loginOf(v, p.k);
+  if (item && Date.now() - p.at <= PASTE_WINDOW && v.open && v.pasteNext && !forSite(v, url).includes(item)) return; // another site's paste: not this login's
   const value = Date.now() - p.at > PASTE_WINDOW || !v.open || !v.pasteNext || !item ? null
     : p.stage === 'password' ? item.password : v.copyTotp && item.totp ? (await bw.totp(item.totp).catch(() => null))?.code : null;
   if (!value || version !== stateVersion) return session.remove('pasteNext');
@@ -630,7 +633,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit, sender.tab.url).then(() => null)
     : typeof m?.wardPasteArm === 'string' && m.wardPasteArm.length < 200 && sender.id === chrome.runtime.id && !sender.tab
       ? armPaste(m.wardPasteArm).then((armed) => ({ armed }))
-    : m?.wardPaste === true && sender.tab && https(sender.url) && !sender.frameId ? pasted().then(() => null)
+    : m?.wardPaste === true && sender.tab && https(sender.url) && !sender.frameId ? pasted(sender.url).then(() => null)
     : m?.wardClipboardClear === true && sender.id === chrome.runtime.id && !sender.tab ? scheduleClipboardClear().then(() => null)
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
       ? twoStepKey().then(() => null)

@@ -445,12 +445,13 @@ assert.equal(bridgeRuntime.at(-1).conditional, true, 'passkey autofill is marked
 assert.equal(JSON.stringify(bridgePosts.at(-1).m), JSON.stringify({ bwliteRes: 'bridge-6', hold: true }));
 { // a trusted paste is reported, with nothing about it
   const before = bridgeRuntime.length;
-  bridgeListeners.paste({ isTrusted: false, target: { type: 'text' } });
-  assert.equal(bridgeRuntime.length, before, 'a page-made paste event is not reported');
-  bridgeListeners.paste({ isTrusted: true, target: { type: 'text', value: 'secret' } });
+  bridgeListeners.paste({ isTrusted: false, target: { tagName: 'INPUT' } });
+  for (const tagName of ['TEXTAREA', 'DIV', 'BODY']) bridgeListeners.paste({ isTrusted: true, target: { tagName } }); // chat boxes, rich text
+  assert.equal(bridgeRuntime.length, before, 'a page-made paste, or one into a textarea or rich text, is not reported');
+  bridgeListeners.paste({ isTrusted: true, target: { tagName: 'INPUT', value: 'secret' } });
   assert.equal(JSON.stringify(bridgeRuntime.slice(before)), JSON.stringify([{ wardPaste: true }]));
   bridgeContext.chrome.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
-  bridgeListeners.paste({ isTrusted: true, target: { type: 'text' } }); // a dead context stays quiet
+  bridgeListeners.paste({ isTrusted: true, target: { tagName: 'INPUT' } }); // a dead context stays quiet
   bridgeContext.chrome.runtime.sendMessage = async (m) => (bridgeRuntime.push(m), { bwliteRes: m.bwliteReq, hold: true, secret: 'discard' });
   bridgeRuntime.length = before;
 }
@@ -707,7 +708,8 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   await sessionStore.set({ 'm:key': testSessionKey, 'm:list': JSON.stringify([
     { id: 'l1', name: 'Menu site', username: 'mia', password: 'pw-m', uris: ['https://menu.example'], totp: 'JBSWY3DPEHPK3PXP' },
     { id: 'l2', name: 'Guarded', username: 'g', password: 'pw-g', uris: ['https://menu.example'], reprompt: true },
-    { id: 'l3', name: 'Elsewhere', username: 'e', password: 'pw-e', uris: ['https://other.example'] }]) });
+    { id: 'l3', name: 'Elsewhere', username: 'e', password: 'pw-e', uris: ['https://other.example'] },
+    { id: 'l4', name: 'No site', username: 'n', password: 'pw-n', uris: [] }]) });
   const realQuery = chrome.tabs.query;
   chrome.tabs.query = async () => [{ id: 21, url: 'https://menu.example/login', active: true }];
   await localStore.set({ used: {} }); // any change rebuilds the menu
@@ -743,17 +745,22 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     assert.equal((await arm('m:l1', onPage))?.armed, undefined, 'a web page cannot arm it');
     assert.equal((await arm('m:l2'))?.armed, false, 're-prompt logins are not armed');
     assert.equal(sessionStore.data.get('pasteNext'), undefined);
+    assert.equal((await arm('m:l4'))?.armed, false, 'a login with no website is not armed');
     assert.equal((await arm('m:l1')).armed, true);
     assert.ok(!JSON.stringify(sessionStore.data.get('pasteNext')).includes('pw-m'), 'only the item key is kept, not the password');
     const w = offscreenMessages.length, n = alarmsCreated.length;
     await sendRuntime({ wardPaste: true }, { tab: { id: 21 }, url: 'http://menu.example/' });
     assert.equal(offscreenMessages.length, w, 'a paste on an http page does nothing');
+    await sendRuntime({ wardPaste: true }, { tab: { id: 22 }, url: 'https://chat.example/room' });
+    assert.equal(offscreenMessages.length, w, 'a paste on another site copies nothing');
+    assert.equal(sessionStore.data.get('pasteNext')?.stage, 'password', 'and leaves it armed');
     await sendRuntime({ wardPaste: true }, onPage);
     assert.equal(offscreenMessages.at(-1).text, 'pw-m', 'the first paste puts the password on the clipboard');
     assert.equal(alarmsCreated.length, n + 1, 'and clears it 30 s later');
     await sendRuntime({ wardPaste: true }, onPage);
     assert.match(offscreenMessages.at(-1).text, /^\d{6}$/, 'the next paste, the one-time code');
     await sendRuntime({ wardPaste: true }, onPage);
+    await sendRuntime({ wardPaste: true }, { tab: { id: 22 }, url: 'https://chat.example/room' });
     assert.equal(offscreenMessages.length, w + 2, 'then nothing');
     assert.equal(sessionStore.data.get('pasteNext'), undefined);
     await arm('m:l1');

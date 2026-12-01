@@ -64,8 +64,9 @@ addEventListener('message', (e) => {
   } catch { fallback(); } // "Extension context invalidated": Ward was reloaded or updated under this page
 });
 chrome.runtime.onMessage.addListener((m) => m?.bwliteRes && send(m, m.bwliteRes));
-// A trusted paste into a page tells background.js, which may then put the next value on the clipboard (Settings >
-// Copying: a login's password after its username, then its code). The message carries nothing about the paste.
+// A trusted paste into an input field tells background.js, which may then put the next value on the clipboard (Settings >
+// Copying: a login's password after its username, then its code). Not a textarea or rich text (chat, mail): a login goes
+// in an input. The message carries nothing about the paste.
 addEventListener('paste', (e) => {
-  if (e.isTrusted) try { chrome.runtime.sendMessage({ wardPaste: true }).catch(() => {}); } catch {} // Ward was reloaded under this page
+  if (e.isTrusted && (e.composedPath?.()[0] || e.target)?.tagName === 'INPUT') try { chrome.runtime.sendMessage({ wardPaste: true }).catch(() => {}); } catch {} // Ward was reloaded under this page
 }, true);
