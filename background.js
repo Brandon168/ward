@@ -820,7 +820,12 @@ async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentI
   if (version !== stateVersion) return session.remove(`pk:${key}`).then(() => fallback);
   if (keys.length) {
     if (await showPill(record, key, keys, v)) return null;
-    await session.set({ [`pk:${key}`]: { ...record, pill: false } });
+    const still = await withStateLock(async () => {
+      if ((await session.get(`pk:${key}`))[`pk:${key}`]?.id !== record.id) return false;
+      await session.set({ [`pk:${key}`]: { ...record, pill: false } });
+      return true;
+    });
+    if (!still) return null; // replaced by a newer request meanwhile, which answered this one
   }
   try {
     await pkWindow(key, tab.windowId);
@@ -863,7 +868,14 @@ async function pickPill(key, pick, sender) {
     return mine;
   };
   const toWindow = async () => {
-    await session.set({ [name]: { ...r, pill: false } });
+    // only while the record is still this request's: a newer request may have replaced it (passkey()), and writing it back
+    // would leave a stale window record that blocks the tab's next request
+    const still = await withStateLock(async () => {
+      if ((await session.get(name))[name]?.id !== r.id) return false;
+      await session.set({ [name]: { ...r, pill: false } });
+      return true;
+    });
+    if (!still) return null;
     await pkWindow(key, sender.tab.windowId).catch(() => answer({ fallback: true }));
     return null;
   };

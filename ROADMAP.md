@@ -68,6 +68,8 @@
   injected only then (pill.js); the passkey window stays for saving, a locked vault and pages Ward can't script. The
   toolbar popup splits into the list and the selected item's details (passkey row with its creation date), and the
   generator opens as a panel over the details with a coloured value and a strength bar.
+- Pill fix (0.14.1): a pill replaced by a newer request can no longer write its stale request back and block the
+  tab's next passkey sign-in ("A passkey request is already pending").
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover
