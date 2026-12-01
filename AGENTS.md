@@ -63,3 +63,5 @@ Preview:
   from the manifests or the repository.
 - docs/design/ holds SYSTEM.md, the original UI mockups (option E was chosen) and 0.4.0 screenshots.
 - The popup refuses to run framed; only the generated preview drops that check. Never weaken it in popup.js.
+
+- A local pre-push hook (not in the repo) blocks pushes whose tree holds personal details. If it fires, replace them with example.com / 192.0.2.x values; never push with --no-verify.
