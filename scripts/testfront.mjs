@@ -72,6 +72,11 @@ const CHECKOUT = `<!doctype html><html><head><meta charset="utf-8"><title>Checko
 ${field('Zip code', 'id="zip"')}<h3>Payment</h3>${field('Card number', 'id="cn"')}${field('MM / YY', 'id="exp"')}${field('CVC', 'id="cvc"')}
 <button>Pay</button></form></body></html>`;
 
+// https://login.test/card: an app's sign-in card (as the Sev app renders one) naming another site, adp.example.
+const CARD = `<!doctype html><html><head><meta charset="utf-8"><title>App</title></head><body><p>Sign in to ADP for me</p>
+<form data-ward-site="adp.example" onsubmit="return false"><input id="cu" type="text" autocomplete="username">
+<input id="cp" type="password" autocomplete="current-password"><button>Submit</button></form></body></html>`;
+
 export async function startFront({ upstream = 'http://localhost:8099', port = 8443 } = {}) {
   const work = mkdtempSync(join(homedir(), '.cache', 'ward-front-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=vault.test',
@@ -80,7 +85,7 @@ export async function startFront({ upstream = 'http://localhost:8099', port = 84
   const server = https({ key: readFileSync(join(work, 'key.pem')), cert: readFileSync(join(work, 'cert.pem')) }, (req, res) => {
     if ((req.headers.host || '').startsWith('login.test')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(req.url === '/passkey' ? PASSKEY : req.url === '/popover' ? POPOVER : req.url === '/checkout' ? CHECKOUT : SIGNIN);
+      return res.end(req.url === '/passkey' ? PASSKEY : req.url === '/popover' ? POPOVER : req.url === '/checkout' ? CHECKOUT : req.url === '/card' ? CARD : SIGNIN);
     }
     const p = request({ host: up.hostname, port: up.port, path: req.url, method: req.method, headers: { ...req.headers, host: up.host } }, (r) => {
       res.writeHead(r.statusCode, r.headers);

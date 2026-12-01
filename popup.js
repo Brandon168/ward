@@ -18,6 +18,9 @@ const collator = { compare: (a, b) => (collatorObj ||= new Intl.Collator()).comp
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false;
+// A trusted app's page (bw.cardApps, the Sev app): onApp is true there; signin is { origins, site } when its sign-in card names
+// a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
+let onApp = false, signin = null, matchUrl = null, siteHost = null;
 // Ward: which item type the vault view shows. Types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity.
 let kind = 0, kindPicked = false; // 0 = all types
 const typeOf = (i) => i?.type || 1;
@@ -149,7 +152,7 @@ async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
-      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
   if (mode === 'pk') {
@@ -186,6 +189,19 @@ async function start() {
   }
   pageUrl = /^https?:\/\//i.test(tab?.url) ? tab.url : null;
   host = pageUrl && new URL(pageUrl).hostname;
+  st.cardApps = bw.cardApps(st.cardApps);
+  onApp = !mode && !!pageUrl && st.cardApps.includes(new URL(pageUrl).origin);
+  matchUrl = pageUrl, siteHost = host;
+  // The card: the focused one, else the newest; the top frame's own origin must still be a trusted one.
+  const asked = onApp && chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: () => {
+    const all = document.querySelectorAll('[data-ward-site]');
+    return [(document.activeElement?.closest?.('[data-ward-site]') || all[all.length - 1])?.dataset.wardSite, self.origin];
+  } }).then(([r]) => {
+    const [site, origin] = r?.result || [];
+    if (!bw.siteUrl(site) || !st.cardApps.includes(origin)) return;
+    signin = { origins: st.cardApps, site: site.toLowerCase() };
+    matchUrl = bw.siteUrl(site), siteHost = signin.site;
+  }, () => {});
   if (!st.accounts && st.protectedKey) s = await migrate();
   const rawAccounts = st.accounts;
   accounts = normalizedAccounts(rawAccounts);
@@ -220,6 +236,7 @@ async function start() {
   if (!unlocked().length) return unlockView();
   const problems = await loadVaults(s);
   await loadEquiv();
+  await asked;
   const last = s.lastSearch;
   if (!mode && last && last.host === host && Date.now() - last.at < 60e3 && typeof last.query === 'string' && (!last.kind || KINDS.some(([k]) => k === last.kind))) {
     ({ query, kind } = last);
@@ -748,7 +765,7 @@ async function copyUser(btn, item) {
   status(''); // an offer for another login no longer applies
   const r = st.pasteNext === false ? null : await chrome.runtime.sendMessage({ wardPasteArm: `${item.a}:${item.id}`, url: pageUrl }).catch(() => null);
   const msg = r?.armed ? 'Password next: paste to copy it.' : '';
-  if (!/^https:\/\//i.test(pageUrl || '') || item.reprompt || bw.forSite([item], pageUrl, (i) => equiv.get(i.a), rank, st.used).length) return msg && status(msg, true);
+  if (!/^https:\/\//i.test(pageUrl || '') || onApp || item.reprompt || bw.forSite([item], pageUrl, (i) => equiv.get(i.a), rank, st.used).length) return msg && status(msg, true); // never the app's own address
   const origin = new URL(pageUrl).origin;
   status(msg, true, [`Add ${host} to this login`, () => addSite(item, origin).then(() => status(`Added ${host} to ${item.name}.`, true), (e) => status(e.message))]);
 }
@@ -782,7 +799,7 @@ async function fill(item, confirmed) {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
-  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard).catch((e) => status(e.message));
+  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin).catch((e) => status(e.message));
   if (!ok) return ok === false && status('No login form for this login on the page');
   if (!await guard()) return status('Vault locked before filling finished');
   await markUsed(item); // before the clipboard, which can throw and leave the fill unrecorded
@@ -969,7 +986,7 @@ function vaultView() {
     if (scroll) rows.find((r) => r.key === key)?.el.scrollIntoView({ block: 'nearest' });
   };
   // Worked out once per view, not per keystroke: this site's logins, recent items, and each item's search text.
-  here = pageUrl ? bw.forSite(vault, pageUrl, (i) => equiv.get(i.a), rank, st.used) : [];
+  here = matchUrl ? bw.forSite(vault, matchUrl, (i) => equiv.get(i.a), rank, st.used) : [];
   const hereSet = new Set(here);
   const byKey = new Map(vault.map((i) => [keyOf(i), i]));
   const recentAll = Object.entries(st.used || {}).sort((a, b) => b[1] - a[1]).map(([k]) => byKey.get(k)).filter(Boolean);
@@ -1018,7 +1035,7 @@ function vaultView() {
       groups.push([`${hits.length} match${hits.length === 1 ? '' : 'es'}`, [...hits.filter((i) => hereSet.has(i)), ...hits.filter((i) => !hereSet.has(i))]]);
     } else {
       const site = (!kind || kind === 1) ? here : [];
-      if (site.length) groups.push([`For ${host}`, site]);
+      if (site.length) groups.push([`For ${siteHost}`, site]);
       if (!kind) {
         const recent = recentAll.filter((i) => !hereSet.has(i)).slice(0, 5), shown = new Set([...site, ...recent]);
         if (recent.length) groups.push(['Recent', recent]);
@@ -1060,7 +1077,7 @@ function vaultView() {
       h('button', { className: 'link', onclick: accountsView }, `Vaults (${accounts.length})`)));
   // A checkout-looking page with no logins opens on Cards.
   if (!kindPicked && formPage && /checkout|payment|billing|\/pay\b|\/cart|\/order/i.test(new URL(pageUrl).pathname)
-    && !bw.forSite(vault, pageUrl, (i) => equiv.get(i.a), rank, st.used).length && vault.some((i) => typeOf(i) === 3)) kind = 3;
+    && !here.length && vault.some((i) => typeOf(i) === 3)) kind = 3;
   kindPicked = true;
   draw();
   focusOnOpen(q);
@@ -1104,6 +1121,18 @@ function settingsView() {
   };
   const neverList = siteList('neverSave', (site) => `Offer to save on ${site} again`);
   const blockedList = siteList('blockedSites', (site) => `Show Ward's menu and save offers on ${site} again`);
+  // Sign-in cards: apps whose cards may name the site they are for (bw.cardApps). Typed in here only, never offered for the page.
+  const appList = siteList('cardApps', (o) => `Stop matching sign-in cards on ${o} to the site they name`);
+  const appInput = h('input', { placeholder: 'App address (https://…)', ariaLabel: 'App address' }), appErr = h('p', { className: 'err' });
+  const appAdd = h('form', { className: 'inline', onsubmit: async (e) => {
+    e.preventDefault();
+    let o = '';
+    try { o = new URL(appInput.value.trim()).origin; } catch {}
+    if (!bw.cardApps([o]).length) return (appErr.textContent = 'Use the app\'s https:// address');
+    appErr.textContent = appInput.value = '';
+    await local.set({ cardApps: (st.cardApps = [...new Set(st.cardApps.concat(o))]) });
+    appList.draw();
+  } }, appInput, h('button', {}, 'Add'));
   // Block the page the popup was opened on, unless it already is (an entry covers its subdomains)
   const blockable = !!host && bw.blockedSites([host]).length > 0 && !bw.siteBlocked(bw.blockedSites(st.blockedSites), pageUrl);
   const blockHere = blockable && h('button', {
@@ -1174,6 +1203,9 @@ function settingsView() {
     toggle('contextMenu', 'Show Ward in the right-click menu', 'Fill and copy from the right-click menu in a field'),
     h('p', { className: 'muted' }, 'Blocked sites: no in-page menu, save offers or passkey prompts. The toolbar icon still fills.'),
     blockedList, blockHere,
+    h('p', { className: 'muted', title: 'Such an app marks a sign-in form with the site it is for (data-ward-site). On any other page that mark is ignored, so a page can\'t claim to be your bank.' },
+      'Sign-in cards: on these apps, a sign-in card fills with the logins for the site it names (the Sev app by default).'),
+    appList, appAdd, appErr,
     h('h2', {}, 'Saving'),
     toggle('offerLogins', 'Offer to save new and changed logins', 'After you sign in with a password Ward does not have yet'),
     toggle('offerForms', 'Offer to save cards and addresses', 'After you submit a checkout or address form with a card or address you typed. Off: Ward does not watch what you type into card or address fields (filling them from its menu still works).'),
@@ -1482,7 +1514,7 @@ function editView(item, back = vaultView) {
   const hidden = item?.viewPassword === false; // hidden by an organization policy: left empty, the saved one is kept
   const pass = h('input', { type: 'password', value: hidden ? '' : item?.password || '', placeholder: hidden ? 'Hidden by your organization' : null });
   const totp = h('input', { value: item?.totp || '', placeholder: 'Secret or otpauth:// URI' });
-  const uris = uriEditor(item ? item.uris.map((u, n) => [u, item.m?.[n] ?? null]) : host ? [[new URL(tab.url).origin, null]] : []);
+  const uris = uriEditor(item ? item.uris.map((u, n) => [u, item.m?.[n] ?? null]) : signin ? [[matchUrl, null]] : host && !onApp ? [[new URL(tab.url).origin, null]] : []);
   const notes = h('textarea', { rows: 3, value: item?.notes || '' });
   const custom = fieldsEditor(item?.fields, hidden, 1);
   const target = !item && unlocked().length > 1 && h('select', {}, unlocked().map((a) => h('option', { value: a.id }, a.label)));

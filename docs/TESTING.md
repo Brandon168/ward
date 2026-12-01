@@ -150,6 +150,13 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     with "copy the one-time code" on): the code. A paste in a tab of another site, or into a textarea or rich-text box, does nothing and leaves it armed (the right paste within 60 s still works). The login's own saved URLs don't matter: search for a login that doesn't match the page, copy its username and paste on the page (also into a field of a cross-origin iframe on it): the password follows. The status line then offers "Add <site> to this login"; one tap adds the page's address to the login, and next time the toolbar icon fills it. A re-prompt login
     never copies its password this way. Settings > Copying > "After pasting a username, copy the password next" off:
     nothing is copied at a paste. The status line under the list says "Password next" after the username copy.
+26. **Sign-in cards (0.13.0)**: in the Sev app (https://sev.7ven.org), have Sev send a sign-in card with `site=` (e.g.
+    `:secret user Username site=adp.com show=1 to=...` and `:secret pw Password site=adp.com to=...`). Click the username
+    field: Ward's menu lists the adp.com logins; pick one: both fields fill. Reopen and use the popup instead: the list
+    says "For adp.com" and Fill fills the card. Copy a username in the popup there: no "Add this site" offer; submitting
+    the card brings no save offer. Settings > Autofill > Sign-in cards lists https://sev.7ven.org; remove it: the card
+    gets nothing (the Sev page's own logins, usually none). Add it back with the field. On any other page a form with
+    `data-ward-site` behaves as if the attribute weren't there (try a local test page naming a site you have a login for).
 
 ### Automated two-step checks
 

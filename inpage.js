@@ -15,7 +15,12 @@ if (!globalThis.bwliteFill) {
   // loose: with no password field, fall back to the only text field (the username step of a two-step login).
   // user is an input or undefined, never false: `false?.value` is undefined, and .trim() on it threw on every click.
   // ponytail: fields inside shadow DOM aren't seen.
-  const loginFields = (loose) => {
+  // card: an app's sign-in card (data-ward-site): its fields say what they are
+  const loginFields = (loose, card) => {
+    if (card) {
+      const all = [...card.querySelectorAll('input')].filter(visible), by = (a) => all.find((i) => i.autocomplete === a);
+      return { all, user: by('username'), pw: by('current-password'), otp: by('one-time-code') };
+    }
     const root = document.activeElement?.closest('form') || document;
     const all = [...root.querySelectorAll('input')].filter(visible), pw = all.find((i) => i.type === 'password');
     const texts = (pw ? all.slice(0, all.indexOf(pw)) : all).filter((i) => ['text', 'email', 'tel'].includes(i.type));
@@ -24,8 +29,12 @@ if (!globalThis.bwliteFill) {
   };
 
   let filling = false; // the fill focuses the fields; that must not reopen the menu under them
-  globalThis.bwliteFill = (username, password, code) => {
-    const { user, pw } = loginFields(true);
+  // site: a card background.js trusts; the focused one naming it, else the newest
+  globalThis.bwliteFill = (username, password, code, site) => {
+    const card = site && [document.activeElement?.closest?.('[data-ward-site]'), ...[...document.querySelectorAll('[data-ward-site]')].reverse()]
+      .find((c) => c?.dataset.wardSite === site);
+    if (site && !card) return false;
+    const { user, pw, otp } = loginFields(true, card);
     let filled = false;
     const set = (el, v) => {
       filling = true;
@@ -38,6 +47,7 @@ if (!globalThis.bwliteFill) {
     };
     if (user && username) set(user, username);
     if (pw && password) set(pw, password);
+    if (otp && code) set(otp, code);
     if (code) navigator.clipboard.writeText(code).catch(() => {});
     return filled;
   };

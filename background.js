@@ -24,7 +24,7 @@ async function vault() {
 async function build() {
   const version = stateVersion;
   const stored = await local.get(['accounts', 'used', 'neverSave', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch',
-    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext']);
+    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext', 'cardApps']);
   const seen = new Set();
   const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
@@ -116,8 +116,12 @@ async function build() {
   const contextMenu = stored.contextMenu !== false, copyTotp = stored.copyTotp !== false, pasteNext = stored.pasteNext !== false, blockedSites = bw.blockedSites(stored.blockedSites);
   bw.setDefaultMatch(stored.defaultMatch); // match type for URLs without their own (Settings > Matching)
   return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp, pasteNext,
-    blockedSites, items, open, equiv, rank });
+    blockedSites, cardApps: bw.cardApps(stored.cardApps), items, open, equiv, rank });
 }
+// A trusted app's sign-in card (bw.cardApps): the URL the in-page menu matches its site as, or null. Only the top frame,
+// and its origin as Chrome reports it (sender.origin), never as the page says; the site the page names is all it adds.
+const cardUrl = (v, sender, site) => (site && sender.frameId === 0 && typeof sender.origin === 'string'
+  && originOf(sender.url) === sender.origin && v.cardApps.includes(sender.origin) ? bw.siteUrl(site) : null);
 const forSite = (v, url) => bw.forSite(v.items, url, (i) => v.equiv.get(i.a), v.rank, v.used);
 // Blocked sites (Settings > Autofill): no menu, save offers or passkey prompts where the frame or the tab is one.
 const blockedAt = (v, ...urls) => urls.some((u) => u && bw.siteBlocked(v.blockedSites, u));
@@ -409,7 +413,8 @@ async function submitted(tabId, url, credentials, tabUrl) {
   username ||= prev?.username || '';
   const version = stateVersion;
   const v = await vault();
-  if (version !== stateVersion || !v.open || !v.offerLogins || v.neverSave.includes(new URL(url).hostname) || blockedAt(v, url, tabUrl)) return session.remove(key);
+  if (version !== stateVersion || !v.open || !v.offerLogins || v.neverSave.includes(new URL(url).hostname) || blockedAt(v, url, tabUrl)
+    || v.cardApps.includes(origin)) return session.remove(key); // a trusted app's sign-in card is for another site: never save it as the app's
   const logins = forSite(v, url);
   const lower = username.toLowerCase();
   const same = username ? logins.filter((i) => i.username.toLowerCase() === lower) : logins.length === 1 ? logins : [];
@@ -625,11 +630,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       && senderOrigin
       ? (m.conditional === true && m.kind === 'get' ? hold(m, sender) : passkey(m, sender)).catch(() => ({ bwliteRes: m.bwliteReq, fallback: true }))
       : Promise.resolve({ bwliteRes: m.bwliteReq, fallback: true })
-    : m?.bwliteMenu === true && sender.tab && http(sender.url) ? menu(sender, m.pk === true && senderOrigin)
+    : m?.bwliteMenu === true && sender.tab && http(sender.url) ? menu(sender, m.pk === true && senderOrigin, m.site)
     : typeof m?.wardPasskey === 'string' && m.wardPasskey.length < 300 && senderOrigin ? pickHeld(m.wardPasskey, sender)
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
-    : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender)
+    : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender, m.site)
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
     : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
     : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit, sender.tab.url).then(() => null)
@@ -653,9 +658,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 // The menu sees usernames and names only; the password goes out on a click, to the frame whose URL matches.
 // pk: Ward holds the page's passkey autofill request: its passkeys come first (their logins aren't listed again) and
 // a last `device` row hands the request to the browser.
-async function menu(sender, pk) {
+async function menu(sender, pk, site) {
   if (!http(sender.url)) return [];
-  const v = await vault();
+  const v = await vault(), url = cardUrl(v, sender, site) || sender.url;
   const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
   const held = pk && await heldFor(sender);
   if (!v.menuLogins || blockedAt(v, sender.url, sender.tab.url)) { // Settings > Autofill: no menu here; the browser takes a held request
@@ -665,7 +670,7 @@ async function menu(sender, pk) {
   const rows = (held && v.passkeyMenu ? heldKeys(v, held) : []).slice(0, 4).map(({ i, p, n }) =>
     ({ k: `${i.a}:${i.id}:${n}`, pk: true, username: p.userName || i.username, name: i.name, vault: label(i.a) }));
   const listed = new Set(rows.map((r) => r.k.slice(0, r.k.lastIndexOf(':'))));
-  const out = rows.concat(forSite(v, sender.url).filter((i) => !i.reprompt && !listed.has(`${i.a}:${i.id}`)).slice(0, 8 - rows.length).map((i) => ({
+  const out = rows.concat(forSite(v, url).filter((i) => !i.reprompt && !listed.has(`${i.a}:${i.id}`)).slice(0, 8 - rows.length).map((i) => ({
     k: `${i.a}:${i.id}`, username: i.username, name: i.name, vault: label(i.a),
   })));
   // nothing to show (locked meanwhile, setting off): the browser takes the request; its list shows on the next click
@@ -700,18 +705,18 @@ async function wardWindow(o, windowId) {
   return chrome.windows.create(o);
 }
 
-async function fillFromMenu(k, sender) {
+async function fillFromMenu(k, sender, site) {
   const v = await vault();
-  const version = stateVersion;
+  const version = stateVersion, card = cardUrl(v, sender, site);
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
-  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, sender.url, v.equiv.get(item.a))) return null;
+  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, card || sender.url, v.equiv.get(item.a))) return null;
   if (!await markUsed(item, version)) return null;
   const beforeCode = await session.get(`${item.a}:key`);
   if (!beforeCode[`${item.a}:key`]) return null;
   const code = await fillCode(v, item);
   const afterCode = await session.get(`${item.a}:key`);
   if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
-  return { username: item.username, password: item.password, code };
+  return { username: item.username, password: item.password, code, ...(card && { site }) };
 }
 
 // Ward: the menu under a card or address field. inpage.js asks after a click in a field that looks like one; the

@@ -6,7 +6,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   // --- menu under a login field: logins for this frame's site, from background.js. A closed shadow root keeps the
   // usernames out of the page's reach; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
-  let menuGuard;
+  let menuGuard, menuSite; // the site the field's sign-in card names (data-ward-site); background.js decides
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), menu?.remove(), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
   // Ward: the menu opens only right after a real pointer press on the field or a Tab/arrow key press, never on a
   // focus the page made with field.focus(), so a page can't pop it open under a decoy.
@@ -56,8 +56,8 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     if (verdict !== 'ok') return closeMenu();
     closeMenu();
     if (message) return ask(message);
-    const c = await ask({ bwliteFillKey: fillKey });
-    if (c) bwliteFill(c.username, c.password, c.code);
+    const c = await ask({ bwliteFillKey: fillKey, site: menuSite });
+    if (c) bwliteFill(c.username, c.password, c.code, c.site);
   });
   function showMenu(field, logins) {
     const r = field.getBoundingClientRect();
@@ -143,10 +143,11 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     if (filling() || f === menuFor) return;
     closeMenu();
     if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) || !userFocused(f)) return;
-    const { user, pw } = loginFields(false);
+    const card = f.closest('[data-ward-site]'), site = menuSite = card?.dataset.wardSite;
+    const { user, pw } = loginFields(false, card);
     let rows;
     // wardHeld (bridge.js): Ward holds this page's passkey autofill request, so ask for its passkeys too
-    if ((f === user || f === pw) && f.autocomplete !== 'new-password') rows = await ask({ bwliteMenu: true, ...(globalThis.wardHeld && { pk: true }) });
+    if ((f === user || f === pw) && f.autocomplete !== 'new-password') rows = await ask({ bwliteMenu: true, site, ...(globalThis.wardHeld && { pk: true }) });
     // else, or nothing to fill (a checkout's email field): cards or identities
     if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
     if (rows?.length && document.activeElement === f && !menu) showMenu(f, rows);

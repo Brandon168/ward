@@ -100,7 +100,9 @@ colour in a view. The only literal colours are the avatar palette and the vault 
   locked", "Unlock to fill your logins" ("… your cards" / "… your addresses" under those fields; "Sign in to Ward"
   with no vault), which opens Ward.
 - Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when
-  empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com").
+  empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com"). A list that grants
+  trust (Sign-in cards) is never offered for the current page: it adds through an `.inline` row under the list (input,
+  then an "Add" button) with an `.err` line, typed by hand.
 - Feedback goes on the control that caused it (a copied button turns `--ok`), not in toasts.
 
 ## Copy

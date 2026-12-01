@@ -62,6 +62,7 @@ try {
   const item = { totp: '', notes: '', uris: ['https://login.test/'] };
   await bw.saveCipher(s, l.userKey, null, { ...item, name: 'Login test', username: 'ben', password: '', passkey: made.passkey });
   await bw.saveCipher(s, l.userKey, null, { ...item, name: 'Login test (password)', username: 'ann', password: 'pw-ann' });
+  await bw.saveCipher(s, l.userKey, null, { ...item, name: 'ADP', username: 'adp-user', password: 'pw-adp', uris: ['https://adp.example/'] });
   await bw.saveCipher(s, l.userKey, null, { type: 4, name: 'Home', notes: '', identity: { firstName: 'Ann', lastName: 'Lee',
     address1: '1 Main St', city: 'Austin', state: 'TX', postalCode: '78701', email: 'ann@example.com' } });
   await bw.saveCipher(s, l.userKey, null, { type: 3, name: 'Visa', notes: '', card: { cardholderName: 'Ann Lee',
@@ -215,6 +216,24 @@ try {
   rows = await openMenu(pop);
   assert.ok(rows.some((r) => r.text.endsWith('ann')), `menu back on: ${JSON.stringify(rows.map((r) => r.text))}`);
   console.log('Settings > Autofill: blocked sites and the menu switches decide which page scripts run');
+
+  // 9. Sign-in cards (0.13.0): a form naming adp.example gets the ADP login only on a trusted app's page; elsewhere the
+  // page's own logins, as if the attribute weren't there.
+  const names = (r) => r.map((x) => x.text);
+  await pop.goto('https://login.test/card');
+  await sleep(500);
+  rows = await openMenu(pop, '#cu');
+  assert.ok(!names(rows).some((t) => t.includes('adp-user')) && names(rows).some((t) => t.endsWith('ann')), `untrusted page names a site: ${JSON.stringify(names(rows))}`);
+  await setLocal({ cardApps: ['https://login.test'] });
+  await pop.goto('https://login.test/card');
+  await sleep(500);
+  rows = await openMenu(pop, '#cu');
+  assert.deepEqual(names(rows), ['A ADP adp-user'], `trusted app: ${JSON.stringify(names(rows))}`);
+  await pop.click(rows[0].x, rows[0].y);
+  await pop.waitFor(`document.getElementById('cp').value === 'pw-adp'`, 5000);
+  assert.equal(await pop.eval(`document.getElementById('cu').value`), 'adp-user');
+  await setLocal({ cardApps: null });
+  console.log('sign-in cards: a trusted app\'s card fills the site it names; an untrusted page can\'t name one');
   console.log('passkey autofill e2e ok');
 } finally {
   await b.close();

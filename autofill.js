@@ -1,24 +1,28 @@
 // Filling a tab, shared by the popup and background.js (shortcut). The work in the page is inpage.js's bwliteFill.
-import { matches, baseDomain } from './bw.js';
+import { matches, baseDomain, siteUrl } from './bw.js';
 
 // Fills every frame of the tab whose own URL matches the login, so a login form in an iframe is reached but a frame
 // from another site never gets the password. code: TOTP to put on the clipboard from the page.
-export async function fillTab(tabId, item, equiv, code = null, guard = async () => true) {
+// claim: { origins, site } when the tab is a trusted app's sign-in card (bw.cardApps): its top frame, if its own origin is
+// one of those, matches as the card's site and fills that card's form only.
+export async function fillTab(tabId, item, equiv, code = null, guard = async () => true, claim = null) {
   const all = { tabId, allFrames: true };
   if (!await guard()) return false;
   await chrome.scripting.executeScript({ target: all, files: ['inpage.js'] });
   if (!await guard()) return false;
-  const frames = (await chrome.scripting.executeScript({ target: all, func: () => location.href }))
-    .filter((r) => /^https?:/.test(r.result) && matches(item, r.result, equiv));
-  const res = await Promise.all(frames.map(async ({ frameId, result: href, documentId: frameDocumentId }) => {
+  const claimed = claim && siteUrl(claim.site);
+  const frames = (await chrome.scripting.executeScript({ target: all, func: () => [location.href, self.origin] }))
+    .map((r) => ({ ...r, result: r.result?.[0], site: claimed && r.frameId === 0 && claim.origins.includes(r.result?.[1]) ? claim.site : null }))
+    .filter((r) => /^https?:/.test(r.result) && matches(item, r.site ? claimed : r.result, equiv));
+  const res = await Promise.all(frames.map(async ({ frameId, result: href, documentId: frameDocumentId, site }) => {
     // Lock/revocation and navigation can happen during TOTP generation or
     // while another frame is being injected. Check immediately before each
     // credential handoff as well as inside the page.
     if (!await guard()) return [];
     return chrome.scripting.executeScript({
       target: frameDocumentId ? { tabId, documentIds: [frameDocumentId] } : { tabId, frameIds: [frameId] },
-      args: [href, item.username, item.password, code],
-      func: (expected, u, p, c) => location.href === expected && bwliteFill(u, p, c), // the frame may have navigated meanwhile
+      args: [href, item.username, item.password, code, site],
+      func: (expected, u, p, c, s) => location.href === expected && bwliteFill(u, p, c, s), // the frame may have navigated meanwhile
     }).catch(() => []); // a frame that went away must not hide the fill that worked in another
   }));
   return res.some(([r]) => r?.result);

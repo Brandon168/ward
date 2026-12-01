@@ -86,8 +86,13 @@ Loading from a specific commit means nothing changes until you pull and reload o
   you copied it on (any frame, so a secure form in an iframe counts, even when the login's saved URL doesn't match) puts
   its password on the clipboard, the next paste its one-time code (setting, Copying; a paste in another tab or site, in
   a textarea or rich text, or outside the browser's web pages changes nothing and leaves it armed for 60 s; re-prompt
-  logins are skipped). Copying the username of a login that doesn't match the page offers "Add this site to this login". Ward remembers your last search, type chip and selection for a minute on the same site, so
+  logins are skipped). Copying the username of a login that doesn't match the page offers "Add this site to this login" (never on a sign-in card app such as Sev). Ward remembers your last search, type chip and selection for a minute on the same site, so
   reopening after pasting finds them again, with the text selected.
+- Sign-in cards (0.13.0): an app you trust (Settings > Autofill > Sign-in cards; the Sev app by default) can mark a
+  sign-in form with the site it is for (`data-ward-site="adp.com"`, fields with `autocomplete` username,
+  current-password, one-time-code). There, Ward's menu, Fill and the popup's logins are that site's: one click fills
+  the card. Only the top frame of a listed https origin counts, as Chrome reports it; anywhere else the mark is
+  ignored, so a page can't claim to be your bank. No save offers on those apps either: the login belongs to the site.
 - Settings: Account (log out per vault), Autofill, saving offers, copying, locking, Touch ID, appearance (follows the
   system). Settings live in each browser, so a work browser can differ from a personal one.
 - Autofill settings (0.11.0), each on unless turned off: Ward's menu on sign-in fields; on card and address fields;

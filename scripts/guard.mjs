@@ -41,7 +41,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // 282 -> 288 KB (2026-11-30): Settings > Autofill (0.11.0): the switches, blocked sites, registering the page scripts.
 // pageScriptsBytes 31,000 -> 31,500, first-party 288 -> 296 KB (2026-12-01): remembering the last search for a minute
 // (popup.js) and copying the password at the next paste (0.12.0): bridge.js reports a trusted paste, ~460 bytes on every page.
-const BUDGET = { pageScriptsBytes: 31_500, firstPartyJsBytes: 296_000 };
+// pageScriptsBytes 31,500 -> 32,500, first-party 296 -> 302 KB (2026-12-01): sign-in cards from a trusted app (0.13.0):
+// the menu and fill read data-ward-site and the card's own autocomplete roles (~920 bytes); Settings > Sign-in cards.
+const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 302_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
