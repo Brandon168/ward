@@ -59,8 +59,8 @@
   search, type chip and selected row are back with the search text selected. Copying a username also arms "password
   next": the first paste on an https page puts that login's password on the clipboard (cleared after 30 s), the next
   paste its one-time code. Settings > Copying switch; skipped for re-prompt logins; pastes outside web pages aren't seen.
-- Sign-in cards (0.13.0): in a trusted app (Settings > Autofill > Sign-in cards, default the Sev app at
-  https://sev.7ven.org) a form marked `data-ward-site="<host>"` gets that site's logins in the in-page menu, Fill and the
+- Sign-in cards (0.13.0): in a trusted app (Settings > Autofill > Sign-in cards; none is trusted until you add
+  its address; 0.13.1 dropped the built-in default) a form marked `data-ward-site="<host>"` gets that site's logins in the in-page menu, Fill and the
   popup's list, and fills the card's fields by their autocomplete roles. Honored only in the app's top frame, by the
   origin Chrome reports; ignored everywhere else. No save offers and no "Add this site" on those apps.
 

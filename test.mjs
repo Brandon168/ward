@@ -146,12 +146,12 @@ assert.deepEqual(bw.forSite(grouped, 'https://shared.example/', (i) => perVaultE
   globalThis.fetch = realFetch;
 }
 { // the default match detection (Settings > Matching) applies to URLs without their own
-  const gym = item(['https://gym.7ven.org']);
-  assert.ok(bw.matches(gym, 'https://qb.7ven.org/'), 'base domain by default');
+  const gym = item(['https://gym.example.com']);
+  assert.ok(bw.matches(gym, 'https://qb.example.com/'), 'base domain by default');
   assert.equal(bw.setDefaultMatch(1), 1);
-  assert.ok(!bw.matches(gym, 'https://qb.7ven.org/'), 'host default keeps a subdomain login on its subdomain');
-  assert.ok(bw.matches(gym, 'https://gym.7ven.org/login'));
-  assert.ok(bw.matches(item(['https://gym.7ven.org'], [0]), 'https://qb.7ven.org/'), 'an explicit base domain still wins');
+  assert.ok(!bw.matches(gym, 'https://qb.example.com/'), 'host default keeps a subdomain login on its subdomain');
+  assert.ok(bw.matches(gym, 'https://gym.example.com/login'));
+  assert.ok(bw.matches(item(['https://gym.example.com'], [0]), 'https://qb.example.com/'), 'an explicit base domain still wins');
   assert.equal(bw.setDefaultMatch(5), 0, 'never and unknown values fall back to base domain');
   assert.equal(bw.setDefaultMatch(undefined), 0);
 }
@@ -196,20 +196,21 @@ authorized = true;
 assert.equal(await fillTab(1, { uris: ['https://example.com'] }, null, null, async () => authorized), true);
 assert.deepEqual(fillTargets, [{ tabId: 1, allFrames: true }, { tabId: 1, allFrames: true }, { tabId: 1, frameIds: [0] }],
   'fill checks every frame and fills only the matching one');
-// A trusted app's sign-in card (Sev): its top frame matches as the site the card names, and only there.
-const adp = { uris: ['https://my.adp.com'] }, apps = bw.cardApps(undefined);
-assert.deepEqual(apps, ['https://sev.7ven.org'], 'the Sev app is trusted by default');
+// A trusted app's sign-in card (an app the user trusts): its top frame matches as the site the card names, and only there.
+const adp = { uris: ['https://my.adp.com'] }, apps = bw.cardApps(['https://app.example.com']);
+assert.deepEqual(bw.cardApps(undefined), [], 'no app is trusted until the user adds one');
+assert.deepEqual(apps, ['https://app.example.com'], 'a listed https origin is trusted');
 assert.deepEqual(bw.cardApps(['https://a.example', 'http://b.example', 'https://x.example/path', 7]), ['https://a.example'], 'only https origins');
 assert.deepEqual(bw.cardApps([]), [], 'an emptied list stays empty');
 assert.equal(bw.siteUrl('ADP.com'), 'https://adp.com/');
 for (const bad of ['adp', 'adp.com/x', 'https://adp.com', 'a b.com', '', null]) assert.equal(bw.siteUrl(bad), null, `not a site: ${bad}`);
-frames = [{ frameId: 0, result: ['https://sev.7ven.org/', 'https://sev.7ven.org'] }];
+frames = [{ frameId: 0, result: ['https://app.example.com/', 'https://app.example.com'] }];
 fillTargets.length = 0;
-assert.equal(await fillTab(1, adp, null, null, async () => true), false, 'no card: the Sev page is not adp.com');
+assert.equal(await fillTab(1, adp, null, null, async () => true), false, 'no card: the app page is not adp.com');
 assert.equal(await fillTab(1, adp, null, null, async () => true, { origins: apps, site: 'adp.com' }), true, 'the card names adp.com');
 for (const [f, why] of [[{ frameId: 0, result: ['https://evil.example/', 'https://evil.example'] }, 'an untrusted page'],
-  [{ frameId: 3, result: ['https://sev.7ven.org/x', 'https://sev.7ven.org'] }, 'a frame inside the app'],
-  [{ frameId: 0, result: ['https://sev.7ven.org/', 'null'] }, 'a sandboxed document']]) {
+  [{ frameId: 3, result: ['https://app.example.com/x', 'https://app.example.com'] }, 'a frame inside the app'],
+  [{ frameId: 0, result: ['https://app.example.com/', 'null'] }, 'a sandboxed document']]) {
   frames = [f];
   assert.equal(await fillTab(1, adp, null, null, async () => true, { origins: apps, site: 'adp.com' }), false, `${why} can't name a site`);
 }
@@ -583,12 +584,14 @@ await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', userna
 const badTotpFill = await sendRuntime({ bwliteFillKey: 'b:b1' }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.equal(badTotpFill.password, 'p', 'bad TOTP does not suppress password fill');
 assert.equal(badTotpFill.code, null, 'bad TOTP is omitted from the clipboard payload');
-// A sign-in card naming two.example: honored in the Sev app's top frame (Chrome's sender.origin), nowhere else.
+// A sign-in card naming two.example: honored in a trusted app's top frame (Chrome's sender.origin), nowhere else.
 {
-  const sev = { tab: { id: 1 }, frameId: 0, url: 'https://sev.7ven.org/', origin: 'https://sev.7ven.org' };
+  const sev = { tab: { id: 1 }, frameId: 0, url: 'https://app.example.com/', origin: 'https://app.example.com' };
+  assert.ok(!(await sendRuntime({ bwliteMenu: true, site: 'two.example' }, sev)).some((i) => i.username === 'b'), 'no trusted app by default: the card means nothing');
+  await localStore.set({ cardApps: ['https://app.example.com'] });
   assert.deepEqual((await sendRuntime({ bwliteMenu: true, site: 'two.example' }, sev)).map((i) => i.username), ['b'], 'the card names two.example');
   assert.equal((await sendRuntime({ bwliteFillKey: 'b:b1', site: 'two.example' }, sev))?.site, 'two.example', 'its fill goes to the card');
-  assert.equal(await sendRuntime({ bwliteFillKey: 'b:b1' }, sev), null, 'no card: the Sev page itself is not two.example');
+  assert.equal(await sendRuntime({ bwliteFillKey: 'b:b1' }, sev), null, 'no card: the app page itself is not two.example');
   for (const [sender, why] of [[{ ...sev, url: 'https://evil.example/', origin: 'https://evil.example' }, 'an untrusted page'],
     [{ ...sev, frameId: 2 }, 'a frame inside the app'], [{ ...sev, origin: 'null' }, 'a sandboxed document'], [{ ...sev, origin: undefined }, 'no origin from Chrome']]) {
     assert.ok(!(await sendRuntime({ bwliteMenu: true, site: 'two.example' }, sender)).some((i) => i.username === 'b'), `${why} can't name a site`);
@@ -597,6 +600,7 @@ assert.equal(badTotpFill.code, null, 'bad TOTP is omitted from the clipboard pay
   await localStore.set({ cardApps: [] });
   assert.ok(!(await sendRuntime({ bwliteMenu: true, site: 'two.example' }, sev)).some((i) => i.username === 'b'), 'Settings can untrust the app');
   await localStore.remove('cardApps');
+  assert.ok(!(await sendRuntime({ bwliteMenu: true, site: 'two.example' }, sev)).some((i) => i.username === 'b'), 'with no setting nothing is trusted');
 }
 await Promise.all([
   sendRuntime({ bwliteUsed: { a: 'b', id: 'b1' } }, {}),

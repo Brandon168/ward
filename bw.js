@@ -516,10 +516,10 @@ export function siteBlocked(list, url) {
   try { host = new URL(url).hostname; } catch { return false; }
   return list.some((b) => host === b || host.endsWith(`.${b}`));
 }
-// Ward: sign-in cards in a trusted app (Settings > Autofill > Sign-in cards; default the Sev app). Such a page marks a
+// Ward: sign-in cards in a trusted app (Settings > Autofill > Sign-in cards; none trusted until the user adds one). Such a page marks a
 // form with data-ward-site="adp.com" and Ward matches its logins against that site instead of the page. Honored only
 // in the top frame of one of these origins; anywhere else the attribute means nothing (a phishing page can't name a bank).
-export const CARD_APPS = ['https://sev.7ven.org'];
+export const CARD_APPS = [];
 export const cardApps = (list) => (Array.isArray(list) ? list : CARD_APPS).filter((o) => typeof o === 'string' && /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?$/.test(o));
 // The URL a card's claimed site matches as: https://<host>/, or null for anything that isn't a plain host name.
 export const siteUrl = (site) => (typeof site === 'string' && site.length < 254 && plainHost(site.toLowerCase()) && site.includes('.') ? `https://${site.toLowerCase()}/` : null);

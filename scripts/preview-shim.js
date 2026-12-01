@@ -6,7 +6,7 @@ const view = window.WARD_VIEW || 'popup';
 const list = [
   { id: 'gh', name: 'GitHub', username: 'brandon@example.com', password: 'pw1', uris: ['https://github.com'], totp: 'JBSWY3DPEHPK3PXP', a: 'v',
     passkeys: [{ rpId: 'github.com', credentialId: '0b6f7c1e-2f4a-4d6b-9c1e-1a2b3c4d5e6f', userName: 'brandon@example.com' }] },
-  { id: 'gw', name: 'GitHub (work)', username: 'bre@company.com', password: 'pw2', uris: ['https://github.com'], totp: 'JBSWY3DPEHPK3PXQ', a: 'v' },
+  { id: 'gw', name: 'GitHub (work)', username: 'ann@company.example', password: 'pw2', uris: ['https://github.com'], totp: 'JBSWY3DPEHPK3PXQ', a: 'v' },
   { id: 'am', name: 'Amazon', username: 'ann@example.com', password: 'pw3', uris: ['https://amazon.com'], a: 'v' },
   { id: 've', name: 'Vercel', username: 'brandon@example.com', password: 'pw4', uris: ['https://vercel.com'], a: 'v' },
   { id: 'nf', name: 'Netflix', username: 'family@example.com', password: 'pw5', uris: ['https://netflix.com'], a: 'v', reprompt: true },

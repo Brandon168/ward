@@ -72,12 +72,12 @@
     "https://${requested}",
     "https://${rpid}",
     "https://${site.tolowercase",
+    "https://${typed}",
     "https://${u}",
     "https://${value}",
     "https://*.${d}",
     "https://api.bitwarden.${cloud[1]}",
     "https://identity.bitwarden.${cloud[1]}",
-    "https://sev.7ven.org",
     "https://vault.bitwarden.com",
     "https://vault.example.com"
   ],

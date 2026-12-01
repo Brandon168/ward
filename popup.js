@@ -18,7 +18,7 @@ const collator = { compare: (a, b) => (collatorObj ||= new Intl.Collator()).comp
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false;
-// A trusted app's page (bw.cardApps, the Sev app): onApp is true there; signin is { origins, site } when its sign-in card names
+// A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
 let onApp = false, signin = null, matchUrl = null, siteHost = null;
 // Ward: which item type the vault view shows. Types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity.
@@ -1123,12 +1123,13 @@ function settingsView() {
   const blockedList = siteList('blockedSites', (site) => `Show Ward's menu and save offers on ${site} again`);
   // Sign-in cards: apps whose cards may name the site they are for (bw.cardApps). Typed in here only, never offered for the page.
   const appList = siteList('cardApps', (o) => `Stop matching sign-in cards on ${o} to the site they name`);
-  const appInput = h('input', { placeholder: 'App address (https://…)', ariaLabel: 'App address' }), appErr = h('p', { className: 'err' });
+  const appInput = h('input', { placeholder: 'App address, e.g. app.example.com', ariaLabel: 'App address' }), appErr = h('p', { className: 'err' });
   const appAdd = h('form', { className: 'inline', onsubmit: async (e) => {
     e.preventDefault();
     let o = '';
-    try { o = new URL(appInput.value.trim()).origin; } catch {}
-    if (!bw.cardApps([o]).length) return (appErr.textContent = 'Use the app\'s https:// address');
+    const typed = appInput.value.trim();
+    try { o = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`).origin; } catch {} // a bare host name means https
+    if (!bw.cardApps([o]).length) return (appErr.textContent = 'Use the app\'s https:// address (a host name works too)');
     appErr.textContent = appInput.value = '';
     await local.set({ cardApps: (st.cardApps = [...new Set(st.cardApps.concat(o))]) });
     appList.draw();
@@ -1204,7 +1205,7 @@ function settingsView() {
     h('p', { className: 'muted' }, 'Blocked sites: no in-page menu, save offers or passkey prompts. The toolbar icon still fills.'),
     blockedList, blockHere,
     h('p', { className: 'muted', title: 'Such an app marks a sign-in form with the site it is for (data-ward-site). On any other page that mark is ignored, so a page can\'t claim to be your bank.' },
-      'Sign-in cards: on these apps, a sign-in card fills with the logins for the site it names (the Sev app by default).'),
+      'Sign-in cards: on these apps, a sign-in card fills with the logins for the site it names.'),
     appList, appAdd, appErr,
     h('h2', {}, 'Saving'),
     toggle('offerLogins', 'Offer to save new and changed logins', 'After you sign in with a password Ward does not have yet'),

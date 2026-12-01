@@ -139,7 +139,7 @@ const COLORS = ['#2f6fec','#e2553f','#16a34a','#9333ea','#ea8a0c','#0891b2','#db
 const color = (s) => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 const items = [
   { t:'login', name:'GitHub', user:'brandon@example.com', site:'github.com', totp:true, fav:true },
-  { t:'login', name:'GitHub (work)', user:'bre@company.com', site:'github.com', totp:true },
+  { t:'login', name:'GitHub (work)', user:'ann@company.example', site:'github.com', totp:true },
   { t:'login', name:'Gitea', user:'admin', site:'nas.local:3000' },
   { t:'login', name:'Amazon', user:'ann@example.com', site:'amazon.com', recent:true, fav:true },
   { t:'login', name:'Vercel', user:'brandon@example.com', site:'vercel.com', recent:true },

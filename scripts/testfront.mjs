@@ -72,7 +72,7 @@ const CHECKOUT = `<!doctype html><html><head><meta charset="utf-8"><title>Checko
 ${field('Zip code', 'id="zip"')}<h3>Payment</h3>${field('Card number', 'id="cn"')}${field('MM / YY', 'id="exp"')}${field('CVC', 'id="cvc"')}
 <button>Pay</button></form></body></html>`;
 
-// https://login.test/card: an app's sign-in card (as the Sev app renders one) naming another site, adp.example.
+// https://login.test/card: an app's sign-in card (as a trusted app renders one) naming another site, adp.example.
 const CARD = `<!doctype html><html><head><meta charset="utf-8"><title>App</title></head><body><p>Sign in to ADP for me</p>
 <form data-ward-site="adp.example" onsubmit="return false"><input id="cu" type="text" autocomplete="username">
 <input id="cp" type="password" autocomplete="current-password"><button>Submit</button></form></body></html>`;
