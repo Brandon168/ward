@@ -53,7 +53,12 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 // Replaces the whole view; skips the false/null left by `condition && element` (the DOM would print them).
-const render = (...kids) => app.replaceChildren(...kids.filter((k) => k != null && k !== false && k !== ''));
+// What the view is made of is a class on <main> (popup.css lays it out by these): a :has() selector would be re-checked on every DOM change in the list, each keystroke.
+const render = (...kids) => {
+  const parts = kids.filter((k) => k != null && k !== false && k !== '');
+  for (const [cls, tag] of [['has-split', 'split'], ['has-gate', 'gate'], ['has-header', 'HEADER']]) app.classList.toggle(cls, parts.some((k) => (tag === 'HEADER' ? k.tagName === tag : k.classList?.contains(tag))));
+  app.replaceChildren(...parts);
+};
 const field = (label, el) => h('label', {}, label, el);
 const title = (text) => h('h1', {}, text);
 // A gate (SYSTEM.md): the brand mark, the title, one line under it, then the view's parts. Unlock, sign-in and two-step.
@@ -1324,6 +1329,7 @@ const meterOf = (bits) => [Math.min(100, Math.round(bits)), bits < 60 ? 'weak' :
 
 // The generator panel's Fill: the visible password fields of the page's own top frame (where a sign-up or a new password
 // goes: in a form with several, not the current password), filled with value; without a value it only counts them.
+// Filled values count as typed (inpage.js's save offer on submit); executeScript's default world is that content-script world.
 // Runs in the page; origin: the page the popup was opened on, so a tab that navigated meanwhile gets nothing.
 function passwordFields(origin, value) {
   if (self.origin !== origin) return 0;
@@ -1340,6 +1346,7 @@ function passwordFields(origin, value) {
     set.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+    globalThis.bwliteTyped?.set(el, value); // this world is inpage.js's: counts as typed, so a submit gets the save offer
   }
   return mine.length;
 }
@@ -1422,6 +1429,7 @@ function generatorView({ type, use, back = vaultView, panel } = {}) {
   const fillBtn = () => {
     const b = h('button', { type: 'button', className: 'primary', title: `Fill the password fields on ${host}`, onclick: () => value && run(b, err, async () => {
       if (!await pagePasswordFields(value)) throw new Error('No password field to fill on this page');
+      await copy(null, value, true).catch(() => {}); // kept on the clipboard (cleared like any copied password) in case the page eats the fill
       setTimeout(() => (b.replaceChildren(icon('check')), setTimeout(() => (b.textContent = 'Fill'), 1100))); // after run() puts the label back
     }) }, 'Fill');
     return b;

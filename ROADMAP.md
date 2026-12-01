@@ -70,6 +70,11 @@
   generator opens as a panel over the details with a coloured value and a strength bar.
 - Pill fix (0.14.1): a pill replaced by a newer request can no longer write its stale request back and block the
   tab's next passkey sign-in ("A passkey request is already pending").
+- Generator Fill saves (0.14.2): Fill also copies the value (cleared after 30 s like any copied password) and counts as
+  typed, so submitting the form offers to save it (a new login for the site, or an update of the one it matches). The
+  split popup's search keystroke is back at main's cost: Chrome re-evaluated the `@media (min-width: 400px)` block
+  on every layout of the 680 px popup and restyled the whole page each time; the block is plain `:root:not(.popup)`
+  rules now, and `:has()` layout selectors became classes on `<main>` (set by `render()`).
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover

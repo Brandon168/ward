@@ -84,7 +84,9 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     Copy, wait 30 s, paste: empty. Passphrase: 5 words by default, separator and Capitalize apply. Username: random word,
     Email with a +tag (defaults to your vault email), Catch-all (asks for a domain). Close and reopen: your choices
     are kept. In Add login, Gen fills with those settings; the dice next to Password or Username opens the generator
-    and Use puts the value back into the form.
+    and Use puts the value back into the form. In the split popup open on a sign-up or password-change page: Generator →
+    Fill puts the value in the page's new-password field(s) and on the clipboard (0.14.2); submit the form: Ward offers to
+    save it (a new login, or "update" when the username already has one). e2e-passkey.mjs step 10 covers it.
 
 17. **Two-step login (0.6.0)**: on a test account, turn on email or a security key in the web vault (Settings →
     Security → Two-step login), then add the vault in Ward. Email: "Enter the code sent to …"; close the popup, get the

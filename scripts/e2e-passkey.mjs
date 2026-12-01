@@ -270,6 +270,28 @@ try {
   assert.equal(await pop.eval(`document.getElementById('cu').value`), 'adp-user');
   await setLocal({ cardApps: null });
   console.log('sign-in cards: a trusted app\'s card fills the site it names; an untrusted page can\'t name one');
+  // 10. The generator's Fill (0.14.1): fills the page's password field, keeps the value on the clipboard, and counts as
+  // typed, so submitting the sign-in form gets Ward's save offer (a new login for a username the vault doesn't hold).
+  const gp = await b.newPage('https://login.test/');
+  await gp.send('DOM.enable');
+  await sleep(500);
+  await gp.clickSel('#u');
+  await gp.type('newbie@example.com');
+  await gp.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }).catch(() => {});
+  await p.eval('location.reload(), 0'); // the popup reads the active tab as it starts: the sign-in page
+  await p.waitFor(`!!document.getElementById('search')`, 30000);
+  await p.eval(`document.querySelector('button[title="Generator"]').click(), 0`);
+  await p.waitFor(`!![...document.querySelectorAll('.genpanel button')].find((x) => x.textContent === 'Fill')`, 10000);
+  const generated = await p.eval(`document.querySelector('.genout').textContent`);
+  await p.send('Page.bringToFront'); // the real popup has focus, which the clipboard write needs
+  await p.eval(`[...document.querySelectorAll('.genpanel button')].find((x) => x.textContent === 'Fill').click(), 0`);
+  await gp.waitFor(`document.getElementById('p').value.length > 0`, 5000);
+  assert.equal(await gp.eval(`document.getElementById('p').value`), generated.trim(), 'Fill put the generated password in the field');
+  assert.equal(await p.eval(`navigator.clipboard.readText().catch((e) => String(e))`), generated.trim(), 'and on the clipboard');
+  await gp.send('Page.bringToFront');
+  await gp.clickSel('button');
+  await gp.waitFor(`!!document.querySelector('bwlite-save')`, 15000);
+  console.log('generator Fill: the page\'s field and the clipboard hold the password; submitting offers to save it');
   console.log('passkey autofill e2e ok');
 } finally {
   await b.close();

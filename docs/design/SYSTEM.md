@@ -58,7 +58,7 @@ copies drift ("design tokens in step").
   The way in is one `.block` button, and it is the only accent button in the view. With Touch ID, Touch ID is that
   button and the password form sits below an `.or` divider ("or use master password"), its Unlock is plain. The way
   out is a `footer` of `.link`s (Vaults, Skip, Cancel, Send the code again), centred. In a window wider than 400px the
-  gate is centred in the window, vertically too (`popup.css`, `main:has(> .gate)`).
+  gate is centred in the window, vertically too (`popup.css`, `main.has-gate`, set by `render()`).
 - The toolbar popup is 680 x 580 (`:root.popup`, marked by `theme.js` before the first paint from
   `chrome.extension.getViews({ type: 'popup' })`). Its vault view is split (below); every other view is one column,
   560px at most, centred (`@media (min-width: 400px)`), and a long one scrolls the popup. Tabs at least 600px wide
@@ -91,7 +91,8 @@ copies drift ("design tokens in step").
   Fill (primary, pushed right) only when the page the popup was opened on has a password field to fill (asked once as
   the panel opens; a username is never filled); then the value, the meter, the type chips and the options. Without
   Fill, Copy is primary. Fill writes the value into the page's own top frame (in a form with several password fields,
-  not the current password) and the panel stays open. Forms that need a value (the edit form) still open the whole
+  not the current password), copies the value to the clipboard (cleared like any copied password), counts it as typed (so
+  submitting the form gets the save offer) and the panel stays open. Forms that need a value (the edit form) still open the whole
   generator view with Use and Cancel (`generatorView({ use, back })`), as does the one-column list.
 - Forms: `label` wraps its input (`field()`); checkboxes are `label.check`. A field with several controls (a login's URLs)
   is a `div.field` (same look as a label): its caption in a `span`, one `.inline` row per entry (input, then a `select`

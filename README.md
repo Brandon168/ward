@@ -112,7 +112,7 @@ Loading from a specific commit means nothing changes until you pull and reload o
 - Popup (0.14.0): the list on the left (this site's logins first) and the selected item's details on the right: Fill,
   Edit, the fields in one card (username, password, one-time code, passkey with its creation date, websites, notes)
   and "Last edited". The generator slides in over the details: Copy, regenerate, Fill, digits and symbols coloured,
-  a strength bar.
+  a strength bar. Fill also copies the value and counts as typed, so submitting the form offers to save it.
 - Logins: search, fill (popup, in-page menu under the login field, Cmd+Shift+L), copy, add, edit, delete
 - TOTP codes, passkeys (stored in Bitwarden's format, so the official apps can use them), save/update prompts
 - Passkey pill: when a site asks for a passkey (its "Sign in with passkey" button) and your vault has one for it, a

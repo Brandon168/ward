@@ -40,6 +40,14 @@ alternating runs with 15 rounds each (50 items) on a busy VM: warm in-page menu 
 from the menu 7.8 / 10.0 → 7.4 / 8.8 ms, asleep within run-to-run spread (72–119 ms both). With the menus off a page no
 longer runs the menu's code at all, and a blocked site gets no Ward page script besides the passkey bridge.
 
+0.14.0 (split popup, 680 px wide) against 0.13.1, same box and 2000-item vault, `scripts/perf.mjs`: a search keystroke
+(script + layout, median) 6.7 / 5.6 / 1.4 ms on 0.13.1 ("bank", "user0042", "zzz") but 9.4 / 8.5 / 5.0 ms on 0.14.0. A
+trace (`devtools.timeline`) showed the cause: a whole-document style recalculation (every element, ~1 ms) in the frame after
+every keystroke, which 0.13.1 doesn't have. Chrome lays a popup out at a small size first, so the `@media (min-width:
+400px)` block flipped on every layout of the now 680 px popup and restyled everything. With the block turned into plain
+`:root:not(.popup)` rules (and the `main:has(> .split)` selectors into classes on `<main>`): 6.2 / 5.0 / 1.7 ms, the
+list in the page 77 → 57 ms. Not the detail pane: it already waits for a pause in typing.
+
 ## What made the difference
 
 - **Matching a page against the vault** no longer parses every saved URL: base domains are worked out when the vault
