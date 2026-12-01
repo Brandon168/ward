@@ -24,7 +24,7 @@ async function vault() {
 async function build() {
   const version = stateVersion;
   const stored = await local.get(['accounts', 'used', 'neverSave', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch',
-    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp']);
+    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext']);
   const seen = new Set();
   const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
@@ -113,9 +113,9 @@ async function build() {
   // Settings > Autofill (all on unless turned off): the menu under sign-in fields and under card and address fields,
   // the login count on the toolbar icon, the right-click menu, the one-time code copied on fill; blocked sites.
   const menuLogins = stored.menuLogins !== false, menuForms = stored.menuForms !== false, badgeCount = stored.badgeCount !== false;
-  const contextMenu = stored.contextMenu !== false, copyTotp = stored.copyTotp !== false, blockedSites = bw.blockedSites(stored.blockedSites);
+  const contextMenu = stored.contextMenu !== false, copyTotp = stored.copyTotp !== false, pasteNext = stored.pasteNext !== false, blockedSites = bw.blockedSites(stored.blockedSites);
   bw.setDefaultMatch(stored.defaultMatch); // match type for URLs without their own (Settings > Matching)
-  return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp,
+  return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp, pasteNext,
     blockedSites, items, open, equiv, rank });
 }
 const forSite = (v, url) => bw.forSite(v.items, url, (i) => v.equiv.get(i.a), v.rank, v.used);
@@ -259,6 +259,30 @@ async function scheduleClipboardClear() {
 }
 chrome.alarms?.onAlarm?.addListener((a) => { if (a.name === 'ward-clipboard') clipboardWrite('').catch(() => {}); });
 
+// --- the next value after a paste (Ward): copy a login's username, paste it, and the password is on the clipboard -----
+// The popup (or the right-click menu) copies a username and arms `pasteNext` (session storage, memory only; it holds the
+// item's key, never a secret). bridge.js reports the next trusted paste on a web page; the password goes on the
+// clipboard (cleared after 30 s, as any copied password), then the one-time code for the paste after that. 60 s each.
+const PASTE_WINDOW = 60e3;
+let pasteJob = Promise.resolve();
+const loginOf = (v, k) => v.items.find((i) => `${i.a}:${i.id}` === k && (i.type || 1) === 1 && !i.reprompt && i.password && i.viewPassword !== false);
+async function armPaste(k) {
+  const v = await vault();
+  if (!v.open || !v.pasteNext || !loginOf(v, k)) return false;
+  await session.set({ pasteNext: { k, stage: 'password', at: Date.now() } });
+  return true;
+}
+const pasted = () => (pasteJob = pasteJob.catch(() => {}).then(async () => {
+  const { pasteNext: p } = await session.get('pasteNext');
+  if (!p) return;
+  const v = await vault(), version = stateVersion, item = loginOf(v, p.k);
+  const value = Date.now() - p.at > PASTE_WINDOW || !v.open || !v.pasteNext || !item ? null
+    : p.stage === 'password' ? item.password : v.copyTotp && item.totp ? (await bw.totp(item.totp).catch(() => null))?.code : null;
+  if (!value || version !== stateVersion) return session.remove('pasteNext');
+  if (await clipboardWrite(value)) await scheduleClipboardClear();
+  await (p.stage === 'password' && v.copyTotp && item.totp ? session.set({ pasteNext: { ...p, stage: 'code', at: Date.now() } }) : session.remove('pasteNext'));
+}));
+
 // --- right-click menu (Ward): Ward > a login for this site > Fill / Copy username / password / one-time code, then
 // identities (any https page) and cards (on a tab where a card field was clicked, or inside a payment provider's
 // frame) > Fill / Copy ... Rebuilt for the active tab; every click re-checks the item before using it.
@@ -356,6 +380,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
     }
     return;
   }
+  if (what === 'user' && item.username) armPaste(k).catch(() => {});
   const value = what === 'user' ? item.username : what === 'pass' ? item.password : what === 'code' ? (await bw.totp(item.totp).catch(() => null))?.code : null;
   if (!value || version !== stateVersion) return;
   if (await clipboardWrite(value) && what !== 'user') scheduleClipboardClear();
@@ -603,6 +628,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
     : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
     : m?.bwliteSubmit && sender.tab ? submitted(sender.tab.id, sender.url, m.bwliteSubmit, sender.tab.url).then(() => null)
+    : typeof m?.wardPasteArm === 'string' && m.wardPasteArm.length < 200 && sender.id === chrome.runtime.id && !sender.tab
+      ? armPaste(m.wardPasteArm).then((armed) => ({ armed }))
+    : m?.wardPaste === true && sender.tab && https(sender.url) && !sender.frameId ? pasted().then(() => null)
     : m?.wardClipboardClear === true && sender.id === chrome.runtime.id && !sender.tab ? scheduleClipboardClear().then(() => null)
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
       ? twoStepKey().then(() => null)

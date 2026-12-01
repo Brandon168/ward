@@ -143,6 +143,13 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     leaves the clipboard alone. On a login page, Settings → "Block this-site.com": reload, click the username: no
     menu, no save offer after signing in, no Ward passkey window; the toolbar icon still fills. A subdomain of a
     blocked site is blocked too. "remove" undoes it. Repeat the Settings view in dark mode.
+25. **Last search and password next (0.12.0)**: on a login page, search for a login, click its username copy, click into the
+    page's username field and paste (the popup closes). Within a minute reopen Ward on the same site: the search, type chip
+    and selected row are back, the text selected (typing replaces it). After a minute, or on another site: the usual view.
+    After the username paste, paste again into the password field: it is the password; paste once more (a login with a TOTP,
+    with "copy the one-time code" on): the code. A paste into a non-Ward place does nothing special. A re-prompt login
+    never copies its password this way. Settings > Copying > "After pasting a username, copy the password next" off:
+    nothing is copied at a paste. The status line under the list says "Password next" after the username copy.
 
 ### Automated two-step checks
 

@@ -149,7 +149,7 @@ async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
-      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
   if (mode === 'pk') {
@@ -220,6 +220,12 @@ async function start() {
   if (!unlocked().length) return unlockView();
   const problems = await loadVaults(s);
   await loadEquiv();
+  const last = s.lastSearch;
+  if (!mode && last && last.host === host && Date.now() - last.at < 60e3 && typeof last.query === 'string' && (!last.kind || KINDS.some(([k]) => k === last.kind))) {
+    ({ query, kind } = last);
+    selectedKey = typeof last.selectedKey === 'string' ? last.selectedKey : null;
+    kindPicked = restored = true; // the checkout rule below must not undo the kind he left
+  }
   vaultView();
   globalThis.performance?.mark('ward:list'); // scripts/perf.mjs reads it: the list is in the DOM
   if (problems) status(problems);
@@ -724,9 +730,20 @@ async function saveItem(a, item, value, authorize = async () => true) {
   return saved;
 }
 
-function status(msg) {
+function status(msg, ok) {
   const el = document.getElementById('status');
-  if (el) el.textContent = msg;
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('ok', !!ok);
+  if (ok) setTimeout(() => el.textContent === msg && (el.textContent = ''), 2500);
+}
+// Copies a login's username, then asks background.js to put its password on the clipboard at the next paste on a web page
+// (Settings > Copying). It says whether it will (not for a re-prompt item, a hidden password or the setting off).
+async function copyUser(btn, item) {
+  await copy(btn, item.username, false);
+  if (st.pasteNext === false) return;
+  const r = await chrome.runtime.sendMessage({ wardPasteArm: `${item.a}:${item.id}` }).catch(() => null);
+  if (r?.armed) status('Password next: paste to copy it', true);
 }
 
 // Copies and confirms on the button itself (✓ for a moment). secret: Ward clears the clipboard 30 s later
@@ -847,6 +864,10 @@ setInterval(() => document.querySelectorAll('.totp').forEach((b) => !b.classList
 // slots (user, password, code) so they never shift, then Fill for what can be filled here. Clicking a row only
 // selects it; Fill, Enter or a double-click fills. Feedback appears on the button itself.
 let selectedKey = null;
+// The last search is kept in memory for a minute, so copying a username, pasting it into the page and reopening Ward
+// finds the search again (only for the same site; a fresh open shows this site's logins as usual).
+const remember = () => session.set({ lastSearch: { query, kind, selectedKey, host, at: Date.now() } }).catch(() => {});
+let restored = false;
 const searchText = new WeakMap(); // item -> its search text, built on first search
 function vaultView() {
   if (mode === 'item') return window.close(); // the item window has no list: Back, a delete or a failed load close it
@@ -859,14 +880,14 @@ function vaultView() {
   let rows = [], here = [];
   const q = h('input', {
     id: 'search', type: 'search', placeholder: 'Search Ward', value: query, autocomplete: 'off',
-    oninput: () => ((query = q.value), (selectedKey = null), draw()),
+    oninput: () => ((query = q.value), (selectedKey = null), draw(), remember()),
     onkeydown: (e) => {
       const at = rows.findIndex((r) => r.key === selectedKey);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         if (e.key === 'ArrowDown' && at === rows.length - 1) drawMore();
         const next = rows[Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
-        if (next) select(next.key, true);
+        if (next) (select(next.key, true), remember());
       } else if (e.key === 'Enter' && rows[at]) primary(rows[at].item);
     },
   });
@@ -892,7 +913,7 @@ function vaultView() {
     const t = typeOf(i), c = i.card || {}, d = i.identity || {}, out = [];
     const secret = (name, title, value) => act(name, `${title} · ${i.name}`, (b) => guarded(i, () => copy(b, value())));
     if (t === 1) {
-      out.push(i.username ? act('user', `Copy username · ${i.name}`, (b) => copy(b, i.username, false)) : slot());
+      out.push(i.username ? act('user', `Copy username · ${i.name}`, (b) => copyUser(b, i)) : slot());
       out.push(i.password && i.viewPassword !== false ? secret('key', 'Copy password', () => i.password) : slot());
       if (i.totp) out.push(codeButton(i));
     } else if (t === 3) {
@@ -918,7 +939,7 @@ function vaultView() {
       h('div', { className: 'info' },
         h('b', { title: i.name || '(no name)' }, i.name || '(no name)', multi && h('span', { className: 'vaultdot', title: acct(i.a)?.label, style: `background:${COLORS[rank(i.a) % COLORS.length]}` })),
         h('small', { title: detail }, detail, i.reprompt ? ' · 🔒' : '')));
-    el.addEventListener('click', () => select(keyOf(i)));
+    el.addEventListener('click', () => (select(keyOf(i)), remember()));
     el.addEventListener('pointerenter', () => withActions(el, i));
     el.dataset.key = keyOf(i);
     return el;
@@ -975,7 +996,7 @@ function vaultView() {
   };
   const draw = () => {
     kinds.replaceChildren(...[[0, 'All'], ...KINDS.map(([t, label]) => [t, label])].map(([t, label]) =>
-      h('button', { className: t === kind ? 'on' : '', onclick: () => ((kind = t), (kindPicked = true), (selectedKey = null), draw(), q.focus()) }, label)));
+      h('button', { className: t === kind ? 'on' : '', onclick: () => ((kind = t), (kindPicked = true), (selectedKey = null), draw(), remember(), q.focus()) }, label)));
     const s = q.value.trim().toLowerCase();
     const ofKind = kind ? vault.filter((i) => typeOf(i) === kind) : vault;
     const groups = [];
@@ -1030,6 +1051,7 @@ function vaultView() {
   kindPicked = true;
   draw();
   focusOnOpen(q);
+  if (restored) (restored = false, query && q.select()); // typing replaces the restored search
 }
 
 // The popup opens on its first field (the search, the master password, a login's email). Chrome and Vivaldi can build the
@@ -1147,6 +1169,7 @@ function settingsView() {
     toggle('passkeyMenu', 'Passkey sign-in in Ward\'s menu under sign-in fields', 'When a site offers passkey sign-in on its username field, Ward\'s menu there lists your passkeys for it first, and the browser\'s own list stays out of the way ("Use device or security key" opens it). Off: the browser shows its list, on top of Ward\'s menu.'),
     h('h2', {}, 'Copying'),
     toggle('copyTotp', 'Copy the one-time code when filling a login', 'For logins with a TOTP secret: the current code goes on the clipboard, ready to paste at the next step'),
+    toggle('pasteNext', 'After pasting a username, copy the password next', 'After you copy a login\'s username from Ward, the first paste on a web page puts that login\'s password on the clipboard (then its one-time code, if the setting above is on). Works for pastes into web pages in this browser only; a paste anywhere else is not seen. Logins that ask for the master password are skipped.'),
     toggle('clearClipboard', 'Clear copied passwords and codes after 30 s', 'Usernames and emails are left alone. The clipboard is emptied even if you copied something else since.'),
     h('h2', {}, 'Locking'),
     h('label', { className: 'check', title: 'Keeps the vault keys on this computer so the vaults stay open after a browser restart. Anyone with access to this browser profile can then open them.' }, neverLock, 'Never lock'),
@@ -1324,7 +1347,7 @@ function itemView(item, opts = {}) {
     return b;
   };
   // one detail row: caption, the value in full (wrapped), then its actions
-  const row = (label, value, { secret, copyValue, mono, link } = {}) => {
+  const row = (label, value, { secret, copyValue, mono, link, user } = {}) => {
     if (value == null || value === '') return;
     const val = h('div', { className: `val${mono || secret ? ' mono' : ''}` }, secret ? MASK : value);
     const acts = [];
@@ -1343,12 +1366,12 @@ function itemView(item, opts = {}) {
     }
     if (link) acts.push(btn('globe', `Open ${value} in a new tab`, () => chrome.tabs.create({ url: link })
       .then((tb) => (win ? chrome.windows.update(tb.windowId, { focused: true }).catch(() => {}) : window.close()), (e) => status(e.message))));
-    acts.push(btn('copy', `Copy ${label.toLowerCase()}`, (b) => copy(b, copyValue ?? value, !!secret).catch((e) => status(e.message))));
+    acts.push(btn('copy', `Copy ${label.toLowerCase()}`, (b) => (user ? copyUser(b, item) : copy(b, copyValue ?? value, !!secret)).catch((e) => status(e.message))));
     rows.push(h('div', { className: 'kv' }, h('div', { className: 'info' }, h('small', {}, label), val), h('div', { className: 'actions' }, ...acts)));
   };
   const note = (label, text) => text && rows.push(h('div', { className: 'kv' }, h('div', { className: 'info' }, h('small', {}, label), h('div', { className: 'val' }, text))));
   if (t === 1) {
-    row('Username', item.username);
+    row('Username', item.username, { user: true });
     if (orgHidden && item.password) note('Password', 'Hidden by your organization');
     else row('Password', item.password, { secret: true });
     if (item.totp) {

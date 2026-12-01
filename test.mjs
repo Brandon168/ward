@@ -443,6 +443,17 @@ bridgeContext.chrome.runtime.sendMessage = async (m) => (bridgeRuntime.push(m), 
 await bridgeListeners.message({ source: bridgeWindow, data: { bwliteReq: 'bridge-6', kind: 'get', conditional: true, options: { challenge: 'c' } } });
 assert.equal(bridgeRuntime.at(-1).conditional, true, 'passkey autofill is marked as such');
 assert.equal(JSON.stringify(bridgePosts.at(-1).m), JSON.stringify({ bwliteRes: 'bridge-6', hold: true }));
+{ // a trusted paste is reported, with nothing about it
+  const before = bridgeRuntime.length;
+  bridgeListeners.paste({ isTrusted: false, target: { type: 'text' } });
+  assert.equal(bridgeRuntime.length, before, 'a page-made paste event is not reported');
+  bridgeListeners.paste({ isTrusted: true, target: { type: 'text', value: 'secret' } });
+  assert.equal(JSON.stringify(bridgeRuntime.slice(before)), JSON.stringify([{ wardPaste: true }]));
+  bridgeContext.chrome.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
+  bridgeListeners.paste({ isTrusted: true, target: { type: 'text' } }); // a dead context stays quiet
+  bridgeContext.chrome.runtime.sendMessage = async (m) => (bridgeRuntime.push(m), { bwliteRes: m.bwliteReq, hold: true, secret: 'discard' });
+  bridgeRuntime.length = before;
+}
 assert.equal(bridgeContext.wardHeld, 'bridge-6', 'inpage.js can see that Ward holds it');
 bridgeListeners.runtime({ bwliteRes: 'bridge-6', fallback: true, device: true, secret: 'discard' });
 assert.equal(JSON.stringify(bridgePosts.at(-1).m), JSON.stringify({ bwliteRes: 'bridge-6', fallback: true, device: true }));
@@ -725,6 +736,37 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   assert.equal(alarmsCreated.length, a + 1, 'the popup can ask for a clear');
   await sendRuntime({ wardClipboardClear: true }, { id: 'ward-test', tab: { id: 21 }, url: 'https://menu.example/' });
   assert.equal(alarmsCreated.length, a + 1, 'a page cannot');
+  { // the next value after a paste: username -> password -> one-time code, once, on https pages, never for re-prompt items
+    const ward = { id: 'ward-test', url: 'chrome-extension://ward-test/popup.html' }, onPage = { tab: { id: 21 }, url: 'https://menu.example/login' };
+    const arm = (k, sender = ward) => sendRuntime({ wardPasteArm: k }, sender);
+    await sessionStore.remove('pasteNext');
+    assert.equal((await arm('m:l1', onPage))?.armed, undefined, 'a web page cannot arm it');
+    assert.equal((await arm('m:l2'))?.armed, false, 're-prompt logins are not armed');
+    assert.equal(sessionStore.data.get('pasteNext'), undefined);
+    assert.equal((await arm('m:l1')).armed, true);
+    assert.ok(!JSON.stringify(sessionStore.data.get('pasteNext')).includes('pw-m'), 'only the item key is kept, not the password');
+    const w = offscreenMessages.length, n = alarmsCreated.length;
+    await sendRuntime({ wardPaste: true }, { tab: { id: 21 }, url: 'http://menu.example/' });
+    assert.equal(offscreenMessages.length, w, 'a paste on an http page does nothing');
+    await sendRuntime({ wardPaste: true }, onPage);
+    assert.equal(offscreenMessages.at(-1).text, 'pw-m', 'the first paste puts the password on the clipboard');
+    assert.equal(alarmsCreated.length, n + 1, 'and clears it 30 s later');
+    await sendRuntime({ wardPaste: true }, onPage);
+    assert.match(offscreenMessages.at(-1).text, /^\d{6}$/, 'the next paste, the one-time code');
+    await sendRuntime({ wardPaste: true }, onPage);
+    assert.equal(offscreenMessages.length, w + 2, 'then nothing');
+    assert.equal(sessionStore.data.get('pasteNext'), undefined);
+    await arm('m:l1');
+    sessionStore.data.set('pasteNext', { ...sessionStore.data.get('pasteNext'), at: Date.now() - 61e3 });
+    await sendRuntime({ wardPaste: true }, onPage);
+    assert.equal(offscreenMessages.length, w + 2, 'a minute later it has lapsed');
+    await localStore.set({ pasteNext: false });
+    assert.equal((await arm('m:l1')).armed, false, 'Settings > Copying turns it off');
+    await localStore.remove('pasteNext');
+    await click('ward|user|m:l1'); // the right-click menu's Copy username arms it too
+    assert.equal(sessionStore.data.get('pasteNext')?.k, 'm:l1');
+    await sessionStore.remove('pasteNext');
+  }
   chrome.tabs.query = realQuery;
   await sessionStore.remove(['m:key', 'm:list']);
   await localStore.set({ accounts: [] });
@@ -1029,6 +1071,7 @@ function popupElement(tag) {
     addEventListener(type, fn) { this.listeners[type] = fn; if (type === 'click') this.onclick = fn; }
     remove() { this.removed = true; }
     focus() { this.focused = true; }
+    select() { this.selected = true; }
     setAttribute(name, value) { this[name] = String(value); }
     get firstChild() { return this.children[0]; }
     get childNodes() { return this.children; }
@@ -1489,10 +1532,33 @@ for (const pw of ['wrong', 'right']) {
   assert.equal(up.runtimeMessages.slice(before).some((m) => m.wardClipboardClear), true, 'a password is cleared 30 s later');
   await titled(up.app, 'Copy card number · Visa')[0].onclick({ stopPropagation() {} });
   assert.equal(copied.at(-1), '4111111111111111');
+  { // the arming message goes with a username copy only, and the last search comes back for a minute on the same site
+    const armed = up.runtimeMessages.slice(before).filter((m) => m.wardPasteArm);
+    assert.deepEqual(armed.map((m) => m.wardPasteArm), ['ui:am'], 'copying a username asks background.js to copy the password at the next paste');
+    const typed = findById(up.app, 'search');
+    typed.value = 'ama';
+    typed.listeners.input();
+    const saved = up.session.data.get('lastSearch');
+    assert.deepEqual([saved.query, saved.kind, saved.host], ['ama', 0, 'example.com'], 'the search is remembered as it changes');
+    const reopen = async (last) => {
+      const p = makePopup('', { local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] }, session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(listItems), ...(last && { lastSearch: last }) } });
+      await p.api.start();
+      return p;
+    };
+    const fresh = await reopen({ ...saved, at: Date.now() - 5000 });
+    assert.equal(findById(fresh.app, 'search').value, 'ama', 'under a minute old: the search is back');
+    assert.equal(findById(fresh.app, 'search').selected, true, 'with its text selected, so typing replaces it');
+    const old = await reopen({ ...saved, at: Date.now() - 61e3 });
+    assert.equal(findById(old.app, 'search').value, '', 'a minute later: the usual view');
+    const other = await reopen({ ...saved, host: 'other.example' });
+    assert.equal(findById(other.app, 'search').value, '', 'another site: the usual view');
+    const cards = await reopen({ query: '', kind: 3, selectedKey: null, host: 'example.com', at: Date.now() });
+    assert.deepEqual(items(cards.app).map((r) => r.dataset.key), ['ui:vc'], 'the type chip comes back too');
+  }
   // Settings: clearing off means no clear request
   up.api.settingsView();
   const boxes = (node) => (node?.tagName === 'INPUT' && node.type === 'checkbox' ? [node] : []).concat(...(node?.children || []).map(boxes));
-  const clearBox = boxes(up.app)[8]; // after Autofill (4), the two save offers, passkey autofill and copying the code on fill
+  const clearBox = boxes(up.app)[9]; // after Autofill (4), the two save offers, passkey autofill, copying the code on fill and the password after a username
   clearBox.checked = false;
   await clearBox.listeners.change();
   assert.equal((await up.local.get('clearClipboard')).clearClipboard, false);

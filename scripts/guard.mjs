@@ -39,7 +39,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // pageScriptsBytes 30,000 -> 31,000 (2026-11-30): the menu moved out of inpage.js into menu.js (0.11.0), so a page
 // with the menu turned off, or a blocked site, pays 12 KB less; the hand-over between the two files costs ~600 bytes.
 // 282 -> 288 KB (2026-11-30): Settings > Autofill (0.11.0): the switches, blocked sites, registering the page scripts.
-const BUDGET = { pageScriptsBytes: 31_000, firstPartyJsBytes: 288_000 };
+// pageScriptsBytes 31,000 -> 31,500, first-party 288 -> 296 KB (2026-12-01): remembering the last search for a minute
+// (popup.js) and copying the password at the next paste (0.12.0): bridge.js reports a trusted paste, ~460 bytes on every page.
+const BUDGET = { pageScriptsBytes: 31_500, firstPartyJsBytes: 296_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

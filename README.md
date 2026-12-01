@@ -82,6 +82,10 @@ Loading from a specific commit means nothing changes until you pull and reload o
   https pages also your identities (Fill / Copy name, address, email, phone) and, on a checkout, your cards (Fill /
   Copy number, security code, expiry, name on card).
 - Copied passwords, codes and card details are cleared from the clipboard after 30 s (setting).
+- Copy a login's username (popup, details or right-click) and the first paste into a web page puts its password on the
+  clipboard, the next paste its one-time code (setting, Copying; re-prompt logins are skipped; only pastes into web pages
+  in this browser are seen). Ward remembers your last search, type chip and selection for a minute on the same site, so
+  reopening after pasting finds them again, with the text selected.
 - Settings: Account (log out per vault), Autofill, saving offers, copying, locking, Touch ID, appearance (follows the
   system). Settings live in each browser, so a work browser can differ from a personal one.
 - Autofill settings (0.11.0), each on unless turned off: Ward's menu on sign-in fields; on card and address fields;
