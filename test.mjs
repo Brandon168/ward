@@ -399,7 +399,7 @@ console.log('passkey create + sign ok');
 const bridgeListeners = {}, bridgePosts = [], bridgeRuntime = [];
 const bridgeWindow = {};
 const bridgeContext = {
-  window: bridgeWindow, location: { origin: 'https://example.com' },
+  window: bridgeWindow, top: bridgeWindow, location: { origin: 'https://example.com' },
   addEventListener: (name, fn) => (bridgeListeners[name] = fn),
   postMessage: (m, origin) => bridgePosts.push({ m, origin }),
   chrome: {
@@ -443,6 +443,12 @@ bridgeContext.chrome.runtime.sendMessage = async (m) => (bridgeRuntime.push(m), 
 await bridgeListeners.message({ source: bridgeWindow, data: { bwliteReq: 'bridge-6', kind: 'get', conditional: true, options: { challenge: 'c' } } });
 assert.equal(bridgeRuntime.at(-1).conditional, true, 'passkey autofill is marked as such');
 assert.equal(JSON.stringify(bridgePosts.at(-1).m), JSON.stringify({ bwliteRes: 'bridge-6', hold: true }));
+{ // in a subframe the bridge carries no passkey traffic, only the paste report
+  const frameListeners = {};
+  vm.runInNewContext(await readFile('./bridge.js', 'utf8'), { window: {}, top: {}, location: { origin: 'https://pay.example' },
+    addEventListener: (name, fn) => (frameListeners[name] = fn), chrome: { runtime: { sendMessage: async () => null, onMessage: { addListener: () => (frameListeners.runtime = true) } } } });
+  assert.deepEqual(Object.keys(frameListeners), ['paste'], 'a frame listens for pastes only');
+}
 { // a trusted paste is reported, with nothing about it
   const before = bridgeRuntime.length;
   bridgeListeners.paste({ isTrusted: false, target: { tagName: 'INPUT' } });
@@ -739,28 +745,33 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   await sendRuntime({ wardClipboardClear: true }, { id: 'ward-test', tab: { id: 21 }, url: 'https://menu.example/' });
   assert.equal(alarmsCreated.length, a + 1, 'a page cannot');
   { // the next value after a paste: username -> password -> one-time code, once, on https pages, never for re-prompt items
-    const ward = { id: 'ward-test', url: 'chrome-extension://ward-test/popup.html' }, onPage = { tab: { id: 21 }, url: 'https://menu.example/login' };
-    const arm = (k, sender = ward) => sendRuntime({ wardPasteArm: k }, sender);
+    const ward = { id: 'ward-test', url: 'chrome-extension://ward-test/popup.html' }, onPage = { tab: { id: 21, url: 'https://menu.example/login' }, url: 'https://menu.example/login' };
+    const arm = (k, sender = ward, url = 'https://menu.example/login') => sendRuntime({ wardPasteArm: k, url }, sender);
     await sessionStore.remove('pasteNext');
     assert.equal((await arm('m:l1', onPage))?.armed, undefined, 'a web page cannot arm it');
     assert.equal((await arm('m:l2'))?.armed, false, 're-prompt logins are not armed');
     assert.equal(sessionStore.data.get('pasteNext'), undefined);
-    assert.equal((await arm('m:l4'))?.armed, false, 'a login with no website is not armed');
+    assert.equal((await arm('m:l1', ward, 'http://menu.example/'))?.armed, false, 'no site to follow on a page that is not https');
+    assert.equal((await arm('m:l1', ward, 'chrome://newtab/'))?.armed, false);
+    assert.equal((await arm('m:l3')).armed, true, 'any login can follow the page it was copied on, whatever its own URLs say');
+    await sessionStore.remove('pasteNext');
     assert.equal((await arm('m:l1')).armed, true);
+    assert.equal(sessionStore.data.get('pasteNext').site, 'menu.example');
     assert.ok(!JSON.stringify(sessionStore.data.get('pasteNext')).includes('pw-m'), 'only the item key is kept, not the password');
     const w = offscreenMessages.length, n = alarmsCreated.length;
-    await sendRuntime({ wardPaste: true }, { tab: { id: 21 }, url: 'http://menu.example/' });
+    await sendRuntime({ wardPaste: true }, { tab: { id: 21, url: 'http://menu.example/' }, url: 'http://menu.example/' });
     assert.equal(offscreenMessages.length, w, 'a paste on an http page does nothing');
-    await sendRuntime({ wardPaste: true }, { tab: { id: 22 }, url: 'https://chat.example/room' });
-    assert.equal(offscreenMessages.length, w, 'a paste on another site copies nothing');
+    await sendRuntime({ wardPaste: true }, { tab: { id: 22, url: 'https://chat.example/room' }, url: 'https://chat.example/room', frameId: 0 });
+    assert.equal(offscreenMessages.length, w, 'a paste in a tab of another site copies nothing');
     assert.equal(sessionStore.data.get('pasteNext')?.stage, 'password', 'and leaves it armed');
-    await sendRuntime({ wardPaste: true }, onPage);
+    // a secure form in a cross-origin iframe of a tab on the site counts: the tab's address decides, not the frame's
+    await sendRuntime({ wardPaste: true }, { tab: { id: 21, url: 'https://www.menu.example/pay' }, url: 'https://secure.payroll.example/form', frameId: 7 });
     assert.equal(offscreenMessages.at(-1).text, 'pw-m', 'the first paste puts the password on the clipboard');
     assert.equal(alarmsCreated.length, n + 1, 'and clears it 30 s later');
     await sendRuntime({ wardPaste: true }, onPage);
     assert.match(offscreenMessages.at(-1).text, /^\d{6}$/, 'the next paste, the one-time code');
     await sendRuntime({ wardPaste: true }, onPage);
-    await sendRuntime({ wardPaste: true }, { tab: { id: 22 }, url: 'https://chat.example/room' });
+    await sendRuntime({ wardPaste: true }, { tab: { id: 22, url: 'https://chat.example/room' }, url: 'https://chat.example/room' });
     assert.equal(offscreenMessages.length, w + 2, 'then nothing');
     assert.equal(sessionStore.data.get('pasteNext'), undefined);
     await arm('m:l1');
@@ -1542,6 +1553,27 @@ for (const pw of ['wrong', 'right']) {
   { // the arming message goes with a username copy only, and the last search comes back for a minute on the same site
     const armed = up.runtimeMessages.slice(before).filter((m) => m.wardPasteArm);
     assert.deepEqual(armed.map((m) => m.wardPasteArm), ['ui:am'], 'copying a username asks background.js to copy the password at the next paste');
+    assert.equal(armed[0].url, 'https://example.com/login', 'with the page it was copied on');
+    { // Amazon isn't this page's login: the status offers to add the page to it, one tap
+      const saves = [];
+      const rawAm = { id: 'am', type: 1 }, plainAm = { id: 'am', type: 1, name: 'Amazon', username: 'amy', password: 'pw3', uris: ['https://amazon.com'], raw: { edit: true } };
+      const ap = makePopup('', { local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }], 'ui:profile': { privateKey: 'x', organizations: [] }, 'ui:c:am': rawAm },
+        session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(listItems) } },
+      { bw: { decryptVault: async () => [plainAm], saveCipher: async (_s, _k, item, v) => (saves.push(v), rawAm) } });
+      await ap.api.start();
+      ap.context.navigator.clipboard.writeText = async () => {};
+      hoverRows(ap.app);
+      await byTitle(ap.app, 'Copy username · Amazon')[0].onclick({ stopPropagation() {} });
+      const line = findById(ap.app, 'status'), add = buttonsOf(line, 'Add example.com to this login')[0];
+      assert.ok(add, 'a login that does not match the page offers to add it');
+      add.onclick();
+      for (let i = 0; i < 50 && !saves.length; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(JSON.stringify(saves[0]?.uris), JSON.stringify(['https://amazon.com', 'https://example.com']), "the page's origin is added to the login's URLs");
+      for (let i = 0; i < 50 && !/^Added/.test(findById(ap.app, 'status').textContent); i++) await new Promise((r) => setTimeout(r, 5));
+      assert.match(findById(ap.app, 'status').textContent, /^Added example.com to Amazon/);
+      await byTitle(ap.app, 'Copy username · GitHub')[0].onclick({ stopPropagation() {} });
+      assert.equal(buttonsOf(findById(ap.app, 'status'), 'Add example.com to this login').length, 0, 'a login that matches does not');
+    }
     const typed = findById(up.app, 'search');
     typed.value = 'ama';
     typed.listeners.input();

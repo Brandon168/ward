@@ -147,7 +147,7 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     page's username field and paste (the popup closes). Within a minute reopen Ward on the same site: the search, type chip
     and selected row are back, the text selected (typing replaces it). After a minute, or on another site: the usual view.
     After the username paste, paste again into the password field: it is the password; paste once more (a login with a TOTP,
-    with "copy the one-time code" on): the code. A paste on another site, or into a textarea or rich-text box, does nothing and leaves it armed (the right paste within 60 s still works). A re-prompt login
+    with "copy the one-time code" on): the code. A paste in a tab of another site, or into a textarea or rich-text box, does nothing and leaves it armed (the right paste within 60 s still works). The login's own saved URLs don't matter: search for a login that doesn't match the page, copy its username and paste on the page (also into a field of a cross-origin iframe on it): the password follows. The status line then offers "Add <site> to this login"; one tap adds the page's address to the login, and next time the toolbar icon fills it. A re-prompt login
     never copies its password this way. Settings > Copying > "After pasting a username, copy the password next" off:
     nothing is copied at a paste. The status line under the list says "Password next" after the username copy.
 

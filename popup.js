@@ -730,20 +730,33 @@ async function saveItem(a, item, value, authorize = async () => true) {
   return saved;
 }
 
-function status(msg, ok) {
+// action: [label, fn], a link beside the message (it stays until the view changes); a message with none fades after 2.5 s.
+function status(msg, ok, action) {
   const el = document.getElementById('status');
   if (!el) return;
-  el.textContent = msg;
+  el.replaceChildren(msg); // also drops an earlier action link
   el.classList.toggle('ok', !!ok);
-  if (ok) setTimeout(() => el.textContent === msg && (el.textContent = ''), 2500);
+  if (action) el.append(' ', h('button', { type: 'button', className: 'link', onclick: action[1] }, action[0]));
+  else if (ok) setTimeout(() => el.textContent === msg && (el.textContent = ''), 2500);
 }
-// Copies a login's username, then asks background.js to put its password on the clipboard at the next paste on a web page
-// (Settings > Copying). It says whether it will (not for a re-prompt item, a hidden password or the setting off).
+// Copies a login's username, then asks background.js to put its password on the clipboard at the next paste in a tab of
+// this site (Settings > Copying). It says whether it will (not for a re-prompt item, a hidden password, a page that isn't
+// https or the setting off). A login that doesn't match this page also offers to add the page to its URLs, so Ward fills it
+// here next time.
 async function copyUser(btn, item) {
   await copy(btn, item.username, false);
-  if (st.pasteNext === false) return;
-  const r = await chrome.runtime.sendMessage({ wardPasteArm: `${item.a}:${item.id}` }).catch(() => null);
-  if (r?.armed) status('Password next: paste to copy it', true);
+  status(''); // an offer for another login no longer applies
+  const r = st.pasteNext === false ? null : await chrome.runtime.sendMessage({ wardPasteArm: `${item.a}:${item.id}`, url: pageUrl }).catch(() => null);
+  const msg = r?.armed ? 'Password next: paste to copy it.' : '';
+  if (!/^https:\/\//i.test(pageUrl || '') || item.reprompt || bw.forSite([item], pageUrl, (i) => equiv.get(i.a), rank, st.used).length) return msg && status(msg, true);
+  const origin = new URL(pageUrl).origin;
+  status(msg, true, [`Add ${host} to this login`, () => addSite(item, origin).then(() => status(`Added ${host} to ${item.name}.`, true), (e) => status(e.message))]);
+}
+// The page's origin as one more URL of a login (the edit form's save path, nothing else changes).
+async function addSite(item, origin) {
+  const full = await loadItem(item), a = acct(item.a);
+  if (full.uris.includes(origin)) return;
+  if (!await saveItem(a, full, { ...full, uris: [...full.uris, origin] })) throw new Error('Vault locked or removed before the save finished');
 }
 
 // Copies and confirms on the button itself (✓ for a moment). secret: Ward clears the clipboard 30 s later
@@ -1169,7 +1182,7 @@ function settingsView() {
     toggle('passkeyMenu', 'Passkey sign-in in Ward\'s menu under sign-in fields', 'When a site offers passkey sign-in on its username field, Ward\'s menu there lists your passkeys for it first, and the browser\'s own list stays out of the way ("Use device or security key" opens it). Off: the browser shows its list, on top of Ward\'s menu.'),
     h('h2', {}, 'Copying'),
     toggle('copyTotp', 'Copy the one-time code when filling a login', 'For logins with a TOTP secret: the current code goes on the clipboard, ready to paste at the next step'),
-    toggle('pasteNext', 'After pasting a username, copy the password next', 'After you copy a login\'s username from Ward, the first paste into a field on that login\'s own website puts its password on the clipboard (then its one-time code, if the setting above is on). A paste on another site, in a chat or mail box, or outside this browser\'s web pages is not seen and changes nothing. Logins that ask for the master password, or have no website, are skipped.'),
+    toggle('pasteNext', 'After pasting a username, copy the password next', 'After you copy a login\'s username from Ward, the first paste into a field in a tab of the site you copied it on (any frame, so a secure form in an iframe counts) puts its password on the clipboard, then its one-time code if the setting above is on. A paste in another tab or site, in a chat or mail box, or outside this browser\'s web pages is not seen and changes nothing. Logins that ask for the master password are skipped.'),
     toggle('clearClipboard', 'Clear copied passwords and codes after 30 s', 'Usernames and emails are left alone. The clipboard is emptied even if you copied something else since.'),
     h('h2', {}, 'Locking'),
     h('label', { className: 'check', title: 'Keeps the vault keys on this computer so the vaults stay open after a browser restart. Anyone with access to this browser profile can then open them.' }, neverLock, 'Never lock'),

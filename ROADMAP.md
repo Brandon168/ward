@@ -55,7 +55,7 @@
   one-time code copied on fill (Copying), plus Blocked sites (no menu, save offers or passkey prompts; "Block <site>"
   for the current page). The page scripts moved out of the manifest: background.js registers inpage.js (and menu.js,
   the menu, now its own file) from the switches, so what is off costs a page nothing. No autofill on page load
-- Last search kept for a minute (0.12.0; 0.12.1 limits password next to pastes into input fields on the login's own site): copy a username, click into the page to paste, reopen Ward on the same site and the
+- Last search kept for a minute (0.12.0; 0.12.1 limits password next to pastes into input fields; 0.12.2 scopes it to the tab's site where the username was copied, any frame, and offers "Add this site to this login"): copy a username, click into the page to paste, reopen Ward on the same site and the
   search, type chip and selected row are back with the search text selected. Copying a username also arms "password
   next": the first paste on an https page puts that login's password on the clipboard (cleared after 30 s), the next
   paste its one-time code. Settings > Copying switch; skipped for re-prompt logins; pastes outside web pages aren't seen.
