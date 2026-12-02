@@ -789,7 +789,7 @@ async function relyingParty(kind, o, origin, useful) {
   return rpId;
 }
 
-async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentId }) {
+async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentId, frameId }) {
   const fallback = { bwliteRes: bwliteReq, fallback: true };
   const version = stateVersion;
   if (blockedAt(await vault(), origin)) return fallback; // a blocked site: the browser handles its passkeys
@@ -801,7 +801,8 @@ async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentI
   // A sign-in an open vault has a passkey for shows Ward's pill in the page (pill.js); anything else, or a page where
   // the pill can't show, gets the window.
   const v = await vault();
-  const keys = kind === 'get' && documentId ? pillRows(v, { rpId, options: o }) : [];
+  // only the top frame: the pill's pick is accepted from frame 0 alone, so a child frame's request gets the window
+  const keys = kind === 'get' && documentId && frameId === 0 ? pillRows(v, { rpId, options: o }) : [];
   const record = { id: bwliteReq, kind, options: o, origin, rpId, tabId: tab.id, documentId, ...(keys.length && { pill: true }),
     expires: Date.now() + Math.min(Math.max(Number(o.timeout) || 300e3, 60e3), 600e3) };
   const busy = await withStateLock(async () => {
@@ -844,7 +845,7 @@ const pkWindow = (key, windowId) => wardWindow({ url: `popup.html#pk=${key}`, ty
 const pillRows = (v, r) => heldKeys(v, r).slice(0, 6);
 async function showPill(r, key, keys, v) {
   const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
-  const rows = keys.map(({ i, p, n }) => ({ k: `${i.a}:${i.id}:${n}`, name: i.name, username: p.userName || i.username, vault: label(i.a) }));
+  const rows = keys.map(({ i, p, c }) => ({ k: `${i.a}:${i.id}:${c}`, name: i.name, username: p.userName || i.username, vault: label(i.a) }));
   const target = { tabId: r.tabId, documentIds: [r.documentId] };
   try {
     await chrome.scripting.executeScript({ target, files: ['pill.js'] });
@@ -883,7 +884,7 @@ async function pickPill(key, pick, sender) {
   if (pick === 'window') return toWindow();
   const version = stateVersion;
   const v = await vault();
-  const hit = pillRows(v, r).find(({ i, n }) => `${i.a}:${i.id}:${n}` === pick);
+  const hit = pillRows(v, r).find(({ i, c }) => `${i.a}:${i.id}:${c}` === pick); // by credential id: a sync that reorders passkeys can't change which one signs
   if (!hit) return toWindow(); // locked or synced meanwhile: the window unlocks or shows what is there now
   const keyName = `${hit.i.a}:key`, before = (await session.get(keyName))[keyName];
   if (!before) return toWindow();
@@ -926,11 +927,11 @@ async function heldFor(sender, id) {
   return r && sender.frameId === 0 && r.documentId === sender.documentId && r.origin === sender.origin
     && (id === undefined || r.id === id) ? r : null;
 }
-// Open vaults' passkeys for the request, most recently used first; n: index in its login.
+// Open vaults' passkeys for the request, most recently used first; n: index in its login, c: the credential id.
 function heldKeys(v, { rpId, options: o }) {
   const allow = new Set((o.allowCredentials || []).filter((c) => (c.type ?? 'public-key') === 'public-key').map((c) => c.id));
   const id = (p) => { try { return bw.b64u(bw.credIdBytes(p.credentialId)); } catch { return null; } };
-  return v.items.flatMap((i) => (i.reprompt ? [] : (i.passkeys || []).map((p, n) => ({ i, p, n }))))
+  return v.items.flatMap((i) => (i.reprompt ? [] : (i.passkeys || []).map((p, n) => ({ i, p, n, c: id(p) }))))
     .filter(({ p }) => typeof p?.rpId === 'string' && p.rpId.toLowerCase() === rpId && typeof p.keyValue === 'string'
       && id(p) && (!o.allowCredentials?.length || allow.has(id(p))))
     .sort((x, y) => (v.used[`${y.i.a}:${y.i.id}`] || 0) - (v.used[`${x.i.a}:${x.i.id}`] || 0));

@@ -75,6 +75,9 @@
   split popup's search keystroke is back at main's cost: Chrome re-evaluated the `@media (min-width: 400px)` block
   on every layout of the 680 px popup and restyled the whole page each time; the block is plain `:root:not(.popup)`
   rules now, and `:has()` layout selectors became classes on `<main>` (set by `render()`).
+- Pill fixes (0.14.3): only a top-frame request gets the pill (its pick is accepted from frame 0 alone, so a child frame's request
+  now goes to the window); a pill row is bound to its credential id, so a sync that reorders a login's passkeys can't make
+  a click sign with another one (it hands over to the window).
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover
