@@ -90,6 +90,13 @@
   password is due (every 14 days; then its form shows). Settings > Touch ID > "Ask for Touch ID when Ward opens" turns that
   off. Use password is there from the first render, and a cancelled system prompt reads "Cancelled" with Use password as the
   next step. `scripts/e2e-windows.mjs` checks the prompt, the switch and that Use password doesn't loop.
+- Self-update for unpacked installs (0.15.1): when a `git pull` (or anything else) puts a newer `manifest.json` version in
+  the folder, Ward reloads itself (`chrome.runtime.reload`), checked every 5 minutes, at browser start and when the
+  system goes idle or locks. It waits while you are mid-task: no Ward popup or window open, no save offer, form draft or
+  paste-next from the last 15 minutes, no clipboard clear due, and, with a vault unlocked, 5 minutes without input. Once
+  per version, so a folder the browser can't load never loops. A reload clears session storage, so **unlocked vaults lock**
+  (unlock again, Touch ID works) and pages already open get Ward's in-page menu back on their next load. The browser must
+  be in developer mode (Chromium disables an unpacked extension that reloads without it; checked in Chromium 151).
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the

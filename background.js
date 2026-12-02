@@ -198,6 +198,7 @@ async function applyAutoLock() {
 chrome.idle?.onStateChanged.addListener(async (idleState) => {
   const settings = await local.get(['neverLock', 'autoLock']);
   if (shouldAutoLock(idleState, settings)) await lockEverything(local, session);
+  if (idleState !== 'active') reloadIfUpdated();
 });
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.autoLock) applyAutoLock(); });
 applyAutoLock();
@@ -223,6 +224,34 @@ chrome.alarms?.onAlarm?.addListener(async (x) => {
   refreshHub();
 });
 refreshHub();
+
+// --- self-update (Ward): an unpacked install reloads itself once its folder holds a newer version ----------------
+// A git pull changes the files, but the browser runs what it loaded until the extension reloads. getURL reads the
+// folder; getManifest is what is running. A reload clears session storage (open vaults lock, offers drop), so it waits
+// until nothing is in flight: no Ward page open (popup, item, save, passkey or Touch ID window), no recent offer, form
+// draft or paste-next, no clipboard clear due, and with a vault open, five minutes without input. Once per version.
+const newer = (a, b) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+async function reloadIfUpdated() {
+  try {
+    if (!chrome.runtime.getContexts) return;
+    const disk = (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version;
+    if (typeof disk !== 'string' || !/^\d+(\.\d+){0,3}$/.test(disk) || !newer(disk, chrome.runtime.getManifest().version)) return;
+    if ((await local.get('selfReload')).selfReload === disk) return; // reloaded for it once and still old: never loop
+    if ((await chrome.runtime.getContexts({ contextTypes: ['POPUP', 'TAB', 'OFFSCREEN_DOCUMENT'] })).length) return;
+    const now = Date.now(), s = await session.get(null);
+    if (Object.entries(s).some(([k, o]) => /^(pending|draft|save):|^pasteNext$/.test(k) && (o?.expires > now || now - o?.at < 15 * 60e3))) return;
+    if (await chrome.alarms.get('ward-clipboard')) return;
+    if ((await openAccounts()).length && (await chrome.idle?.queryState(300)) === 'active') return;
+    await local.set({ selfReload: disk });
+    chrome.runtime.reload();
+  } catch (e) { console.warn('Ward self-update', e?.message); }
+}
+chrome.alarms?.onAlarm?.addListener((x) => x.name === 'ward-sync' && reloadIfUpdated());
+chrome.runtime.onStartup?.addListener(reloadIfUpdated);
 
 // --- autofill shortcut (Ctrl/Cmd+Shift+L): the top login, as the popup's highlighted Fill -------------
 

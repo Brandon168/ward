@@ -170,6 +170,10 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     the card brings no save offer. Settings > Autofill > Sign-in cards lists the app (type its address, press Add; `app.example.com/x` is stored as `https://app.example.com`, `http://` is refused); remove it: the card
     gets nothing (the app page's own logins, usually none). Add it back with the field. On any other page a form with
     `data-ward-site` behaves as if the attribute weren't there (try a local test page naming a site you have a login for).
+27. **Self-update (0.15.1, unpacked install, developer mode on)**: keep Ward's popup open and raise `version` in the
+    folder's `manifest.json` (or pull a newer commit). Nothing reloads while the popup is open. Close it and leave the
+    vault locked (or stop typing for 5 minutes): within about 5 minutes the extensions page shows the new version, and
+    the vault is locked. Put the version back afterwards.
 
 ### Automated two-step checks
 

@@ -50,7 +50,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 330,000 -> 330,500 (2026-12-02): every window opened for a page refits to its view (0.14.6, ~400 bytes net).
 // first-party 330,500 -> 332,500 (2026-12-02): the toolbar popup asks for Touch ID on open (0.15.0, ~2.1 KB: the auto prompt,
 // the Settings switch, the Cancelled path, passwordDue in touch.js).
-const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 332_500 };
+// first-party 332,500 -> 335,000 (2026-12-02): an unpacked install reloads itself when its folder holds a newer version
+// (0.15.1, ~2 KB in background.js; its one new fetch reads the extension's own manifest.json).
+const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 335_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

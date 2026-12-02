@@ -68,7 +68,9 @@ for the security reviews.
 3. Click **Load unpacked** and pick the repository folder (the one that contains `manifest.json`).
 
 The unpacked extension ID is always `nnejaecbmnadljdpinaljbdpfcoocain` (pinned by `key` in `manifest.json`).
-Loading from a specific commit means nothing changes until you pull and reload on purpose.
+Loading from a specific commit means nothing changes until you pull. After a pull that brings a newer version, Ward
+reloads itself within about 5 minutes once no Ward window, save offer or recent input is in the way; an unlocked vault
+locks on that reload (0.15.1).
 
 ## Features
 

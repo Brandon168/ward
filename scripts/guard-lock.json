@@ -52,7 +52,7 @@
   },
   "network": {
     "background.js": {
-      "fetch": 1,
+      "fetch": 2,
       "WebSocket": 1,
       "openWindow": 2,
       "pageScripts": 2
