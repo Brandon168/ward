@@ -299,6 +299,11 @@ console.log('ward hardening checks ok');
   await assert.rejects(touch.unlockKeys(swapped, undefined, Date.now()), /no vault key/, 'a wrapped key is bound to its vault id');
   await assert.rejects(touch.unlockKeys(rec, undefined, Date.now() - 15 * 864e5), /every 14 days/);
   await assert.rejects(touch.unlockKeys(rec), /every 14 days/, 'no password ever typed: password first');
+  // The toolbar popup auto-prompts only while the password is not due (popup.js start()).
+  assert.equal(touch.passwordDue(Date.now()), false, 'typed now: not due');
+  assert.equal(touch.passwordDue(Date.now() - 13 * 864e5), false, '13 days: not due');
+  assert.equal(touch.passwordDue(Date.now() - 15 * 864e5), true, '15 days: due');
+  assert.equal(touch.passwordDue(undefined), true, 'never typed: due');
   assert.equal(rec.passwordAt, undefined, 'enrolling cannot reset the password timer');
   mockCreds.get = async () => ({ getClientExtensionResults: () => ({ prf: {} }) });
   await assert.rejects(touch.unlockKeys(rec, undefined, Date.now()), /without a PRF result/);

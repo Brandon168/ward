@@ -39,6 +39,11 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
    (maybe twice; on Windows, Windows Hello). Then lock and use **Unlock with Touch ID**.
    - If it fails, press **Copy report** and include it in an issue: it says whether the browser and authenticator
      support WebAuthn PRF for extensions.
+   - Auto prompt (0.15.0): lock Ward, then click its toolbar icon. The Touch ID window opens by itself (not when the
+     master password is due, every 14 days: then the password form shows). Dismiss the system sheet (Cancel, or let it time out): the window
+     reads **Cancelled** (muted, no Copy report) with **Use password** as the next step. **Use password** opens the
+     password form in the window and does not ask for Touch ID again. Settings → Touch ID… → turn off **Ask for Touch
+     ID when Ward opens**, lock, and click the toolbar icon: no window opens, the password form shows. Turn it back on.
 9. **Passkeys**: optional; sign in to a site with a passkey stored in your vault. Ward's window says "Sign in to <site>"
    and lists your passkeys for it; **Sign in** answers, **Use device or security key** hands the request to the browser.
    - **Passkey autofill (0.7.0)**: on a site that offers passkeys on its username field (e.g. a site where you saved a
@@ -182,7 +187,10 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
   Ward's real popup in headless Chromium with a virtual authenticator.
 - Windows fit: `xvfb-run -a node scripts/e2e-windows.mjs` (same container) opens the save offers (login, update, card), the passkey
   windows, Touch ID and the popup window at the sizes background.js asks for, with a simulated 28 px title bar (and with
-  `REPORTED=0`, a page that can't see it), and checks the lowest button is inside the window; screenshots in `OUT`.
+  `REPORTED=0`, a page that can't see it), and checks the lowest button is inside the window; screenshots in `OUT`. It also
+  checks the toolbar popup's Touch ID prompt (0.15.0: opened with `action.openPopup`, the switch, a due password, Use
+  password not looping back). Headless Chromium has no authenticator, so the shim rejects the prompt with `NotAllowedError`
+  after 4 s, as a dismissed sheet does: the real sheet and its error in Vivaldi are checked by hand (step 8).
 - Passkey autofill: with the same container, `node scripts/e2e-passkey.mjs` signs in on a test page from Ward's in-page
   menu and from the passkey pill (and checks both signatures), checks the page's abort, "Use device or security key" and
   Esc on the pill (a virtual authenticator), that a page restyling the pill gets Ward's window instead,

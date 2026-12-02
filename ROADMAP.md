@@ -86,10 +86,14 @@
   page (content height minus viewport height) instead of trusting `outerHeight - innerHeight`, so a title bar or toolbar the
   browser doesn't report (macOS, Vivaldi) can't push the buttons below the fold. `scripts/e2e-windows.mjs` checks it with a
   simulated title bar.
+- Touch ID opens by itself (0.15.0): the toolbar popup asks for Touch ID as it opens on a locked vault, unless the master
+  password is due (every 14 days; then its form shows). Settings > Touch ID > "Ask for Touch ID when Ward opens" turns that
+  off. Use password is there from the first render, and a cancelled system prompt reads "Cancelled" with Use password as the
+  next step. `scripts/e2e-windows.mjs` checks the prompt, the switch and that Use password doesn't loop.
 
 ## Next
-1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover
-   vaults unlocked later, and name the button for the platform ("Windows Hello" on Windows). Try Windows Hello
+1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
+   platform ("Windows Hello" on Windows). Try Windows Hello
    (Windows 11 25H2 and Chrome 147 or newer are needed for PRF).
 2. Offline edit queue (edits made offline are sent on reconnect; the server's `lastKnownRevisionDate` refuses
    conflicts).

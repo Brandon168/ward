@@ -58,7 +58,9 @@ copies drift ("design tokens in step").
   The way in is one `.block` button, and it is the only accent button in the view. With Touch ID, Touch ID is that
   button and the password form sits below an `.or` divider ("or use master password"), its Unlock is plain. The way
   out is a `footer` of `.link`s (Vaults, Skip, Cancel, Send the code again), centred. In a window wider than 400px the
-  gate is centred in the window, vertically too (`popup.css`, `main.has-gate`, set by `render()`).
+  gate is centred in the window, vertically too (`popup.css`, `main.has-gate`, set by `render()`). In the Touch ID window
+  a cancelled system prompt (`NotAllowedError`) is a choice, not a fault: its line reads "Cancelled" in `.muted`, with
+  Use password as the primary button and no Copy report; any other failure keeps the red `.err`, Copy report and Try again.
 - The toolbar popup is 680 x 580 (`:root.popup`, marked by `theme.js` before the first paint from
   `chrome.extension.getViews({ type: 'popup' })`). Its vault view is split (below); every other view is one column,
   560px at most, centred (`@media (min-width: 400px)`), and a long one scrolls the popup. Tabs at least 600px wide

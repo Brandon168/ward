@@ -162,7 +162,7 @@ async function run(btn, err, fn, busy) {
 async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
-    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
+    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
       'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
@@ -237,14 +237,21 @@ async function start() {
       adoptAccounts(clean);
     }
   });
-  if (mode === 'touch') return touchView(modeKey);
+  if (mode === 'touch' && modeKey !== 'password') return touchView(modeKey); // touch=password is the gate's password form
   if (mode === 'item') return itemWindow();
   if (!mode && s.twostep) return twoStepView(s.twostep); // a login waiting for its second step
   // The save offer is a tiny extension-owned window. It must never fall
   // through to the full login/unlock/vault views when its account closed.
   if (mode === 'save' && (!accounts.length || !unlocked().length)) return closeSave();
   if (!accounts.length) return loginView();
-  if (!unlocked().length) return unlockView();
+  if (!unlocked().length) {
+    unlockView();
+    // The toolbar popup asks for Touch ID at once when it covers a locked vault and the master password isn't due
+    // (windows Ward opens and re-renders after a lock keep the gate). The gate's button stays for a retry.
+    if (toolbar && st.touchAskOnOpen !== false && st.touchUnlock && locked().some((a) => st.touchUnlock.wrapped?.[a.id])
+      && !touch.passwordDue(st.passwordAt)) openTouch('unlock').catch(() => {});
+    return;
+  }
   const problems = await loadVaults(s);
   await loadEquiv();
   await asked;
@@ -1864,10 +1871,13 @@ function touchSettingsView() {
       touchSettingsView();
     },
   }, 'Turn off');
+  const askBox = h('input', { type: 'checkbox', checked: st.touchAskOnOpen !== false, onchange: () => local.set({ touchAskOnOpen: (st.touchAskOnOpen = askBox.checked) }) });
   render(title('Touch ID'),
     h('p', { className: 'muted' }, rec
       ? `On since ${new Date(rec.createdAt).toLocaleDateString()} for ${covered.join(', ') || 'no vaults'}. Your master password is still needed every ${touch.PASSWORD_EVERY_DAYS} days.`
       : 'Unlock with Touch ID instead of typing your master password. Experimental: it needs the browser to support the WebAuthn PRF extension for extensions. Setting it up covers the vaults that are open now.'),
+    rec && h('label', { className: 'check', title: 'Off: the toolbar popup shows the unlock screen and waits for you to choose Unlock with Touch ID. Use password is always there.' },
+      askBox, 'Ask for Touch ID when Ward opens'),
     h('div', { className: 'inline' },
       h('button', { className: 'primary', disabled: !unlocked().length, onclick: () => openTouch('enroll') }, rec ? 'Set up again' : 'Set up Touch ID'),
       rec && remove,
@@ -1884,12 +1894,15 @@ async function touchView(kind) {
   const report = () => JSON.stringify({ ward: chrome.runtime.getManifest().version, kind, caps, steps: lines, error: err.textContent }, null, 2);
   const copy = h('button', { className: 'link', hidden: true, onclick: () => navigator.clipboard.writeText(report()).then(() => (copy.textContent = 'Copied')) }, 'Copy report');
   const retry = h('button', { className: 'primary', hidden: true, onclick: () => go() }, 'Try again');
-  const usePassword = h('button', { hidden: true, onclick: () => (location.hash = '', location.reload()) }, 'Use password');
+  // touch=password, not no hash: with no hash this window is the toolbar popup again, and it would ask for Touch ID at once
+  // Unlock offers it from the first render, so the system prompt can be skipped; enroll never does.
+  const usePassword = h('button', { hidden: kind !== 'unlock', onclick: () => (location.hash = 'touch=password', location.reload()) }, 'Use password');
   render(title(kind === 'enroll' ? 'Set up Touch ID' : 'Unlock with Touch ID'), log, err,
     h('div', { className: 'inline' }, retry, usePassword, copy, h('button', { className: 'link end', onclick: () => window.close() }, 'Close')));
   const go = async () => {
-    retry.hidden = copy.hidden = usePassword.hidden = true;
+    retry.hidden = copy.hidden = true;
     err.textContent = '';
+    err.className = 'err';
     try {
       caps = await touch.capabilities();
       say(`platform authenticator: ${caps.platformAuthenticator}; PRF capability: ${caps.clientCapabilities?.['extension:prf'] ?? 'not reported'}`);
@@ -1918,10 +1931,22 @@ async function touchView(kind) {
       } catch {}
       window.close();
     } catch (e) {
-      err.textContent = e?.name && e.name !== 'Error' ? `${e.name}: ${e.message}` : e?.message || String(e);
-      say(`failed: ${err.textContent}`);
-      retry.hidden = copy.hidden = false;
-      usePassword.hidden = kind !== 'unlock';
+      // Closing the system sheet (or letting it time out) rejects with NotAllowedError too: a choice, not a fault.
+      const cancelled = e?.name === 'NotAllowedError';
+      if (cancelled) {
+        err.textContent = 'Cancelled';
+        err.className = 'muted';
+        say('cancelled');
+      } else {
+        err.textContent = e?.name && e.name !== 'Error' ? `${e.name}: ${e.message}` : e?.message || String(e);
+        say(`failed: ${err.textContent}`);
+      }
+      // Cancelled or needs the password: Use password is the next step; otherwise Try again stays the primary.
+      const password = kind === 'unlock' && (cancelled || e?.needPassword);
+      usePassword.className = password ? 'primary' : '';
+      retry.className = password ? '' : 'primary';
+      retry.hidden = !!e?.needPassword; // the same error again until the password is typed
+      copy.hidden = cancelled;
     }
   };
   go();
@@ -1948,7 +1973,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   merge();
   if (pk) answer(CANCEL);
   else if (mode === 'save') closeSave();
-  else if (mode === 'touch') return;
+  else if (mode === 'touch' && modeKey !== 'password') return;
   else if (st && accounts.length) unlocked().length ? vaultView() : unlockView();
 });
 

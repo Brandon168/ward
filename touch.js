@@ -15,6 +15,8 @@ const te = new TextEncoder();
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export const PASSWORD_EVERY_DAYS = 14; // like 1Password: the master password is still needed now and then
+// Is the master password due? passwordAt: when it was last typed (login or password unlock); never typed counts as due.
+export const passwordDue = (passwordAt, now = Date.now()) => now - (passwordAt || 0) > PASSWORD_EVERY_DAYS * 864e5;
 
 // Wrapping key from a PRF output. info binds it to this credential.
 export async function wrappingKey(prfOutput, credId) {
@@ -84,7 +86,7 @@ export async function enroll(rpId, keys, log = () => {}) {
 // passwordAt: when the master password was last typed (login or password unlock), kept outside the record so
 // re-enrolling can't reset it.
 export async function unlockKeys(record, log = () => {}, passwordAt = 0) {
-  if (Date.now() - (passwordAt || 0) > PASSWORD_EVERY_DAYS * 864e5)
+  if (passwordDue(passwordAt))
     throw Object.assign(new Error(`Enter your master password: it is needed every ${PASSWORD_EVERY_DAYS} days.`), { needPassword: true });
   log('verifying (Touch ID prompt)');
   const key = await wrappingKey(await assertion(record.rpId, record.credId, record.salt), record.credId);
