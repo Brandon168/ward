@@ -1192,7 +1192,7 @@ function makePopup(hash, initial = {}, options = {}) {
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
     crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
-    addEventListener: () => {},
+    addEventListener: () => {}, ResizeObserver: class { observe() {} }, screen: { availHeight: 900 }, innerHeight: 600,
   };
   vm.runInNewContext(popupProgram, context, { filename: 'popup-harness-popup.js' });
   return { local, session, sent, runtimeMessages, parentMessages, windowsCreated, app, context, api: context.__popup,

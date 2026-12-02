@@ -82,6 +82,10 @@
   closed root (account names) through `ElementInternals.shadowRoot`; nothing can be defined on a `div` (checked in Chromium).
 - Menu and save bar fix (0.14.5): same exposure as the pill, closed: the field menu (`<bwlite-menu>`) and the save bar
   (`<bwlite-save>`) are plain `div`s (`data-ward-menu`, `data-ward-save`), so a page can't read their roots (checked in Chromium).
+- Windows fit (0.14.6): every window Ward opens for a page (save offers, passkey, Touch ID) refits to its view, measured in the
+  page (content height minus viewport height) instead of trusting `outerHeight - innerHeight`, so a title bar or toolbar the
+  browser doesn't report (macOS, Vivaldi) can't push the buttons below the fold. `scripts/e2e-windows.mjs` checks it with a
+  simulated title bar.
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover

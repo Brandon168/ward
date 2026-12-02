@@ -47,7 +47,8 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // detail builder shared with the details view) and the generator panel (coloured value, strength meter, Fill a sign-up form).
 // first-party 315 -> 330 KB (2026-12-01): the passkey pill (pill.js, 0.14.0, ~11 KB), injected only into a page that asks
 // for a passkey Ward holds, so no page pays for it otherwise; pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 330_000 };
+// first-party 330,000 -> 330,500 (2026-12-02): every window opened for a page refits to its view (0.14.6, ~400 bytes net).
+const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 330_500 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

@@ -23,6 +23,8 @@ node test.mjs --integration   # against a throwaway Vaultwarden on 127.0.0.1:809
 MAILPIT=http://localhost:8025 node test.mjs --integration   # adds email two-step (Vaultwarden mailing to Mailpit, docs/TESTING.md)
 node scripts/e2e-twostep.mjs  # security key two-step through the real popup in Chromium; run after touching that flow
 node scripts/e2e-passkey.mjs  # passkey autofill through the real popup and in-page menu; run after touching page.js, bridge.js, the menu or passkeys in background.js
+xvfb-run -a node scripts/e2e-windows.mjs  # windows opened for a page (save, passkey, Touch ID) show their buttons; run after touching their views or sizes
+xvfb-run -a node scripts/e2e-windows.mjs  # windows opened for a page (save, passkey, Touch ID) show their buttons; run after touching their views or sizes
 ```
 
 CI (.github/workflows/ci.yml) runs all three plus `./pack.sh` in one job on every push, except pushes that only change

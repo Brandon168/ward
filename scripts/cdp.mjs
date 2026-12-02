@@ -15,14 +15,14 @@ const killAll = () => { for (const p of browsers) if (p.exitCode === null) try {
 process.once('exit', killAll);
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.once(sig, () => { killAll(); process.exit(code); });
 
-export async function launch({ chromium = process.env.CHROMIUM || '/usr/bin/chromium', extensions = [], args = [], width = 1280, height = 800 } = {}) {
+export async function launch({ chromium = process.env.CHROMIUM || '/usr/bin/chromium', extensions = [], args = [], width = 1280, height = 800, headless = true } = {}) {
   const CHROME_MAJOR = (execFileSync(chromium, ['--version'], { encoding: 'utf8' }).match(/(\d+)\./) || [, '150'])[1];
   const base = existsSync(join(homedir(), '.cache')) ? join(homedir(), '.cache') : tmpdir();
   const profile = mkdtempSync(join(base, 'ward-cdp-'));
   const flags = [
-    '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    ...(headless ? ['--headless=new'] : []), `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-sync', '--password-store=basic',
-    '--disable-features=DisableLoadExtensionCommandLineSwitch', `--window-size=${width},${height}`,
+    '--disable-features=DisableLoadExtensionCommandLineSwitch', ...(headless ? [`--window-size=${width},${height}`] : []), // headed: the flag would also size the popup windows the extension opens
     // Headless Chromium says "HeadlessChrome", which Bitwarden takes for Safari; use the normal Chrome string.
     `--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_MAJOR}.0.0.0 Safari/537.36`,
     ...(extensions.length ? [`--load-extension=${extensions.join(',')}`, `--disable-extensions-except=${extensions.join(',')}`] : []),

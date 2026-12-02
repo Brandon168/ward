@@ -180,6 +180,9 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
   ```
 - Security key: with that container (`DOMAIN=https://vault.test` matters), `node scripts/e2e-twostep.mjs` logs in through
   Ward's real popup in headless Chromium with a virtual authenticator.
+- Windows fit: `xvfb-run -a node scripts/e2e-windows.mjs` (same container) opens the save offers (login, update, card), the passkey
+  windows, Touch ID and the popup window at the sizes background.js asks for, with a simulated 28 px title bar (and with
+  `REPORTED=0`, a page that can't see it), and checks the lowest button is inside the window; screenshots in `OUT`.
 - Passkey autofill: with the same container, `node scripts/e2e-passkey.mjs` signs in on a test page from Ward's in-page
   menu and from the passkey pill (and checks both signatures), checks the page's abort, "Use device or security key" and
   Esc on the pill (a virtual authenticator), that a page restyling the pill gets Ward's window instead,

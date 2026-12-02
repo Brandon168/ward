@@ -1672,7 +1672,7 @@ async function popOut(item) {
 async function itemWindow() {
   if (!keys[popped.a]) return window.close();
   try { itemView(await loadItem(popped)); } catch { return window.close(); }
-  await fitWindow();
+  await fitWindow(620);
   const me = await chrome.windows.getCurrent().catch(() => null);
   // remembered once moved or resized by hand, so an untouched window keeps opening under the toolbar icon
   if (me) chrome.windows.onBoundsChanged?.addListener((w) => w.id === me.id && (w.left !== me.left || w.top !== me.top || w.width !== me.width)
@@ -1974,13 +1974,17 @@ async function answer(res) {
   window.close();
 }
 
-// Chrome sizes the window before the page renders; shrink or grow it to what the passkey view shows.
-async function fitWindow() {
+// Chrome sizes the window before the page renders: grow or shrink it to the view. The change is measured in the page
+// (content minus viewport height), so a title bar or toolbar the browser adds (macOS, Vivaldi) can't hide the buttons.
+async function fitWindow(max = screen.availHeight) {
   try {
     const w = await chrome.windows.getCurrent();
-    await chrome.windows.update(w.id, { height: Math.min(outerHeight - innerHeight + document.body.offsetHeight, 620) });
+    const height = Math.min(w.height + document.body.scrollHeight - innerHeight, max, screen.availHeight - w.top);
+    if (Math.abs(height - w.height) > 1) await chrome.windows.update(w.id, { height });
   } catch {}
 }
+// A page's windows stay fitted: a view that changes after it shows (an error line, a list filling in) refits.
+if (['save', 'pk', 'touch'].includes(mode)) new ResizeObserver(() => app.firstChild && fitWindow()).observe(document.body);
 
 // ponytail: user verification is the unlocked vault plus this click; there is no extra master password prompt.
 function passkeyView() {
@@ -2007,7 +2011,7 @@ function passkeyView() {
   const show = (heading, text, rows, primary) =>
     (render(...promptHead(heading), h('p', { className: 'muted' }, text, ' ',
       locked().length && h('button', { className: 'link', onclick: unlockView }, `${locked().length} locked`)),
-    rows.length && h('div', { className: 'list' }, rows), promptActions(primary, cancel, device), err), fitWindow());
+    rows.length && h('div', { className: 'list' }, rows), promptActions(primary, cancel, device), err));
 
   if (kind === 'get') {
     const allow = ids(o.allowCredentials);
@@ -2089,7 +2093,6 @@ function saveView() {
     h('div', { className: 'list' }, existing ? choice(existing, existing.name || host, username || existing.username || '(no username)')
       : choice(null, host, username || '(no username)')),
     promptActions(save, target, h('button', { onclick: close }, 'Not now'), never), err);
-  fitWindow();
 }
 
 // Ward: a card and/or address the user typed into a checkout or address form. Each is a checkbox; the security code
@@ -2138,7 +2141,6 @@ function formSaveView() {
     ...promptHead(`Save from ${new URL(origin).hostname}?`),
     h('div', { className: 'checks' }, cardRow, codeRow, idRow),
     promptActions(save, target, h('button', { onclick: closeSave }, 'Not now'), never), err);
-  fitWindow();
 }
 
 // Ward: "from page" on the Cards/Identities tab: read the card or address form on this page (values as they are,
