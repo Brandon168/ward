@@ -28,12 +28,12 @@ const b = await launch({ extensions: [root], args: front.args });
 const b64 = (s) => Buffer.from(s, 'base64');
 
 // Ward's menu sits in a closed shadow root; DevTools can still see it (pierce), and clicks go in as real input.
-async function menuButtons(pg, tag = 'BWLITE-MENU') {
+async function menuButtons(pg, attr = 'data-ward-menu') {
   const { root: doc } = await pg.send('DOM.getDocument', { depth: -1, pierce: true });
   const found = [];
   const text = (n) => (n.nodeType === 3 ? n.nodeValue : (n.children || []).map(text).join(' '));
   const walk = (n, inMenu) => {
-    inMenu ||= n.nodeName === tag;
+    inMenu ||= !!n.attributes?.includes(attr);
     if (inMenu && n.nodeName === 'BUTTON') found.push(n);
     for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, inMenu);
   };
@@ -44,9 +44,9 @@ async function menuButtons(pg, tag = 'BWLITE-MENU') {
   }));
 }
 async function openMenu(pg, sel = '#u') {
-  await pg.eval(`document.activeElement?.blur(), document.querySelector('bwlite-menu')?.remove(), 0`);
+  await pg.eval(`document.activeElement?.blur(), document.querySelector('[data-ward-menu]')?.remove(), 0`);
   await pg.clickSel(sel);
-  await pg.waitFor(`!!document.querySelector('bwlite-menu')`, 10000);
+  await pg.waitFor(`!!document.querySelector('[data-ward-menu]')`, 10000);
   await sleep(600); // the menu ignores clicks for 400 ms after it appears
   return menuButtons(pg);
 }
@@ -54,7 +54,7 @@ async function openMenu(pg, sel = '#u') {
 async function pillButtons(pg) {
   await pg.waitFor(`!!document.querySelector('[data-ward-pill]')`, 10000);
   await sleep(600);
-  return menuButtons(pg, 'WARD-PILL');
+  return menuButtons(pg, 'data-ward-pill');
 }
 const pkWindows = async () => (await b.targets()).filter((t) => t.url.includes('popup.html#pk='));
 
@@ -222,7 +222,7 @@ try {
   await pop.send('Page.bringToFront');
   await sleep(300);
   await pop.clickSel('#u');
-  await pop.waitFor(`!!document.querySelector('bwlite-menu')`, 10000);
+  await pop.waitFor(`!!document.querySelector('[data-ward-menu]')`, 10000);
   await sleep(600);
   rows = await menuButtons(pop);
   assert.ok(rows.some((r) => r.text.endsWith('ann')), `unlocked menu without a reload: ${JSON.stringify(rows.map((r) => r.text))}`);
@@ -237,7 +237,7 @@ try {
     await sleep(500);
     await pop.clickSel('#u');
     await sleep(1500);
-    assert.equal(await pop.eval(`!!document.querySelector('bwlite-menu')`), false, why);
+    assert.equal(await pop.eval(`!!document.querySelector('[data-ward-menu]')`), false, why);
   };
   await setLocal({ blockedSites: ['login.test'] });
   assert.equal(await scripts(), JSON.stringify([[['inpage.js', 'menu.js'], ['*://*.login.test/*']]]));
@@ -290,7 +290,7 @@ try {
   assert.equal(await p.eval(`navigator.clipboard.readText().catch((e) => String(e))`), generated.trim(), 'and on the clipboard');
   await gp.send('Page.bringToFront');
   await gp.clickSel('button');
-  await gp.waitFor(`!!document.querySelector('bwlite-save')`, 15000);
+  await gp.waitFor(`!!document.querySelector('[data-ward-save]')`, 15000);
   console.log('generator Fill: the page\'s field and the clipboard hold the password; submitting offers to save it');
   console.log('passkey autofill e2e ok');
 } finally {

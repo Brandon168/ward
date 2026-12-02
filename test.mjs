@@ -1802,6 +1802,10 @@ const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await r
 assert.equal(inpageSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
 assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');
 assert.equal(menuSource.includes('attachShadow({ mode: \'closed\' })'), true, 'usernames in the menu stay in a closed shadow root');
+// a page can define any custom tag and read its closed root through ElementInternals.shadowRoot: the hosts are plain divs
+assert.match(menuSource, /menu = document\.createElement\('div'\)/, 'the menu host is a built-in element, never a custom one');
+assert.match(inpageSource, /bar = document\.createElement\('div'\)/, 'the save bar host is a built-in element, never a custom one');
+assert.ok(!/createElement\('(bwlite|ward)-/.test(menuSource + inpageSource), 'no custom-element hosts in the page scripts');
 assert.ok(!/bwliteMenu|wardFormMenu|bwlite-menu/.test(inpageSource), 'the menu lives in menu.js only, so a page with it turned off runs none of it');
 assert.ok(!(manifestJson.content_scripts || []).some((c) => c.js.includes('inpage.js') || c.js.includes('menu.js')), 'inpage.js and menu.js are registered from Settings, not the manifest');
 assert.match(menuSource, /const verdict = genuine\(e\);\s*if \(verdict === 'wait'\) return;\s*if \(verdict !== 'ok'\) return closeMenu\(\);/, 'a menu click fills only when it is genuine');

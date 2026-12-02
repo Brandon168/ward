@@ -3,8 +3,8 @@
 if (globalThis.wardPage && !globalThis.wardMenu) {
   globalThis.wardMenu = true;
   const { ask, loginFields, THEME, filling } = globalThis.wardPage;
-  // --- menu under a login field: logins for this frame's site, from background.js. A closed shadow root keeps the
-  // usernames out of the page's reach; only a real click fills.
+  // --- menu under a login field: logins for this frame's site. A closed shadow root on a plain div (never a custom tag
+  // the page could define) keeps the usernames from the page; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
   let menuGuard, menuSite; // the site the field's sign-in card names (data-ward-site); background.js decides
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), menu?.remove(), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
@@ -16,9 +16,8 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   const pressedField = (f) => pressedOn === f || pressedOn?.control === f || pressedOn?.closest?.('label')?.control === f
     || (pressedOn instanceof Node && [...(f.labels || [])].some((l) => l.contains(pressedOn)));
   const userFocused = (f) => (pressedField(f) && performance.now() - pressedAt < 1500) || performance.now() - keyedAt < 800;
-  // Ward: is the menu really what the user saw? Chromium's IntersectionObserver v2 reports isVisible = false when
-  // anything covers it (even a pointer-events:none overlay) or a filter/opacity/transform hides it. Elsewhere,
-  // fall back to computed-style checks on the menu and the root element.
+  // Ward: is the menu what the user saw? Chromium's IntersectionObserver v2 reports isVisible = false when anything
+  // covers it or a filter/opacity/transform hides it. Elsewhere, computed-style checks on the menu and the root.
   const styleHides = (cs) => cs.opacity !== '1' || cs.visibility !== 'visible' || cs.filter !== 'none' || cs.clipPath !== 'none'
     || cs.mixBlendMode !== 'normal' || (cs.mask && cs.mask !== 'none') || cs.transform !== 'none';
   // 'ok' fills, 'wait' ignores the click (too early, or visibility not confirmed yet), 'no' closes the menu.
@@ -62,7 +61,8 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   function showMenu(field, logins) {
     const r = field.getBoundingClientRect();
     menuFor = field;
-    menu = document.createElement('bwlite-menu');
+    menu = document.createElement('div');
+    menu.dataset.wardMenu = '';
     menu.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${r.left}px; top: ${r.bottom + 4}px;`;
     const root = menuRoot = menu.attachShadow({ mode: 'closed' });
     menuActions = new Map();

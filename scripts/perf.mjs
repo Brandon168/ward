@@ -136,7 +136,7 @@ async function main() {
       const pg = await b.newPage(null, { before: (s) => s.send('Page.addScriptToEvaluateOnNewDocument', { source: `
         addEventListener('pointerdown', () => (window.__down = performance.now()), true);
         addEventListener('input', (e) => e.target.id === 'u' && e.target.value && !window.__filled && (window.__filled = performance.now()), true);
-        new MutationObserver((m, o) => { if (document.querySelector('bwlite-menu')) { window.__menu = performance.now(); o.disconnect(); } })
+        new MutationObserver((m, o) => { if (document.querySelector('[data-ward-menu]')) { window.__menu = performance.now(); o.disconnect(); } })
           .observe(document, { childList: true, subtree: true });` }) });
       await pg.goto(PAGE);
       await sleep(400);
@@ -154,7 +154,7 @@ async function main() {
       const ms = await pg.eval('window.__menu - window.__down');
       if (!cold) { // Fill: click the first login in the menu (after its 400 ms guard) until the field is filled
         await sleep(600);
-        const r = await pg.eval(`(() => { const b = document.querySelector('bwlite-menu').getBoundingClientRect(); return { x: b.left + 20, y: b.top + 44 }; })()`);
+        const r = await pg.eval(`(() => { const b = document.querySelector('[data-ward-menu]').getBoundingClientRect(); return { x: b.left + 20, y: b.top + 44 }; })()`);
         await pg.click(r.x, r.y);
         await pg.waitFor('window.__filled', 10000);
         fills.push(await pg.eval('window.__filled - window.__down'));

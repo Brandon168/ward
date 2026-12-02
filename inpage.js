@@ -117,7 +117,8 @@ if (!globalThis.bwliteFill) {
   };
   const showSave = (key, what) => {
     removeBar();
-    bar = document.createElement('bwlite-save');
+    bar = document.createElement('div');
+    bar.dataset.wardSave = '';
     bar.style.cssText = 'all: initial; position: fixed; top: 12px; right: 12px; z-index: 2147483647;';
     const root = bar.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');

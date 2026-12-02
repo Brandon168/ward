@@ -80,6 +80,8 @@
   a click sign with another one (it hands over to the window).
 - Pill fix (0.14.4): the pill sits on a plain `div`, not a custom `<ward-pill>` element: a page can register that tag and read the
   closed root (account names) through `ElementInternals.shadowRoot`; nothing can be defined on a `div` (checked in Chromium).
+- Menu and save bar fix (0.14.5): same exposure as the pill, closed: the field menu (`<bwlite-menu>`) and the save bar
+  (`<bwlite-save>`) are plain `div`s (`data-ward-menu`, `data-ward-save`), so a page can't read their roots (checked in Chromium).
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover
