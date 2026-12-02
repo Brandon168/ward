@@ -63,8 +63,6 @@ if (!globalThis.wardPill) {
       if (v !== 'wait') pick(v === 'ok' ? k : 'window');
     });
 
-    // a built-in element, not a custom one: the page can register any tag name, and an upgraded custom element hands its
-    // closed root to the page's own definition (ElementInternals.shadowRoot); nothing can be defined on a plain div
     host = document.createElement('div');
     host.setAttribute('data-ward-pill', '');
     host.style.cssText = 'all: initial; position: fixed; z-index: 2147483647; top: 12px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 24px);';

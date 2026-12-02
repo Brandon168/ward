@@ -1664,6 +1664,8 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
   const pillJs = await readFile(new URL('./pill.js', import.meta.url), 'utf8');
   assert.equal(pillJs.match(/const THEME = `([\s\S]*?)`;/)[1], theme, 'pill.js THEME matches inpage.js');
   assert.deepEqual(JSON.parse(palette(pillJs)), JSON.parse(palette(popupJs)), 'pill.js avatar palette matches popup.js');
+  // a page can define any custom tag and read its closed root through ElementInternals.shadowRoot: the host is a plain div
+  assert.match(pillJs, /host = document\.createElement\('div'\)/, 'the pill host is a built-in element, never a custom one');
   for (const [, name, d] of pillJs.matchAll(/(\w+): '(M[^']+)'/g)) {
     if (popupJs.includes(`  ${name}: '`)) assert.ok(popupJs.includes(`  ${name}: '${d}'`), `pill.js icon ${name} matches popup.js`);
   }
