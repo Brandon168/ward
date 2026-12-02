@@ -78,6 +78,8 @@
 - Pill fixes (0.14.3): only a top-frame request gets the pill (its pick is accepted from frame 0 alone, so a child frame's request
   now goes to the window); a pill row is bound to its credential id, so a sync that reorders a login's passkeys can't make
   a click sign with another one (it hands over to the window).
+- Pill fix (0.14.4): the pill sits on a plain `div`, not a custom `<ward-pill>` element: a page can register that tag and read the
+  closed root (account names) through `ElementInternals.shadowRoot`; nothing can be defined on a `div` (checked in Chromium).
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: prompt automatically when the popup opens locked, cover

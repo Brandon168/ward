@@ -52,7 +52,7 @@ async function openMenu(pg, sel = '#u') {
 }
 // Ward's passkey pill (pill.js) at the top of the page, once it takes clicks (400 ms after it appears)
 async function pillButtons(pg) {
-  await pg.waitFor(`!!document.querySelector('ward-pill')`, 10000);
+  await pg.waitFor(`!!document.querySelector('[data-ward-pill]')`, 10000);
   await sleep(600);
   return menuButtons(pg, 'WARD-PILL');
 }
@@ -121,7 +121,7 @@ try {
   const signedModal = Buffer.concat([b64(modal.signed.auth), nodeCrypto.createHash('sha256').update(b64(modal.signed.data)).digest()]);
   assert.ok(nodeCrypto.verify('sha256', signedModal, { key: Buffer.from(made.result.response.publicKey, 'base64url'), format: 'der', type: 'spki' }, b64(modal.signed.sig)),
     'the site verifies the pill\'s signature');
-  assert.equal(await pg.eval(`!!document.querySelector('ward-pill')`), false, 'the pill is gone');
+  assert.equal(await pg.eval(`!!document.querySelector('[data-ward-pill]')`), false, 'the pill is gone');
   console.log('abort ends autofill; the modal request shows the pill and one click signs in');
   rows = await openMenu(pg);
   assert.deepEqual(rows.map((r) => r.text), ['L Login test ben', 'L Login test (password) ann'], 'no passkey rows once the site aborted');
@@ -132,7 +132,7 @@ try {
   await pg.eval('document.activeElement?.blur(), 0'); // closes the menu, which covers the button
   await pg.clickSel('#modal');
   await pillButtons(pg);
-  await pg.eval(`document.querySelector('ward-pill').style.opacity = '0.01', 0`);
+  await pg.eval(`document.querySelector('[data-ward-pill]').style.opacity = '0.01', 0`);
   const win = await b.attach((await b.waitTarget((t) => t.url.includes('popup.html#pk='), 10000)).targetId);
   await win.send('Runtime.enable');
   await win.waitFor(`document.body.innerText.includes('Sign in to login.test')`);
@@ -165,7 +165,7 @@ try {
   await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   const esc = (await pg.waitFor(`log.some((x) => x.how === 'modal') && log`, 10000)).find((x) => x.how === 'modal');
   assert.equal(esc.user, 'user-dev', `Esc hands the pill's request to the browser: ${JSON.stringify(esc)}`);
-  assert.equal(await pg.eval(`!!document.querySelector('ward-pill')`), false, 'the pill is gone');
+  assert.equal(await pg.eval(`!!document.querySelector('[data-ward-pill]')`), false, 'the pill is gone');
   console.log('Esc on the pill hands the request to the browser');
 
   // 4. A login popover that closes on a press outside it (southwest.com): picking a row still fills, the popover stays.

@@ -61,7 +61,7 @@ try {
   // The passkey pill at the top of a page that asks for a passkey, light and dark.
   for (const dark of [false, true]) {
     const q = await page('ward-inpage-pill.html', { dark, width: 640, height: 420 });
-    await q.waitFor(`!!document.querySelector('ward-pill')`);
+    await q.waitFor(`!!document.querySelector('[data-ward-pill]')`);
     const name = `passkey-pill-${dark ? 'dark' : 'light'}.png`;
     writeFileSync(join(out, name), await q.screenshot({ x: 100, y: 0, width: 440, height: 110 }));
     console.log(`docs/screenshots/${name}`);
