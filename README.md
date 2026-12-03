@@ -109,9 +109,11 @@ locks on that reload (0.15.1).
   sites out. There is no autofill on page load: Ward fills only when you ask, as Bitwarden does by default (it warns
   that the option lets a compromised page take the password).
 - Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up and the master password
-  under it; in a window wider than the popup it is centred in the window. With Touch ID set up, opening the toolbar popup
-  on a locked vault asks for Touch ID at once (not when the master password is due, every 14 days); Settings > Touch ID >
-  "Ask for Touch ID when Ward opens" turns that off. Use password is always there: cancelling the prompt shows it.
+  under it; in a window wider than the popup it is centred in the window. With Touch ID set up, opening Ward on a
+  locked vault asks for Touch ID at once (not when the master password is due, every 14 days): the toolbar popup, and the
+  window Ward opens when you pick "Ward is locked" in a page's menu or a page asks for a passkey, which asks in the window
+  itself. Settings > Touch ID > "Ask for Touch ID when Ward opens" turns that off. The master password is always there:
+  cancelling the prompt shows it.
 
 - Popup (0.14.0): the list on the left (this site's logins first) and the selected item's details on the right: Fill,
   Edit, the fields in one card (username, password, one-time code, passkey with its creation date, websites, notes)

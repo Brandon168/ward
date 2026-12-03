@@ -5,7 +5,8 @@
 // background.js asks for is that much shorter inside. Checks, for each view: the last button is inside the window, and the window fitted
 // itself to the content. Screenshots go to OUT (default /tmp/ward-windows). Not in CI (needs Chromium and a display):
 // REPORTED=0 makes the page's outerHeight lie, as a browser whose window frame the page can't see would (Vivaldi?).
-// Also (0.15.0): the toolbar popup asks for Touch ID by itself on a locked vault, and the gate's Use password skips it.
+// Also (0.15.0): the toolbar popup asks for Touch ID by itself on a locked vault, and the gate's Use password skips it;
+// (0.15.2) so does the window Ward opens for a page, in the window itself, and a virtual authenticator unlocks it there.
 //   xvfb-run -a node scripts/e2e-windows.mjs            (Vaultwarden as in e2e-passkey.mjs; ROOT=<dir> tests another tree)
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
@@ -31,9 +32,10 @@ writeFileSync(join(tree, 'frame-shim.js'), `{ const w = chrome.windows, get = w.
   w.getCurrent = async (...a) => { const x = await get(...a); return { ...x, height: x.height + ${FRAME} }; };
   w.update = (id, o, ...a) => update(id, o.height ? { ...o, height: o.height - ${FRAME} } : o, ...a); }
 { // No authenticator here, so the Touch ID request never shows its system sheet (it waits out touch.js's 60 s timeout):
-  // the unlock window's request is rejected after 4 s with NotAllowedError, as a dismissed sheet is.
+  // an unlock request is rejected after 4 s with NotAllowedError, as a dismissed sheet is. Not in a window the test
+  // marked (sessionStorage.wardReal): that one has a virtual authenticator.
   const cget = navigator.credentials.get.bind(navigator.credentials);
-  navigator.credentials.get = (o) => location.hash !== '#touch=unlock' ? cget(o) : new Promise((ok, no) => setTimeout(() =>
+  navigator.credentials.get = (o) => sessionStorage.wardReal ? (sessionStorage.wardActive = navigator.userActivation.hasBeenActive, cget(o)) : !o?.publicKey?.extensions?.prf ? cget(o) : new Promise((ok, no) => setTimeout(() =>
     no(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')), 4000)); }`);
 writeFileSync(join(tree, 'popup.html'), readFileSync(join(tree, 'popup.html'), 'utf8').replace('<head>', '<head><script src="frame-shim.js"></script>'));
 const front = await startFront({ upstream: UPSTREAM });
@@ -93,6 +95,7 @@ try {
     await sw.eval(`chrome.storage.local.set({ touchUnlock: ${JSON.stringify(touchUnlock)}, passwordAt: ${passwordAt} })`);
     await sw.eval(askOnOpen === undefined ? `chrome.storage.local.remove('touchAskOnOpen')` : `chrome.storage.local.set({ touchAskOnOpen: ${askOnOpen} })`);
   };
+  await sw.eval(`chrome.storage.session.get(${JSON.stringify(`${accountId}:key`)}).then((x) => chrome.storage.local.set({ e2eKey: x[${JSON.stringify(`${accountId}:key`)}] })).then(() => 0)`); // F unlocks again with it
   const lock = () => sw.eval(`chrome.storage.session.remove(${JSON.stringify([`${accountId}:key`, `${accountId}:list`])})`);
   const toolbarUrl = `chrome-extension://${ext}/popup.html`;
   const openToolbar = async () => { // the toolbar popup, as the toolbar icon opens it; returns its target id
@@ -160,6 +163,76 @@ try {
   assert.equal(await targetsAt(`${toolbarUrl}#touch=unlock`), 0, 'a due master password shows its form, not the Touch ID prompt');
   await tc.send('Page.close').catch(() => {});
   console.log('touch from the toolbar popup: cancelled -> Use password (no loop); switch off and a due password show the form');
+  // The window Ward opens for a page on a locked vault (the menu's locked row where the toolbar popup can't open, 0.15.2)
+  // asks in the window itself: no Touch ID window. D: a dismissed prompt reads "Cancelled" over the password form; the
+  // password unlocks; a lock while the window sits open shows the gate again and does not ask.
+  const pageWindow = async (hash = '') => {
+    const before = new Set((await b.targets()).map((x) => x.targetId));
+    await sw.eval(`chrome.windows.create({ url: 'popup.html${hash}', type: 'popup', width: 380, height: 560, focused: true }).then(() => 0)`);
+    const w = await b.attach((await b.waitTarget((x) => x.type === 'page' && x.url === toolbarUrl + hash && !before.has(x.targetId))).targetId);
+    await w.send('Runtime.enable');
+    return w;
+  };
+  const gateState = `(() => { const t = document.querySelector('button.touch'), e = t?.nextElementSibling;
+    return { touch: t?.textContent, busy: !!t?.disabled, err: e?.textContent, errClass: e?.className, form: !!document.querySelector('input[type=password]') }; })()`;
+  await seed(Date.now(), undefined);
+  await lock();
+  const wd = await pageWindow();
+  await wd.waitFor(`document.querySelector('button.touch')?.disabled === true`, 15000);
+  assert.deepEqual(await wd.eval(gateState), { touch: 'Waiting for Touch ID…', busy: true, err: '', errClass: 'err', form: true }, 'the page-opened window asks by itself, the password form under it');
+  await wd.waitFor(`document.querySelector('button.touch')?.disabled === false`, 15000);
+  assert.deepEqual(await wd.eval(gateState), { touch: 'Unlock with Touch ID', busy: false, err: 'Cancelled', errClass: 'muted', form: true });
+  assert.equal(await targetsAt(`${toolbarUrl}#touch=unlock`), 0, 'the page-opened window asks in itself: no Touch ID window');
+  await sleep(2500);
+  assert.equal((await wd.eval(gateState)).busy, false, 'a cancelled prompt does not ask again');
+  await wd.clickSel('input[type=password]');
+  await wd.type(PASSWORD);
+  await wd.eval(`[...document.querySelectorAll('button')].find((x) => x.textContent === 'Unlock').click()`);
+  await wd.waitFor(`!!document.getElementById('search')`, 30000);
+  await lock();
+  await wd.waitFor(`!!document.querySelector('button.touch')`, 15000);
+  await sleep(1500);
+  assert.deepEqual(await wd.eval(gateState), { touch: 'Unlock with Touch ID', busy: false, err: '', errClass: 'err', form: true }, 'a lock while the window sits open shows the gate and does not ask');
+  await wd.send('Page.close').catch(() => {});
+  // E: the switch off, and a due password: the gate waits.
+  for (const [at, on, why] of [[Date.now(), false, 'the switch off'], [Date.now() - 15 * 864e5, undefined, 'a due master password']]) {
+    await seed(at, on);
+    await lock();
+    const we = await pageWindow();
+    await we.waitFor(`!!document.querySelector('button.touch')`, 15000);
+    await sleep(1500);
+    assert.deepEqual(await we.eval(gateState), { touch: 'Unlock with Touch ID', busy: false, err: '', errClass: 'err', form: true }, `${why}: the page-opened window waits`);
+    await we.send('Page.close').catch(() => {});
+  }
+  // F: a real WebAuthn round trip with Chromium's virtual platform authenticator (PRF, user verified). The window opens
+  // on the password form (touch=password: no prompt), enrolls there, then reloads as the window background.js opens:
+  // a fresh document nobody clicked in (no user activation) asks at once and the vault opens in that window.
+  await sw.eval(`chrome.storage.session.set({ ${JSON.stringify(`${accountId}:key`)}: ${JSON.stringify(await sw.eval(`chrome.storage.local.get('e2eKey').then((x) => x.e2eKey)`))} }).then(() => 0)`);
+  const wf = await pageWindow('#touch=password');
+  await wf.send('WebAuthn.enable', { enableUI: false });
+  await wf.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
+  // cdp.mjs's eval runs as a user gesture, and Chromium keeps that activation across a same-origin reload: this window
+  // is only ever driven without one.
+  const quiet = async (expression) => {
+    const r = await wf.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  await quiet(`(async () => { sessionStorage.wardReal = '1'; const t = await import('./touch.js'), bw = await import('./bw.js');
+    const k = (await chrome.storage.session.get(${JSON.stringify(`${accountId}:key`)}))[${JSON.stringify(`${accountId}:key`)}];
+    await chrome.storage.local.set({ touchUnlock: await t.enroll(null, [[${JSON.stringify(accountId)}, bw.unb64(k)]]), passwordAt: Date.now() });
+    await chrome.storage.local.remove('touchAskOnOpen'); })()`);
+  await lock();
+  await quiet(`(location.hash = '', location.reload())`);
+  await sleep(8000);
+  const f = await quiet(`({ list: !!document.getElementById('search'), err: document.querySelector('button.touch')?.nextElementSibling?.textContent,
+    active: sessionStorage.wardActive, hash: location.hash })`);
+  console.log('virtual authenticator, fresh document:', JSON.stringify(f));
+  assert.deepEqual(f, { list: true, active: 'false', hash: '' }, 'Touch ID unlocks in the page-opened window, with no user activation');
+  assert.equal(await targetsAt(`${toolbarUrl}#touch=unlock`), 0);
+  await wf.send('Page.close').catch(() => {});
+  console.log('touch from a page-opened window: asks in the window, cancel keeps the form, no ask after a lock; unlocks with a virtual authenticator');
   console.log('every window shows its buttons; screenshots in', OUT);
 } finally {
   await b.close();

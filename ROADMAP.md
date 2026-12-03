@@ -90,6 +90,12 @@
   password is due (every 14 days; then its form shows). Settings > Touch ID > "Ask for Touch ID when Ward opens" turns that
   off. Use password is there from the first render, and a cancelled system prompt reads "Cancelled" with Use password as the
   next step. `scripts/e2e-windows.mjs` checks the prompt, the switch and that Use password doesn't loop.
+- Touch ID opens by itself in the window Ward opens for a page too (0.15.2): the unlock window behind the in-page menu's
+  "Ward is locked" row, Unlock Ward… in the right-click menu and the autofill shortcut (where the toolbar popup can't
+  open), and the passkey window on a locked vault. There the prompt comes from the unlock screen itself, not a second
+  window, so the passkey or the list carries on in that window; the right-click menu and the shortcut now fall back to
+  that window as the menu row does. Once per window: a lock while it sits open, a cancelled prompt and Use password keep
+  the form. Measured in Chromium (`scripts/e2e-windows.mjs`, virtual authenticator): the request needs no user activation.
 - Self-update for unpacked installs (0.15.1): when a `git pull` (or anything else) puts a newer `manifest.json` version in
   the folder, Ward reloads itself (`chrome.runtime.reload`), checked every 5 minutes, at browser start and when the
   system goes idle or locks. It waits while you are mid-task: no Ward popup or window open, no save offer, form draft or

@@ -260,7 +260,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   const v = await vault();
   const version = stateVersion;
   const [item] = forSite(v, tab.url).filter((i) => !i.reprompt); // re-prompt logins need the master password, in the popup
-  if (!item) return chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
+  if (!item) return v.open < v.accounts.length ? openUnlock({ tab }) : chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   if (version !== stateVersion) return;
   const code = await fillCode(v, item);
   if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) {
@@ -390,7 +390,7 @@ async function buildMenu() {
 }
 chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const [, what, k] = String(info.menuItemId).split('|');
-  if (what === 'open') return chrome.action.openPopup().catch(() => {});
+  if (what === 'open') return tab ? openUnlock({ tab }) : chrome.action.openPopup().catch(() => {});
   if (!k || !http(tab?.url)) return;
   const v = await vault();
   const version = stateVersion;
@@ -712,7 +712,8 @@ async function menu(sender, pk, site) {
   return out;
 }
 
-// Ward: the menu's locked row. The toolbar popup unlocks; where it can't open, the popup in a small window.
+// Ward: the menu's locked row, Unlock Ward… in the right-click menu, the shortcut on a locked vault. The toolbar popup
+// unlocks; where it can't open, the popup in a small window. Either asks for Touch ID as it opens (popup.js start()).
 async function openUnlock(sender) {
   const v = await vault();
   if (v.accounts.length && v.open === v.accounts.length) return null;

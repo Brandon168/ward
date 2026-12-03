@@ -52,7 +52,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // the Settings switch, the Cancelled path, passwordDue in touch.js).
 // first-party 332,500 -> 335,000 (2026-12-02): an unpacked install reloads itself when its folder holds a newer version
 // (0.15.1, ~2 KB in background.js; its one new fetch reads the extension's own manifest.json).
-const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 335_000 };
+// first-party 335,000 -> 336,500 (2026-12-03): Touch ID asks by itself in the window Ward opens for a page (0.15.2, ~1.2 KB:
+// the prompt runs in the unlock screen there, its Cancelled line; the right-click menu and shortcut fall back to that window).
+const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 336_500 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

@@ -159,6 +159,7 @@ async function run(btn, err, fn, busy) {
   }
 }
 
+let asked0 = false; // start() asked for Touch ID (or chose not to) for this window
 async function start() {
   let s;
   [st, s, [tab]] = await Promise.all([
@@ -246,10 +247,12 @@ async function start() {
   if (!accounts.length) return loginView();
   if (!unlocked().length) {
     unlockView();
-    // The toolbar popup asks for Touch ID at once when it covers a locked vault and the master password isn't due
-    // (windows Ward opens and re-renders after a lock keep the gate). The gate's button stays for a retry.
-    if (toolbar && st.touchAskOnOpen !== false && st.touchUnlock && locked().some((a) => st.touchUnlock.wrapped?.[a.id])
-      && !touch.passwordDue(st.passwordAt)) openTouch('unlock').catch(() => {});
+    // Ward asks for Touch ID at once when it opens on a locked vault and the master password isn't due: the toolbar popup
+    // in a touch window, a window Ward opened for a page (the menu's locked row, a passkey request) in the gate itself.
+    // Once per open: a re-render after a lock keeps the gate, as does touch=password. The button stays for a retry.
+    const ask = !asked0 && (toolbar || mode !== 'touch') && st.touchAskOnOpen !== false && !touch.passwordDue(st.passwordAt);
+    asked0 = true;
+    if (ask) document.querySelector('button.touch')?.click();
     return;
   }
   const problems = await loadVaults(s);
@@ -550,10 +553,7 @@ function unlockView() {
           bw.unlock(pw.value, a.email, a.kdf, a.protectedKey).then((k) => setKey(a, k)).then(() => true, (e) => e)));
         if (!opened.includes(true)) throw new Error([...new Set(opened.map((e) => e?.message || String(e)))].join('\n'));
         await local.set({ passwordAt: (st.passwordAt = Date.now()) }); // Touch ID's every-14-days password check
-        const problems = await loadVaults();
-        vaultView();
-        if (problems) status(problems);
-        refreshStale();
+        await entered();
       }, 'Unlocking…').then(() => {
         if (!err.textContent) return;
         pw.setAttribute('aria-invalid', 'true');
@@ -562,11 +562,33 @@ function unlockView() {
     },
     oninput: () => pw.removeAttribute('aria-invalid'),
   }, field('Master password', pw), err, btn);
-  const touchBtn = touchOn && h('button', { className: 'primary block', title: 'Opens a small window for the Touch ID prompt', onclick: () => openTouch('unlock') }, 'Unlock with Touch ID');
+  const entered = async () => {
+    const problems = await loadVaults();
+    vaultView();
+    if (problems) status(problems);
+    refreshStale();
+  };
+  // The toolbar popup closes under the system prompt, so it hands over to a touch window; Ward's own windows ask right
+  // here and carry on (the passkey, the list). A dismissed prompt reads "Cancelled"; the password form is under it.
+  const terr = h('p', { className: 'err' });
+  const touchBtn = touchOn && h('button', {
+    className: 'primary block touch',
+    onclick: () => (toolbar ? openTouch('unlock').catch(() => {}) : run(touchBtn, terr, async () => {
+      terr.className = 'err';
+      try {
+        await touchKeys();
+      } catch (e) {
+        if (e?.name !== 'NotAllowedError') throw e;
+        terr.className = 'muted';
+        throw new Error('Cancelled');
+      }
+      await entered();
+    }, 'Waiting for Touch ID…')),
+  }, 'Unlock with Touch ID');
   render(gate('Ward is locked', 'Unlock to fill your logins.',
     todo.length > 1 && h('h2', {}, 'Locked vaults · one password for all'),
     todo.map((a) => whoRow(vaultAvatar(a), a.label, a.email)),
-    touchBtn, touchBtn && h('p', { className: 'or' }, 'or use master password'),
+    touchBtn, touchBtn && terr, touchBtn && h('p', { className: 'or' }, 'or use master password'),
     form,
     h('footer', {}, h('button', { className: 'link', onclick: accountsView }, 'Vaults'), unlocked().length > 0 && h('button', { className: 'link', onclick: vaultView }, 'Skip'))));
   focusOnOpen(pw);
@@ -1859,6 +1881,21 @@ async function keyFits(a, key) {
   try { await bw.decrypt(probe, key); return true; } catch { return false; }
 }
 
+// One Touch ID prompt opens every locked vault it covers; returns how many.
+async function touchKeys(say = () => {}) {
+  if (!st.touchUnlock) throw new Error('Touch ID is not set up');
+  let opened = 0;
+  for (const [id, key] of await touch.unlockKeys(st.touchUnlock, say, (await local.get('passwordAt')).passwordAt)) {
+    const a = acct(id);
+    if (!a || keys[id]) continue;
+    if (!(await keyFits(a, key))) { say(`the key for ${a.label} no longer fits (master key rotated?)`); continue; }
+    await setKey(a, key);
+    opened++;
+  }
+  if (!opened && !unlocked().length) throw new Error('No vault opened. Set up Touch ID again after unlocking with your password.');
+  return opened;
+}
+
 function touchSettingsView() {
   const rec = st.touchUnlock;
   const covered = Object.keys(rec?.wrapped || {}).map((id) => acct(id)?.label).filter(Boolean);
@@ -1876,7 +1913,7 @@ function touchSettingsView() {
     h('p', { className: 'muted' }, rec
       ? `On since ${new Date(rec.createdAt).toLocaleDateString()} for ${covered.join(', ') || 'no vaults'}. Your master password is still needed every ${touch.PASSWORD_EVERY_DAYS} days.`
       : 'Unlock with Touch ID instead of typing your master password. Experimental: it needs the browser to support the WebAuthn PRF extension for extensions. Setting it up covers the vaults that are open now.'),
-    rec && h('label', { className: 'check', title: 'Off: the toolbar popup shows the unlock screen and waits for you to choose Unlock with Touch ID. Use password is always there.' },
+    rec && h('label', { className: 'check', title: 'Off: Ward shows the unlock screen and waits for you to choose Unlock with Touch ID. The master password is always there.' },
       askBox, 'Ask for Touch ID when Ward opens'),
     h('div', { className: 'inline' },
       h('button', { className: 'primary', disabled: !unlocked().length, onclick: () => openTouch('enroll') }, rec ? 'Set up again' : 'Set up Touch ID'),
@@ -1894,7 +1931,7 @@ async function touchView(kind) {
   const report = () => JSON.stringify({ ward: chrome.runtime.getManifest().version, kind, caps, steps: lines, error: err.textContent }, null, 2);
   const copy = h('button', { className: 'link', hidden: true, onclick: () => navigator.clipboard.writeText(report()).then(() => (copy.textContent = 'Copied')) }, 'Copy report');
   const retry = h('button', { className: 'primary', hidden: true, onclick: () => go() }, 'Try again');
-  // touch=password, not no hash: with no hash this window is the toolbar popup again, and it would ask for Touch ID at once
+  // touch=password, not no hash: with no hash this window would ask for Touch ID again as it opens
   // Unlock offers it from the first render, so the system prompt can be skipped; enroll never does.
   const usePassword = h('button', { hidden: kind !== 'unlock', onclick: () => (location.hash = 'touch=password', location.reload()) }, 'Use password');
   render(title(kind === 'enroll' ? 'Set up Touch ID' : 'Unlock with Touch ID'), log, err,
@@ -1914,17 +1951,7 @@ async function touchView(kind) {
         setTimeout(() => window.close(), 2500);
         return;
       }
-      if (!st.touchUnlock) throw new Error('Touch ID is not set up');
-      let opened = 0;
-      for (const [id, key] of await touch.unlockKeys(st.touchUnlock, say, (await local.get('passwordAt')).passwordAt)) {
-        const a = acct(id);
-        if (!a || keys[id]) continue;
-        if (!(await keyFits(a, key))) { say(`the key for ${a.label} no longer fits (master key rotated?)`); continue; }
-        await setKey(a, key);
-        opened++;
-      }
-      if (!opened && !unlocked().length) throw new Error('No vault opened. Set up Touch ID again after unlocking with your password.');
-      say(`unlocked ${opened} vault(s)`);
+      say(`unlocked ${await touchKeys(say)} vault(s)`);
       try {
         const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
         await chrome.action.openPopup({ windowId: w.id });
