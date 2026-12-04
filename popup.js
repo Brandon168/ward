@@ -36,10 +36,10 @@ let pk, sv, popped;
 if (mode) document.body.classList.add('window'); // a window of its own, not the toolbar popup
 // The toolbar popup (theme.js marks it before the first paint) and tabs at least 600 px wide show the vault list and the
 // selected item side by side (vaultView's split view); narrower ones keep one column.
-const toolbar = !mode && !!document.documentElement.classList?.contains('popup');
+let toolbar = !mode && !!document.documentElement.classList?.contains('popup'); // start() confirms it (markToolbar)
 const wideQuery = !mode && !toolbar && typeof matchMedia === 'function' ? matchMedia('(min-width: 600px)') : null;
 const splitView = () => toolbar || !!wideQuery?.matches;
-wideQuery?.addEventListener?.('change', () => document.getElementById('search') && vaultView()); // a tab resized across 600 px
+wideQuery?.addEventListener?.('change', () => !toolbar && document.getElementById('search') && vaultView()); // a tab resized across 600 px
 let saveCancelled = false;
 let saveTimer;
 
@@ -160,8 +160,19 @@ async function run(btn, err, fn, busy) {
 }
 
 let asked0 = false; // start() asked for Touch ID (or chose not to) for this window
+// A page with no hash and no tab of its own is the toolbar popup, whatever theme.js could tell before the first paint
+// (Vivaldi can miss it there). Without the mark the popup lays out as a window: its list gets no height and shows empty.
+async function markToolbar() {
+  if (mode || toolbar) return;
+  let current;
+  try { current = await chrome.tabs.getCurrent(); } catch { return; }
+  if (current) return;
+  toolbar = true;
+  document.documentElement.classList.add('popup');
+}
 async function start() {
   let s;
+  await markToolbar();
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
       'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),

@@ -27,7 +27,9 @@ mkdirSync(OUT, { recursive: true });
 // with it, and an update of it without it.
 const tree = mkdtempSync(join(tmpdir(), 'ward-tree-'));
 cpSync(root, tree, { recursive: true, filter: (f) => !/\/(\.git|node_modules|preview)(\/|$)/.test(f) });
-writeFileSync(join(tree, 'frame-shim.js'), `{ const w = chrome.windows, get = w.getCurrent.bind(w), update = w.update.bind(w);
+writeFileSync(join(tree, 'frame-shim.js'), `if (localStorage.e2eNoPopupView) { // Vivaldi: the toolbar popup isn't listed as a 'popup' view
+  const g = chrome.extension.getViews.bind(chrome.extension); chrome.extension.getViews = (o) => (o?.type === 'popup' ? [] : g(o)); }
+{ const w = chrome.windows, get = w.getCurrent.bind(w), update = w.update.bind(w);
   Object.defineProperty(window, 'outerHeight', { get: () => innerHeight + ${REPORTED} });
   w.getCurrent = async (...a) => { const x = await get(...a); return { ...x, height: x.height + ${FRAME} }; };
   w.update = (id, o, ...a) => update(id, o.height ? { ...o, height: o.height - ${FRAME} } : o, ...a); }
@@ -103,6 +105,19 @@ try {
     await sw.eval(`chrome.windows.getAll({ windowTypes: ['normal'] }).then((ws) => chrome.action.openPopup({ windowId: ws[0].id })).then(() => 0)`);
     return (await b.waitTarget((x) => x.type === 'page' && x.url === toolbarUrl && !before.has(x.targetId))).targetId;
   };
+  // 0.15.3: on an unlocked vault, the toolbar popup is the 680 px split view with a list that has height, also when the
+  // browser doesn't list it as a 'popup' view before the first paint (Vivaldi): it read as a window and its list was empty.
+  for (const hide of [false, true]) {
+    await p.eval(hide ? `localStorage.e2eNoPopupView = 1` : `localStorage.removeItem('e2eNoPopupView')`);
+    const tp = await b.attach(await openToolbar());
+    await tp.waitFor(`!!document.getElementById('search')`, 15000);
+    const got = await tp.eval(`(() => ({ popup: document.documentElement.classList.contains('popup'), split: !!document.querySelector('.split'),
+      list: Math.round(document.querySelector('.list').getBoundingClientRect().height), width: innerWidth }))()`);
+    if (!got.popup || !got.split || got.list < 100 || got.width < 600) throw new Error(`toolbar popup layout${hide ? ' (no popup view)' : ''}: ${JSON.stringify(got)}`);
+    console.log(`toolbar popup${hide ? ', not listed as a popup view' : ''}: ${JSON.stringify(got)}`);
+    await tp.eval('window.close()').catch(() => {});
+  }
+  await p.eval(`localStorage.removeItem('e2eNoPopupView')`);
   const targetsAt = async (url) => (await b.targets()).filter((x) => x.type === 'page' && x.url === url).length;
   const touchState = `(() => {
     const log = document.querySelector('.touchlog'), err = log.nextElementSibling;
