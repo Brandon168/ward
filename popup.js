@@ -1057,6 +1057,7 @@ function vaultView() {
     const ask = (fn) => (locked ? repromptView(i, fn) : fn());
     const edit = () => ask(() => loadItem(i).then((f) => (f.raw?.edit === false ? itemView(f, fillable(i) ? { fill: () => fill(i, true) } : {}) : editView(f)), (e) => status(e.message)));
     const fillBtn = fillable(i) && h('button', { className: 'primary', title: `Fill · ${name}`, onclick: () => fill(i) }, 'Fill');
+    const editBtn = h('button', { title: `Edit · ${name}`, onclick: edit }, 'Edit');
     // Drawn at once from the list's entry, then again from the full item (custom fields, the notes, password history):
     // the pane holds every field, and scrolls when they don't fit.
     const card = (item) => {
@@ -1066,9 +1067,8 @@ function vaultView() {
     let facts = card(i);
     const edited = i.rev && new Date(i.rev);
     detail.replaceChildren(...[
-      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name)),
+      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name), h('span', { className: 'hacts' }, fillBtn, editBtn)), // Fill and Edit up at the right
       multi && h('p', { className: 'muted' }, vaultTag(i.a)),
-      h('div', { className: 'inline' }, fillBtn, h('button', { className: fillBtn ? '' : 'primary', onclick: edit }, 'Edit')),
       facts,
       edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`)].filter(Boolean));
     detail.scrollTop = 0;
@@ -1697,15 +1697,16 @@ function itemView(item, opts = {}) {
   const readOnly = item.raw?.edit === false;
   const self = (fresh) => (fresh ? loadItem(item).then((f) => itemView(f, opts), () => vaultView()) : itemView(item, opts));
   const fillBtn = opts.fill && h('button', { className: 'primary', onclick: opts.fill }, 'Fill');
-  const editBtn = !readOnly && h('button', { className: opts.fill ? '' : 'primary', onclick: () => editView(item, self) }, 'Edit');
+  const editBtn = !readOnly && h('button', { title: `Edit · ${item.name || '(no name)'}`, onclick: () => editView(item, self) }, 'Edit');
   const name = item.name || '(no name)';
-  const head = win ? promptHead(name) : [h('div', { className: 'bar' }, title(name))];
+  const hacts = h('span', { className: 'hacts' }, fillBtn, editBtn); // up at the right of the title
+  const head = win ? promptHead(name) : [h('div', { className: 'bar' }, title(name), hacts)];
+  if (win) head[0].append(hacts);
   if (win) (document.title = `${name} · Ward`), (popped.head = head[0]); // the title names it in the window switcher
   render(...head,
     (accounts.length > 1 || readOnly) && h('p', { className: 'muted' }, accounts.length > 1 && vaultTag(item.a), readOnly && (accounts.length > 1 ? ' · read-only' : 'Read-only')),
-    // the actions on top, as in the split pane: Edit stays in reach however many fields follow
-    h('div', { className: 'inline top' }, fillBtn, editBtn, h('button', { onclick: vaultView }, win ? 'Close' : 'Back')),
     rows.length ? h('div', { className: 'details' }, ...rows) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.'),
+    h('div', { className: 'inline' }, h('button', { onclick: vaultView }, win ? 'Close' : 'Back')),
     h('p', { id: 'status', className: 'err' }));
   (fillBtn || editBtn || app.querySelector('button'))?.focus();
 }
