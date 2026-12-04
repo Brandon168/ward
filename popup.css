@@ -219,3 +219,4 @@ main.has-split { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: c
 .meter.fair i { background: var(--accent); }
 .meter.weak i { background: var(--err); }
 .genout + .meter { margin-top: 6px; }
+.inline.top { margin: 0 0 12px; }

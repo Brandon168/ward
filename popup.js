@@ -1703,8 +1703,9 @@ function itemView(item, opts = {}) {
   if (win) (document.title = `${name} · Ward`), (popped.head = head[0]); // the title names it in the window switcher
   render(...head,
     (accounts.length > 1 || readOnly) && h('p', { className: 'muted' }, accounts.length > 1 && vaultTag(item.a), readOnly && (accounts.length > 1 ? ' · read-only' : 'Read-only')),
+    // the actions on top, as in the split pane: Edit stays in reach however many fields follow
+    h('div', { className: 'inline top' }, fillBtn, editBtn, h('button', { onclick: vaultView }, win ? 'Close' : 'Back')),
     rows.length ? h('div', { className: 'details' }, ...rows) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.'),
-    h('div', { className: 'inline' }, fillBtn, editBtn, h('button', { onclick: vaultView }, win ? 'Close' : 'Back')),
     h('p', { id: 'status', className: 'err' }));
   (fillBtn || editBtn || app.querySelector('button'))?.focus();
 }
