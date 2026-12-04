@@ -54,7 +54,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // (0.15.1, ~2 KB in background.js; its one new fetch reads the extension's own manifest.json).
 // first-party 335,000 -> 336,500 (2026-12-03): Touch ID asks by itself in the window Ward opens for a page (0.15.2, ~1.2 KB:
 // the prompt runs in the unlock screen there, its Cancelled line; the right-click menu and shortcut fall back to that window).
-const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 336_500 };
+// first-party 336,500 -> 338,000 (2026-12-04): the detail pane draws the full item (custom fields, password history; 0.16.0)
+// and the popup's "Ward x.y.z is ready · Update now" line while a pulled version waits to load (0.16.3, ~0.7 KB).
+const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 338_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

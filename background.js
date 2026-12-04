@@ -241,6 +241,7 @@ async function reloadIfUpdated() {
     const disk = (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version;
     if (typeof disk !== 'string' || !/^\d+(\.\d+){0,3}$/.test(disk) || !newer(disk, chrome.runtime.getManifest().version)) return;
     if ((await local.get('selfReload')).selfReload === disk) return; // reloaded for it once and still old: never loop
+    await session.set({ updateReady: disk }); // the popup offers Update now while the reload waits (cleared by the reload)
     if ((await chrome.runtime.getContexts({ contextTypes: ['POPUP', 'TAB', 'OFFSCREEN_DOCUMENT'] })).length) return;
     const now = Date.now(), s = await session.get(null);
     if (Object.entries(s).some(([k, o]) => /^(pending|draft|save):|^pasteNext$/.test(k) && (o?.expires > now || now - o?.at < 15 * 60e3))) return;

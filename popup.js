@@ -159,6 +159,7 @@ async function run(btn, err, fn, busy) {
   }
 }
 
+let updateReady = null; // a newer version in the folder, waiting to load (session updateReady, set by background.js)
 let asked0 = false; // start() asked for Touch ID (or chose not to) for this window
 // A page with no hash and no tab of its own is the toolbar popup, whatever theme.js could tell before the first paint
 // (Vivaldi can miss it there). Without the mark the popup lays out as a window: its list gets no height and shows empty.
@@ -178,6 +179,7 @@ async function start() {
       'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
+  if (typeof s.updateReady === 'string' && s.updateReady !== chrome.runtime.getManifest().version) updateReady = s.updateReady;
   if (mode === 'pk') {
     if (!(pk = s[`pk:${modeKey}`])) return window.close();
     if (!['create', 'get'].includes(pk.kind) || typeof pk.id !== 'string' || !Number.isInteger(pk.tabId)
@@ -1170,12 +1172,15 @@ function vaultView() {
   const genBtn = barBtn('dice', 'Generator', () => (split ? genPanel(pane, genBtn) : generatorView()));
   const btns = [barBtn('plus', 'New item', () => editView(null)), genBtn, syncBtn, barBtn('lock', 'Lock all vaults', lockAll), barBtn('gear', 'Settings', settingsView)];
   const search = h('header', {}, icon('search'), q), statusLine = h('p', { id: 'status', className: 'err' });
+  // A pulled version waits for a quiet moment to load (background.js reloadIfUpdated); this loads it now.
+  const update = updateReady && h('p', { className: 'update' }, `Ward ${updateReady} is ready.`,
+    h('button', { className: 'link', title: 'Reloads Ward with the new version; open vaults lock', onclick: () => chrome.runtime.reload() }, 'Update now'));
   const foot = (stillLocked > 0 || multi) && h('footer', {},
     h('span', {}, stillLocked > 0 && h('button', { className: 'link', onclick: unlockView }, `${stillLocked} locked`)),
     h('button', { className: 'link', onclick: accountsView }, `Vaults (${accounts.length})`));
-  if (split) render(h('div', { className: 'bar top' }, h('span', { className: 'brand' }, 'Ward'), search, ...btns),
+  if (split) render(h('div', { className: 'bar top' }, h('span', { className: 'brand' }, 'Ward'), search, ...btns), update,
     h('div', { className: 'split' }, h('div', { className: 'side' }, kinds, list, statusLine, foot), pane));
-  else render(h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'Ward'), ...btns), search, kinds, list, statusLine, foot);
+  else render(h('div', { className: 'bar' }, h('span', { className: 'brand' }, 'Ward'), ...btns), update, search, kinds, list, statusLine, foot);
   // A checkout-looking page with no logins opens on Cards.
   if (!kindPicked && formPage && /checkout|payment|billing|\/pay\b|\/cart|\/order/i.test(new URL(pageUrl).pathname)
     && !here.length && vault.some((i) => typeOf(i) === 3)) kind = 3;
