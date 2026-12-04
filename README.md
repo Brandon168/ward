@@ -79,9 +79,8 @@ locks on that reload (0.15.1).
   one-click actions visible; other rows show them on hover: copy username, password, one-time code (a pie that
   empties as the code runs out), card number and security code, email, plus Fill where it can fill. Clicking a row only selects it.
 - Item details (the row's › button): every value on one screen, passwords and hidden fields masked until you show
-  them, a copy button per value, open the website; Edit is one click from there. The pop-out button at the top opens
-  the details in a window of their own that stays open while you copy values into a page one by one (switch with
-  Alt+Tab or Cmd+\`); it closes when you close it or Ward locks, and opens where you last moved it.
+  them, a copy button per value, open the website; Edit is one click from there. The toolbar popup's detail pane holds every field
+  too (custom fields, notes, password history) and scrolls when they don't fit (0.16.0: no pop-out window).
 - Custom fields (text, hidden such as API keys, checkbox, linked) on logins, cards, identities and notes: shown in
   the details, added, edited and removed in the edit form.
 - Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code; on

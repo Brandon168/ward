@@ -30,7 +30,7 @@ const kindName = (t) => KINDS.find(([k]) => k === t)?.[2] || 'item';
 const guarded = (i, fn) => (i.reprompt ? repromptView(i, fn) : fn());
 // Opened by background.js for a page: #pk=<key> a passkey request or #save=<key>
 // an extension-owned save confirmation window. pk / sv are hand-offs from session storage.
-// #item=<key>: an item's details in a window of their own (popOut); popped is its hand-off.
+// #item=<key>: an item's details in a window of their own; popped is its hand-off.
 const [mode, modeKey] = location.hash.slice(1).split('=');
 let pk, sv, popped;
 if (mode) document.body.classList.add('window'); // a window of its own, not the toolbar popup
@@ -69,7 +69,7 @@ const whoRow = (avatarEl, name, detail) => h('div', { className: 'who' }, avatar
 // A vault's avatar: its initial on its colour (the same colour as its dot on the items).
 const vaultAvatar = (a) => h('span', { className: 'av', style: `background:${COLORS[rank(a.id) % COLORS.length]}` }, (a.label || a.email || '?').trim()[0]?.toUpperCase() || '?');
 const newId = () => crypto.randomUUID().slice(0, 8);
-const strip = ({ raw, key, notes, fields, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
+const strip = ({ raw, key, notes, fields, history, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
 const validList = (items) => Array.isArray(items) && items.every((i) => i && typeof i.id === 'string' && Array.isArray(i.uris)
   && i.uris.every((u) => typeof u === 'string') && (!i.passkeys || Array.isArray(i.passkeys)));
 const keyBytes = (encoded) => {
@@ -885,7 +885,6 @@ const ICONS = {
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   open: 'M9 6l6 6-6 6',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6',
-  launch: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', // pop out: the item in a window of its own
   globe: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9',
   check: 'M5 12l5 5 9-10',
   plus: 'M12 5v14M5 12h14',
@@ -1054,21 +1053,31 @@ function vaultView() {
     if (i === shownItem && detail.firstChild) return;
     shownItem = i;
     if (!i) return detail.replaceChildren(h('p', { className: 'empty' }, rows.length ? 'Select an item to see its details.' : ''));
-    const k = keyOf(i), locked = !!i.reprompt && !answered.has(k), name = i.name || '(no name)', pop = 'Open in a new window, to copy values one by one';
+    const k = keyOf(i), locked = !!i.reprompt && !answered.has(k), name = i.name || '(no name)';
     const ask = (fn) => (locked ? repromptView(i, fn) : fn());
     const edit = () => ask(() => loadItem(i).then((f) => (f.raw?.edit === false ? itemView(f, fillable(i) ? { fill: () => fill(i, true) } : {}) : editView(f)), (e) => status(e.message)));
     const fillBtn = fillable(i) && h('button', { className: 'primary', title: `Fill · ${name}`, onclick: () => fill(i) }, 'Fill');
-    const facts = detailRows(i, { locked });
+    // Drawn at once from the list's entry, then again from the full item (custom fields, the notes, password history):
+    // the pane holds every field, and scrolls when they don't fit.
+    const card = (item) => {
+      const facts = detailRows(item, { locked });
+      return facts.length ? h('div', { className: 'details card' }, ...facts) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.');
+    };
+    let facts = card(i);
     const edited = i.rev && new Date(i.rev);
     detail.replaceChildren(...[
-      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name),
-        h('button', { title: pop, ariaLabel: pop, onclick: () => ask(() => popOut(i).catch((e) => status(e.message))) }, icon('launch', 17))),
+      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name)),
       multi && h('p', { className: 'muted' }, vaultTag(i.a)),
-      h('div', { className: 'inline' }, fillBtn, h('button', { className: fillBtn ? '' : 'primary', onclick: edit }, 'Edit'),
-        h('button', { className: 'link end', title: 'Every field of this item, custom fields too', onclick: () => open(i) }, 'All details')),
-      facts.length ? h('div', { className: 'details card' }, ...facts) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.'),
+      h('div', { className: 'inline' }, fillBtn, h('button', { className: fillBtn ? '' : 'primary', onclick: edit }, 'Edit')),
+      facts,
       edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`)].filter(Boolean));
     detail.scrollTop = 0;
+    loadItem(i).then((full) => {
+      if (shownItem !== i || !facts.isConnected) return;
+      const next = card({ ...full, reprompt: i.reprompt });
+      facts.replaceWith(next);
+      facts = next;
+    }, () => {});
   };
   // Worked out once per view, not per keystroke: this site's logins, recent items, and each item's search text.
   here = matchUrl ? bw.forSite(vault, matchUrl, (i) => equiv.get(i.a), rank, st.used) : [];
@@ -1642,6 +1651,10 @@ function detailRows(item, { win = false, locked = false } = {}) {
       const m = item.m?.[n];
       row(m != null ? `Website · ${bw.MATCH_TYPES[m].toLowerCase()}` : 'Website', u, { link: href });
     });
+    if (!orgHidden) (item.history || []).forEach((p) => {
+      const at = new Date(p.at || NaN);
+      row(isNaN(at) ? 'Previous password' : `Previous password · until ${shortDate(at)}`, p.password, { secret: true });
+    });
   } else if (t === 3) {
     row('Cardholder name', c.cardholderName);
     row('Number', c.number && c.number.replace(/(\d{4})(?=\d)/g, '$1 '), { secret: true, copyValue: c.number });
@@ -1679,15 +1692,14 @@ const shortDate = (d) => `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYea
 // click on the dots) shows them, each value has its copy button, and Edit opens the form. opts.fill: Fill this page.
 function itemView(item, opts = {}) {
   if (mode === 'save') return closeSave();
-  const win = mode === 'item'; // in its own window (popOut): no Fill (the page in front may be another site's)
+  const win = mode === 'item'; // in its own window (#item=): no Fill (the page in front may be another site's)
   const rows = detailRows(item, { win });
   const readOnly = item.raw?.edit === false;
   const self = (fresh) => (fresh ? loadItem(item).then((f) => itemView(f, opts), () => vaultView()) : itemView(item, opts));
   const fillBtn = opts.fill && h('button', { className: 'primary', onclick: opts.fill }, 'Fill');
   const editBtn = !readOnly && h('button', { className: opts.fill ? '' : 'primary', onclick: () => editView(item, self) }, 'Edit');
-  const name = item.name || '(no name)', pop = 'Open in a new window, to copy values one by one';
-  const head = win ? promptHead(name) : [h('div', { className: 'bar' }, title(name),
-    h('button', { title: pop, ariaLabel: pop, onclick: () => popOut(item).catch((e) => status(e.message)) }, icon('launch', 17)))];
+  const name = item.name || '(no name)';
+  const head = win ? promptHead(name) : [h('div', { className: 'bar' }, title(name))];
   if (win) (document.title = `${name} · Ward`), (popped.head = head[0]); // the title names it in the window switcher
   render(...head,
     (accounts.length > 1 || readOnly) && h('p', { className: 'muted' }, accounts.length > 1 && vaultTag(item.a), readOnly && (accounts.length > 1 ? ' · read-only' : 'Read-only')),
@@ -1701,14 +1713,6 @@ function itemView(item, opts = {}) {
 // one by one. The popup hands over which item (its re-prompt already answered) in session storage. The window follows
 // edits and syncs, and closes when the item is deleted or its vault locks. It opens where the last one was moved to
 // (kept in localStorage: chrome.storage writes make the service worker rebuild its vault cache).
-async function popOut(item) {
-  const key = crypto.randomUUID();
-  let at = null;
-  try { at = JSON.parse(localStorage.wardPopout || 'null'); } catch {}
-  if (![at?.left, at?.top, at?.width].every(Number.isFinite)) at = null;
-  await session.set({ [`item:${key}`]: { a: item.a, id: item.id } });
-  await openWindow(`item=${key}`, at ? Math.min(Math.max(at.width, 340), 900) : 420, 520, at && { left: at.left, top: at.top });
-}
 async function itemWindow() {
   if (!keys[popped.a]) return window.close();
   try { itemView(await loadItem(popped)); } catch { return window.close(); }

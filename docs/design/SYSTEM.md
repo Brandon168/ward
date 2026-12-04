@@ -76,12 +76,12 @@ copies drift ("design tokens in step").
   rules, each scrolling on its own. Something is always selected: this site's best login, else the first row; arrows
   move the selection, Enter fills (or opens what can't be filled), as in the one-column list.
 - Detail pane (`.pane .detail`, `showDetail()`): built from the list's own entry when the selection changes, never
-  per keystroke while it stays, with no decrypt. Head (`.bar.dhead`): the big avatar, the name as `h1`, the pop-out
-  icon at the right. Then one action row: Fill (primary, when it can fill here), Edit (primary otherwise), and the
-  `.link.end` "All details" (the details view: custom fields, which the list doesn't hold). Then the fields in one
+  per keystroke while it stays, then redrawn from the full item (one cipher decrypted: custom fields, notes, password
+  history), so the pane holds every field and scrolls (0.16.0; no pop-out, no "All details"). Head (`.bar.dhead`): the
+  big avatar, the name as `h1`. Then one action row: Fill (primary, when it can fill here), Edit (primary otherwise). Then the fields in one
   card (`.details.card`: the item details' `.kv` rows inside a `--line` border, 10px radius, rows divided by `--line`),
   and a muted "Last edited Mon D, YYYY" line. Notes stay encrypted until their eye or copy is pressed. A re-prompt
-  item shows nothing secret until its re-prompt is answered: its eye, copy and pop-out ask for the master password
+  item shows nothing secret until its re-prompt is answered: its eye and copy ask for the master password
   first, and the pane shows its values (masked) for the rest of that popup.
 - Other ways to do the same step (two-step methods): one `p.muted.switch` line, "Or use" followed by `.link` buttons.
 - Generated values: `.genout`, a monospace panel box (`--panel`, `--line`, 10px radius) that selects as a whole; a
@@ -108,8 +108,7 @@ copies drift ("design tokens in step").
   (from its `creationDate`; its user name when that isn't known), the full user name and site in the row's `title`,
   and the passkey icon (`passkey`, a person with a key) in a muted `.slot` where the actions go. One action row closes
   the view: Fill (primary, when it can fill), Edit, Back.
-  The title sits in a `.bar` with a `.bar` icon button at the right: the pop-out icon (`launch`, a square with an arrow), "Open in a new window"
-  (`popOut()`). That window (`#item=`) is an extension window: brand bar, the item's name as the title (and as the
+  The title sits in a `.bar` (0.16.0: no pop-out button; the `#item=` window below only opens from a hand-off). That window (`#item=`) is an extension window: brand bar, the item's name as the title (and as the
   window's title, "GitHub · Ward", so the window switcher names it), the same rows, then Edit and Close. It has no
   Fill: the page in front of it may be another site's.
 - Custom fields in a form (`fieldsEditor()`): a `div.field` like URLs, one `.cfield` per field: an `.inline` row with

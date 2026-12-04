@@ -62,7 +62,7 @@ window.wardPreviewSeed = async (bw) => {
   const k = new Uint8Array(64), e = (x) => (x ? bw.encrypt(String(x), k) : null);
   const fields = async (list) => Promise.all(list.map(async ([type, name, value, linkedId]) => ({ type, name: await e(name), value: await e(value), linkedId: linkedId ?? null })));
   const extra = {
-    gh: { notes: 'Recovery codes are in the safe.', fields: [[0, 'Org', 'acme-inc'], [1, 'API token', 'ghp_preview0123456789abcdefABCDEF'], [2, 'Admin', 'true'], [3, 'Login email', null, 100]] },
+    gh: { notes: 'Recovery codes are in the safe.', history: [['old-github-pw-2', '2026-10-02T00:00:00Z']], fields: [[0, 'Org', 'acme-inc'], [1, 'API token', 'ghp_preview0123456789abcdefABCDEF'], [2, 'Admin', 'true'], [3, 'Login email', null, 100]] },
     vi: { fields: [[1, 'PIN', '4321']] },
     wf: { notes: 'Network: Home-5G\nPassword: correct-horse-battery' },
   };
@@ -70,7 +70,8 @@ window.wardPreviewSeed = async (bw) => {
   for (const i of list) {
     const x = extra[i.id] || {};
     const raw = { id: i.id, type: i.type || 1, revisionDate: '2026-11-08T00:00:00Z', name: await e(i.name), notes: await e(x.notes), reprompt: i.reprompt ? 1 : 0,
-      fields: x.fields ? await fields(x.fields) : null };
+      fields: x.fields ? await fields(x.fields) : null,
+      passwordHistory: x.history ? await Promise.all(x.history.map(async ([pw, at]) => ({ password: await e(pw), lastUsedDate: at }))) : null };
     if (raw.type === 1) raw.login = { username: await e(i.username), password: await e(i.password), totp: await e(i.totp),
       uris: await Promise.all(i.uris.map(async (u) => ({ uri: await e(u), match: null }))),
       fido2Credentials: i.passkeys && await Promise.all(i.passkeys.map(async (p) => ({ credentialId: await e(p.credentialId), rpId: await e(p.rpId),

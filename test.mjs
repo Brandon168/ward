@@ -1279,8 +1279,7 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
   }
 }
 
-// An item's details in a window of their own (#item=): the popup's New window button hands the item over in session
-// storage once; the window shows it with Close instead of Fill and Back, follows changes, and closes on lock or delete.
+// An item's details in a window of their own (#item=): a hand-off in session storage, used once; the window shows it with Close instead of Fill and Back, follows changes, and closes on lock or delete.
 {
   const k = new Uint8Array(64), e = (x) => bw.encrypt(x, k);
   const cipher = async (username, revisionDate) => ({ id: 'cipher', type: 1, revisionDate, reprompt: 0, name: await e('Bank'),
@@ -1292,20 +1291,15 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
     : (node?.children || []).reduce((f, c) => f || findTitle(c, re), null);
   const settle = async (done) => { for (let i = 0; i < 50 && !done(); i++) await new Promise((r) => setTimeout(r, 5)); };
 
-  // the popup's details view opens the window and hands over just the item's ids
+  // 0.16.0: no pop-out button anywhere: the details view and the split pane hold every field (the #item= window stays
+  // for hand-offs already made)
   const popup = makePopup('', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed } },
     { tabs: [{ id: 9, url: 'https://bank.example/login' }] }); // its row starts selected, actions built
   await popup.api.start();
   findTitle(popup.app, /^Open · Bank/).onclick({ stopPropagation() {} });
-  await settle(() => findTitle(popup.app, /new window/));
-  await findTitle(popup.app, /new window/).onclick();
-  await settle(() => popup.windowsCreated.length);
-  const [opened] = popup.windowsCreated;
-  assert.match(opened?.url || '', /^popup\.html#item=[\w-]{36}$/, 'New window opens the details window');
-  assert.equal(opened.type, 'popup');
-  const handoff = (await popup.session.get(`item:${opened.url.split('=')[1]}`))[`item:${opened.url.split('=')[1]}`];
-  assert.equal(JSON.stringify(handoff), '{"a":"acct","id":"cipher"}', 'the hand-off names the item and holds no secrets');
-  assert.equal(popup.closed, true, 'the toolbar popup closes behind the new window');
+  await settle(() => textOf(popup.app).includes('first-user'));
+  assert.equal(findTitle(popup.app, /new window/), null, 'the details view has no New window button');
+  const handoff = { a: 'acct', id: 'cipher' };
 
   const win = makePopup('#item=h1', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed, 'item:h1': handoff } });
   await win.api.start();

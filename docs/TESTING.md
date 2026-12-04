@@ -127,7 +127,7 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     Unlock with Touch ID from there (0.7.5): close the popup at once and click the field: the logins show, not "Ward
     is locked".
 
-21. **Item details in a window (0.8.1)**: open a login's details and press the pop-out button (square with an arrow) at the top right: a Ward
+21. **Item details in a window (0.8.1; removed from the UI in 0.16.0: the pane holds every field)**: open a login's details and press the pop-out button (square with an arrow) at the top right: a Ward
     window opens with the same details (brand bar, Edit and Close, no Fill), titled with its name ("GitHub · Ward") in
     the window switcher, and the popup closes. Copy the username, click into a page and paste, switch back (Alt+Tab or
     Cmd+\`) and copy the password: the window is still there. The globe icon opens the site in the browser window and
