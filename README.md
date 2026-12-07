@@ -80,7 +80,9 @@ locks on that reload (0.15.1).
   empties as the code runs out), card number and security code, email, plus Fill where it can fill. Clicking a row only selects it.
 - Item details (the row's › button): every value on one screen, passwords and hidden fields masked until you show
   them, a copy button per value, open the website; Edit is one click from there. The toolbar popup's detail pane holds every field
-  too (custom fields, notes, password history) and scrolls when they don't fit (0.16.0: no pop-out window).
+  too (custom fields, notes, password history) and scrolls when they don't fit. Open in a new window (top bar or edit
+  form) pops Ward out into a standalone mini window that stays open beside the page, and in-progress Add/Edit forms are
+  kept in memory-only session storage if the toolbar popup closes while you flip back to the page (0.17.0).
 - Custom fields (text, hidden such as API keys, checkbox, linked) on logins, cards, identities and notes: shown in
   the details, added, edited and removed in the edit form.
 - Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code; on

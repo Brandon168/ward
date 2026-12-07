@@ -1620,15 +1620,82 @@ for (const pw of ['wrong', 'right']) {
       await p.api.start();
       return p;
     };
-    const fresh = await reopen({ ...saved, at: Date.now() - 5000 });
-    assert.equal(findById(fresh.app, 'search').value, 'ama', 'under a minute old: the search is back');
+    const fresh = await reopen({ ...saved, at: Date.now() - 4 * 60e3 });
+    assert.equal(findById(fresh.app, 'search').value, 'ama', 'under 5 minutes old: the search is back');
     assert.equal(findById(fresh.app, 'search').selected, true, 'with its text selected, so typing replaces it');
-    const old = await reopen({ ...saved, at: Date.now() - 61e3 });
-    assert.equal(findById(old.app, 'search').value, '', 'a minute later: the usual view');
+    const old = await reopen({ ...saved, at: Date.now() - 5 * 60e3 - 1000 });
+    assert.equal(findById(old.app, 'search').value, '', '5 minutes later: the usual view');
     const other = await reopen({ ...saved, host: 'other.example' });
     assert.equal(findById(other.app, 'search').value, '', 'another site: the usual view');
     const cards = await reopen({ query: '', kind: 3, selectedKey: null, host: 'example.com', at: Date.now() });
     assert.deepEqual(items(cards.app).map((r) => r.dataset.key), ['ui:vc'], 'the type chip comes back too');
+
+    // Open Add/Edit view survives closing and reopening the popup (even on another tab/site), and clears on Cancel.
+    const inputs = (node) => (node?.tagName === 'INPUT' || node?.tagName === 'TEXTAREA' ? [node] : []).concat(...(node?.children || []).map(inputs));
+    const addPop = makePopup('', { local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] }, session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(listItems) } },
+      { tabs: [{ id: 1, url: 'https://newsite.example/signup' }] });
+    addPop.context.chrome.tabs.getCurrent = async () => undefined; // toolbar popup (no tab of its own)
+    addPop.context.document.documentElement.classList = { add() {}, contains() { return false; } };
+    await addPop.api.start();
+    assert.ok(byTitle(addPop.app, 'Open in a new window')[0], 'toolbar popup vault bar has Open in a new window');
+    const newBtn = byTitle(addPop.app, 'New item')[0];
+    assert.ok(newBtn, 'toolbar has New item');
+    newBtn.onclick();
+    const form = addPop.app.children.find((c) => c.tagName === 'FORM');
+    assert.ok(form, 'Add login form opened');
+    const fInputs = inputs(form);
+    fInputs[0].value = 'My New Site';
+    fInputs[1].value = 'alice@example.com';
+    fInputs[2].value = 's3cr3t!';
+    fInputs[3].value = 'JBSWY3DPEHPK3PXP';
+    form.listeners.input();
+    const savedDraft = addPop.session.data.get('draft:popup');
+    assert.equal(savedDraft?.view, 'edit', 'opening and typing in Add login saves a session draft');
+    assert.equal(savedDraft?.name, 'My New Site');
+    assert.equal(savedDraft?.username, 'alice@example.com');
+    // Reopen on a different tab/host (user flipped to another tab to copy something): draft still restores
+    const resumed = makePopup('', { local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] },
+      session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(listItems), 'draft:popup': savedDraft } },
+      { tabs: [{ id: 2, url: 'https://mail.example/inbox' }] });
+    await resumed.api.start();
+    const rForm = resumed.app.children.find((c) => c.tagName === 'FORM');
+    assert.ok(rForm, 'reopening Ward restores the open Add login form');
+    const rInputs = inputs(rForm);
+    assert.equal(rInputs[0].value, 'My New Site', 'draft name restored');
+    assert.equal(rInputs[1].value, 'alice@example.com', 'draft username restored');
+    assert.equal(rInputs[2].value, 's3cr3t!', 'draft password restored');
+    assert.equal(rInputs[3].value, 'JBSWY3DPEHPK3PXP', 'draft totp restored');
+    // Cancel clears the draft
+    buttonsOf(rForm, 'Cancel')[0].onclick();
+    assert.equal(resumed.session.data.get('draft:popup'), undefined, 'Cancel clears the draft');
+    // Expired draft (>30 min) is ignored
+    const expired = makePopup('', { local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] },
+      session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(listItems), 'draft:popup': { ...savedDraft, at: Date.now() - 31 * 60e3 } } });
+    await expired.api.start();
+    assert.ok(findById(expired.app, 'search'), 'an expired draft falls back to the vault view');
+
+    // Pop-out mini window (#popout=): button on toolbar popup and edit view; hands off site context & draft; no Fill or second pop-out inside.
+    const popBtn = byTitle(addPop.app, 'Open in a new window')[0];
+    assert.ok(popBtn, 'Add login in toolbar popup has Open in a new window');
+    await popBtn.onclick();
+    assert.equal(addPop.windowsCreated.length, 1, 'clicking Open in a new window creates a popup window');
+    assert.match(addPop.windowsCreated[0].url, /^popup\.html#popout=/, 'opens #popout=<key>');
+    assert.equal(addPop.closed, true, 'toolbar popup closes after popping out');
+    const popKey = addPop.windowsCreated[0].url.split('=')[1];
+    const popHandoff = addPop.session.data.get(`popout:${popKey}`);
+    assert.equal(popHandoff?.host, 'newsite.example', 'popout hand-off carries the originating site');
+    // Open the popped-out window with the hand-off and draft
+    const mini = makePopup(`#popout=${popKey}`, { local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] },
+      session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(listItems), [`popout:${popKey}`]: popHandoff, 'draft:popup': savedDraft } });
+    await mini.api.start();
+    assert.equal(mini.session.data.get(`popout:${popKey}`), undefined, 'popout hand-off is used once');
+    assert.ok(mini.app.children.find((c) => c.tagName === 'FORM'), 'popout window restores the open Add login form');
+    assert.equal(byTitle(mini.app, 'Open in a new window').length, 0, 'no nested Open in a new window button inside the mini window');
+    // Cancel in the mini window returns to the vault view with no Fill button
+    buttonsOf(mini.app.children.find((c) => c.tagName === 'FORM'), 'Cancel')[0].onclick();
+    assert.ok(findById(mini.app, 'search'), 'Cancel in mini window returns to the vault view');
+    assert.equal(byTitle(mini.app, 'Open in a new window').length, 0, 'mini window vault bar has no Open in a new window button');
+    assert.equal(buttonsOf(mini.app, 'Fill').length, 0, 'mini window hides Fill (the active tab may be another site)');
   }
   // Settings: clearing off means no clear request
   up.api.settingsView();

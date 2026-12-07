@@ -103,6 +103,12 @@
   per version, so a folder the browser can't load never loops. A reload clears session storage, so **unlocked vaults lock**
   (unlock again, Touch ID works) and pages already open get Ward's in-page menu back on their next load. The browser must
   be in developer mode (Chromium disables an unpacked extension that reloads without it; checked in Chromium 151).
+- Persistent open view and pop-out mini window (0.17.0): in-progress Add/Edit forms are saved in memory-only session
+  storage (`draft:popup`, cleared on Save, Cancel, Delete or Lock) so toggling between the page and the toolbar popup to
+  copy/paste never loses your work; last search/selection stays for 5 minutes on the same site. An "Open in a new
+  window" button in the toolbar popup's top bar and Add/Edit header pops Ward out into a standalone mini window
+  (`#popout=`) that stays open beside the page, carries the current site context and draft, and remembers its moved/resized
+  bounds.
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the

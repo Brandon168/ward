@@ -9,7 +9,7 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | Surface | Where | Styles |
 | --- | --- | --- |
 | Toolbar popup: vault list, edit, settings, vaults, unlock | `popup.js` views | `popup.css` |
-| Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details in their own window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`), `body.window` | `popup.css` |
+| Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details or full Ward in a mini window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`, `#popout=`), `body.window` (except `#popout=`) | `popup.css` |
 | In-page UI: menu under fields, "found a login to save" bar | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
 | The passkey pill: a site asks for a passkey Ward holds | `pill.js`, injected into the page's top frame only then, closed shadow root | its own copy of `THEME`, `PALETTE` and the icons it uses |
 
@@ -71,7 +71,7 @@ copies drift ("design tokens in step").
   keep their own width and content height (`fitWindow()`). Check a change in the popup (680 x 580), at 380px and at
   500x560.
 - Split vault view (`vaultView()`, `.split`): the bar across the top (brand, the search field, then the icon buttons:
-  New item, Generator, Sync, Lock, Settings); under it the list on the left (`.side`, 300px: chips, groups, rows,
+  New item, Generator, Sync, Lock, Settings, and Open in a new window when in the toolbar popup); under it the list on the left (`.side`, 300px: chips, groups, rows,
   the status line and the vaults footer) and the selected item's details on the right (`.pane`), divided by `--line`
   rules, each scrolling on its own. Something is always selected: this site's best login, else the first row; arrows
   move the selection, Enter fills (or opens what can't be filled), as in the one-column list.
