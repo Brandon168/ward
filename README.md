@@ -92,7 +92,8 @@ locks on that reload (0.15.1).
   the current one-time code filled in, single field or one box per digit (setting, Autofill).
 - Turning on two-step sign-in at a site: Scan (beside a login's TOTP field) or right-click > the login > Scan QR code
   for one-time code reads the site's setup QR code off the page, on the device, into the login; or paste the secret or
-  its `otpauth://` link.
+  its `otpauth://` link. Ward also notices the setup QR code by itself when you click into the site's "enter the code"
+  field and offers it in the save bar; Review save opens the login's edit form with the code filled in.
 - Copied passwords, codes and card details are cleared from the clipboard after 30 s (setting).
 - Copy a login's username (popup, details or right-click) and the first paste into an input field in a tab of the site
   you copied it on (any frame, so a secure form in an iframe counts, even when the login's saved URL doesn't match) puts

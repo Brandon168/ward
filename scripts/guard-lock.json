@@ -63,6 +63,9 @@
     "popup.js": {
       "openWindow": 3
     },
+    "qrspot.js": {
+      "imageLoad": 2
+    },
     "sync.js": {
       "WebSocket": 1
     }
@@ -105,6 +108,7 @@
     "popup.html",
     "popup.js",
     "qr.js",
+    "qrspot.js",
     "sync.js",
     "theme.js",
     "touch.js",

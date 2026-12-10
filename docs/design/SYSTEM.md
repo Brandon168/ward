@@ -10,7 +10,7 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | --- | --- | --- |
 | Toolbar popup: vault list, edit, settings, vaults, unlock | `popup.js` views | `popup.css` |
 | Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details or full Ward in a mini window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`, `#popout=`, `#qr=`), `body.window` (except `#popout=`) | `popup.css` |
-| In-page UI: menu under fields, "found a login to save" bar | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
+| In-page UI: menu under fields, "found a login to save" bar (also a card, an address, a two-step setup code) | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
 | The passkey pill: a site asks for a passkey Ward holds | `pill.js`, injected into the page's top frame only then, closed shadow root | its own copy of `THEME`, `PALETTE` and the icons it uses |
 
 All of them use the same tokens, type, avatars, rows and buttons. There is no third look.

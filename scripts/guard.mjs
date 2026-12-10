@@ -18,7 +18,7 @@ const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
 const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
-  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'otp.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
+  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'otp.js', 'qrspot.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
 // Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are
 // registered by background.js from Settings (registerContentScripts, pinned below as pageScripts); with every
@@ -69,7 +69,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 354,000 -> 362,000 (2026-12-10): the one-time code on the next page (0.20.0): otp.js (~4 KB), injected only
 // into the filled login's frames for two minutes after a fill of a login with a TOTP; armOtp/watchOtp in autofill.js, the
 // code hand-off (wardOtpCode) and the re-arm after a page load in background.js, the Settings switch. No page pays for it.
-const BUDGET = { pageScriptsBytes: 36_000, firstPartyJsBytes: 362_000 };
+// pageScriptsBytes 36,000 -> 36,500, first-party 362,000 -> 369,000 (2026-12-10): spotting a two-step setup QR code on the
+// page (0.21.0): inpage.js asks once after a real focus in a one-time code field (~490 bytes); qrspot.js (~2.6 KB, with the offer in background.js ~3.4 KB) and
+// jsQR are injected by background.js only then, and only on a site Ward holds a login for.
+const BUDGET = { pageScriptsBytes: 36_500, firstPartyJsBytes: 369_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

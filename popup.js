@@ -1818,12 +1818,13 @@ async function itemWindow() {
 // Ward: Scan QR code for one-time code in the right-click menu: the login's edit form, scanning the page at once.
 async function qrWindow() {
   if (!keys[popped.a]) return window.close();
-  try { editView(await loadItem(popped), () => window.close(), null, true); } catch { return window.close(); }
+  try { editView(await loadItem(popped), () => window.close(), null, typeof popped.uri === 'string' ? popped.uri : true); } catch { return window.close(); }
   await fitWindow();
 }
 
 // back: where Cancel goes, and (with true) where a save goes; the item's details when the form was opened from there.
-// scanNow: read the page's setup QR code into the one-time code field as the form opens (the #qr= window).
+// scanNow: read the page's setup QR code into the one-time code field as the form opens (the #qr= window); a string is
+// the setup link Ward already found on the page (the save bar's Review save), put in as is.
 function editView(item, back = vaultView, draft = null, scanNow = false) {
   if (mode === 'save') return closeSave();
   const t = item ? typeOf(item) : draft?.type || kind || 1;
@@ -1897,7 +1898,8 @@ function editView(item, back = vaultView, draft = null, scanNow = false) {
   function show() { render(heading, tag, form); }
   show();
   persist();
-  if (scanNow && scan) scan.click();
+  if (typeof scanNow === 'string') qr.otpUri(scanNow).then((t) => ((totp.value = t), persist(), btn.focus()), (e) => (err.textContent = e.message));
+  else if (scanNow && scan) scan.click();
   else name.focus();
 }
 

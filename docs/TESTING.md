@@ -194,6 +194,13 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     the code field fills by itself (and is still on the clipboard). Wait more than 2 minutes before submitting the
     password: nothing is filled. Turn off Settings > Autofill > "Fill the one-time code on the next page": nothing is
     filled. An email or SMS code page is left alone. Automated: `node scripts/e2e-otp.mjs` (the field rules).
+30. **Setup QR code spotted on the page (0.21.0)**: unlock Ward, then open a site's "set up authenticator app" page for
+    a login Ward holds (or any https page of that site with an `otpauth://totp/` QR code as an image, SVG or canvas and
+    a code field). Click into the "enter the code" field: the save bar says "Ward found a two-step setup code to save."
+    **Review save** opens the login's edit form with the `otpauth://` link already in TOTP; Save, and the login shows a
+    running code. No bar when the login already holds that code, on a site with no login, with Saving offers off, or
+    for a QR code that isn't a TOTP setup. Automated: `node test.mjs` (background hand-off, the #qr= form) and
+    `xvfb-run -a node scripts/e2e-qr.mjs` (qrspot.js reads an image, an SVG and a small canvas in Chromium).
 
 ### Automated two-step checks
 

@@ -800,6 +800,46 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     await Promise.all(menuClicks.map((fn) => fn({ menuItemId: 'ward|qr|m:l2' }, { id: 21, windowId: 3, url: 'https://menu.example/' })));
     assert.equal(createdWindows.length, opened + 1, 'a stale menu on another site, or a re-prompt login, opens nothing');
   }
+  { // 0.21.0: a two-step setup QR code spotted on the page (a real focus in a code field): jsQR and qrspot.js go into
+    // that frame only, a new setup code goes to the save bar, Review save opens the login's edit form with it in
+    const realExec = chrome.scripting.executeScript, realGet = chrome.tabs.get, execs = [];
+    let found = 'otpauth://totp/Menu:mia?secret=GEZDGNBVGY3TQOJQ&issuer=Menu';
+    chrome.scripting.executeScript = async (x) => (execs.push(x), x.files ? [] : [{ result: String(x.func).includes('!!') ? false : found }]);
+    chrome.tabs.get = async (id) => ({ id, windowId: 3, url: 'https://menu.example/settings/2fa' });
+    const spot = (sender = {}) => sendRuntime({ wardQrSpot: true }, { tab: { id: 21, url: 'https://menu.example/settings/2fa' }, frameId: 0,
+      documentId: 'doc1', url: 'https://menu.example/settings/2fa', origin: 'https://menu.example', ...sender });
+    const bars = sentTabs.length, opened = createdWindows.length;
+    assert.equal(await spot({ frameId: 2 }), true, 'a subframe is never scanned');
+    assert.equal(await spot({ url: 'https://other2.example/2fa', tab: { id: 21, url: 'https://other2.example/2fa' } }), true, 'nor a site without a login');
+    assert.equal(execs.length, 0);
+    assert.equal(await spot(), true);
+    assert.deepEqual(execs.find((x) => x.files)?.files, ['vendor/jsQR.js', 'qrspot.js'], 'jsQR and the finder go in on demand');
+    assert.ok(execs.every((x) => x.target.tabId === 21 && x.target.documentIds?.[0] === 'doc1'), 'into the asking document only');
+    // doc1 has had one look; the 'no setup code' looks below use doc3
+    const [tabId, bar, opts] = sentTabs.at(-1);
+    assert.equal(sentTabs.length, bars + 1);
+    assert.deepEqual([tabId, bar.what, opts], [21, 'code', { frameId: 0 }], 'the save bar offers the setup code');
+    const offer = sessionStore.data.get(`save:${bar.bwliteBar}`);
+    assert.deepEqual([offer.kind, offer.a, offer.id, offer.uri, offer.domain], ['otp', 'm', 'l1', found, 'menu.example'], 'for the login its label names');
+    assert.deepEqual(await sendRuntime({ bwliteSaveOpen: bar.bwliteBar }, { tab: { id: 21, windowId: 3 }, frameId: 0, url: 'https://menu.example/settings/2fa', origin: 'https://menu.example' }), { opened: true });
+    const key = createdWindows.at(-1).url.match(/^popup\.html#qr=([\w-]+)$/)?.[1];
+    assert.equal(createdWindows.length, opened + 1, 'Review save opens the edit form window');
+    assert.deepEqual(sessionStore.data.get(`qr:${key}`), { a: 'm', id: 'l1', uri: found, tabId: 21, windowId: 3, url: 'https://menu.example/settings/2fa' });
+    await sessionStore.remove([`qr:${key}`, `save:${bar.bwliteBar}`]);
+    found = 'otpauth://totp/Menu:mia?secret=JBSWY3DPEHPK3PXP';
+    assert.equal(await spot({ documentId: 'doc2' }), true, 'the code the login already holds');
+    found = 'https://menu.example/';
+    assert.equal(await spot({ documentId: 'doc3' }), null, 'no setup code (yet): look again on the next focus');
+    found = 'otpauth://hotp/Menu:mia?secret=GEZDGNBVGY3TQOJQ&counter=1';
+    assert.equal(await spot({ documentId: 'doc3' }), null, 'counter-based codes are not offered');
+    assert.equal(sentTabs.length, bars + 1, 'no further offers');
+    assert.equal(await spot({ documentId: 'doc3' }), null, 'a third look');
+    const before3 = execs.length;
+    assert.equal(await spot({ documentId: 'doc3' }), true, 'three looks without a setup code: this page is done');
+    assert.equal(execs.length, before3, 'without scanning again');
+    chrome.scripting.executeScript = realExec;
+    chrome.tabs.get = realGet;
+  }
   const click = (id, url = 'https://menu.example/login') => Promise.all(menuClicks.map((fn) => fn({ menuItemId: id }, { id: 21, url })));
   await click('ward|pass|m:l1');
   assert.equal(offscreenMessages.at(-1)?.text, 'pw-m', 'Copy password goes through the offscreen document');
@@ -1439,6 +1479,17 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
   await failing.api.start();
   await settle(() => textOf(failing.app).includes('No QR code found'));
   assert.ok(textOf(failing.app).includes('No QR code found') && !failing.closed, 'a failed scan says so under the form');
+  // 0.21.0: the save bar's Review save for a setup code spotted on the page: the link is already found, no scan
+  const spotScans = [];
+  const spotted = makePopup('#qr=q4', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed,
+    'qr:q4': { ...handoff, uri, tabId: 9, windowId: 4, url: 'https://bank.example/settings/2fa' } } },
+  { qr: { scanTab: async (w) => (spotScans.push(w), 'otpauth://totp/x?secret=GEZDGNBV'), otpUri: async (t) => t } });
+  await spotted.api.start();
+  const spotTotp = findPh(spotted.app, 'Secret or otpauth:// URI');
+  await settle(() => spotTotp?.value === uri);
+  assert.equal(spotTotp.value, uri, 'the spotted setup link is in the one-time code field');
+  assert.deepEqual(spotScans, [], 'without capturing the tab');
+  assert.ok(findButton(spotted.app, 'Save') && !spotted.closed, 'saved only by Save');
 
   // The toolbar popup's edit form scans the window of the tab it was opened on.
   const tbScans = [];

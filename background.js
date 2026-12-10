@@ -585,14 +585,57 @@ async function openSave(key, sender) {
       || !Number.isFinite(offer.expires) || offer.expires <= Date.now()) return { fallback: true };
     const opened = { ...offer, opened: true };
     await session.set({ [keyName]: opened });
+    // a two-step setup code (qrSpot): the login's edit form with the code already in it, saved only on its Save
+    const qr = offer.kind === 'otp' && crypto.randomUUID();
+    if (qr) await session.set({ [`qr:${qr}`]: { a: offer.a, id: offer.id, uri: offer.uri, tabId: current.id, windowId: current.windowId, url: current.url } });
     try {
-      await wardWindow({ url: `popup.html#save=${key}`, type: 'popup', width: 410, height: offer.kind === 'form' ? 360 : 240 }, sender.tab.windowId);
+      await wardWindow(qr ? { url: `popup.html#qr=${qr}`, type: 'popup', width: 420, height: 580, focused: true }
+        : { url: `popup.html#save=${key}`, type: 'popup', width: 410, height: offer.kind === 'form' ? 360 : 240 }, sender.tab.windowId);
       return { opened: true };
     } catch {
       await session.set({ [keyName]: offer });
       return { fallback: true };
     }
   });
+}
+
+// Ward: a two-step setup QR code on the page. inpage.js asks after a real focus in a one-time code field (top frame);
+// only then, and only on a site Ward holds an editable login for, are vendor/jsQR.js and qrspot.js injected to read the
+// page's images, canvases and SVGs. A setup code not saved yet goes to the save bar; Review save opens the matching
+// login's edit form with it filled in. Answers true when this page is done, null to look again on the next focus (at
+// most three looks per page, so a checkout's code-like field doesn't rescan its images on every click).
+const qrLooks = new Map();
+const totpSecret = (t) => { try { return (/^otpauth:/i.test(t) ? new URL(t).searchParams.get('secret') || '' : t).replace(/[\s=-]/g, '').toUpperCase(); } catch { return t; } };
+async function qrSpot(sender) {
+  const url = sender.url, tabId = sender.tab.id;
+  if (sender.frameId !== 0 || !https(url) || !https(sender.tab.url)) return true;
+  let v = await vault();
+  const logins = () => forSite(v, url).filter((i) => !i.reprompt && i.raw?.edit !== false);
+  if (!v.open || !v.offerLogins || v.neverSave.includes(new URL(url).hostname) || blockedAt(v, url) || !logins().length) return true;
+  const doc = sender.documentId || `${tabId}:${url}`, looks = (qrLooks.get(doc) || 0) + 1;
+  if (qrLooks.size > 200) qrLooks.clear();
+  qrLooks.set(doc, looks);
+  if (looks > 3) return true;
+  const target = frameOf(sender), run = (func) => chrome.scripting.executeScript({ target, func }).then((r) => r?.[0]?.result);
+  let uri;
+  try {
+    if (!await run(() => !!globalThis.wardQrSpot)) await chrome.scripting.executeScript({ target, files: ['vendor/jsQR.js', 'qrspot.js'] });
+    uri = await run(() => globalThis.wardQrSpot());
+  } catch { return true; }
+  if (typeof uri !== 'string' || uri.length > 2000 || !/^otpauth:\/\/totp\//i.test(uri) || !await bw.totp(uri).then(() => true, () => false)) return null;
+  const version = stateVersion;
+  v = await vault();
+  const list = logins(), secret = totpSecret(uri);
+  if (!v.open || !list.length || list.some((i) => i.totp && totpSecret(i.totp) === secret)) return true; // saved already
+  let label = '';
+  try { label = decodeURIComponent(new URL(uri).pathname).toLowerCase(); } catch {}
+  // the login the code's label names (issuer:username), else one without a code yet, else the site's first
+  const item = list.find((i) => i.username && label.includes(i.username.toLowerCase())) || list.find((i) => !i.totp) || list[0];
+  const key = crypto.randomUUID(), page = new URL(url);
+  await session.set({ [`save:${key}`]: { kind: 'otp', a: item.a, id: item.id, uri, origin: page.origin, domain: bw.baseDomain(page.hostname), tabId, expires: Date.now() + 300e3 } });
+  if (version !== stateVersion) return session.remove(`save:${key}`).then(() => null);
+  chrome.tabs.sendMessage(tabId, { bwliteBar: key, what: 'code' }, { frameId: 0 }).catch(() => session.remove(`save:${key}`));
+  return true;
 }
 
 // --- messages from inpage.js / bridge.js -----------------------------------------------
@@ -688,6 +731,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.wardClipboardClear === true && sender.id === chrome.runtime.id && !sender.tab ? scheduleClipboardClear().then(() => null)
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
       ? twoStepKey().then(() => null)
+    : m?.wardQrSpot === true && sender.tab ? qrSpot(sender)
     : m?.wardWatch === true && sender.tab ? watchFrame(sender)
     : m?.wardOtpCode === true && sender.tab && Number.isInteger(sender.tab.id) && typeof sender.url === 'string' ? otpCode(sender)
     : m?.wardDraft && sender.tab ? draftFrom(sender, m.wardDraft).then(() => null)

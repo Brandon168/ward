@@ -133,6 +133,10 @@ if (!globalThis.bwliteFill) {
   document.addEventListener('submit', capture, true);
   document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Enter' && realTarget(e) instanceof HTMLInputElement && capture(), true);
   document.addEventListener('click', (e) => e.isTrusted && deepClosest(realTarget(e), 'button, input[type=submit], [role=button]') && capture(), true);
+  // a real focus in a one-time code field: background.js looks for a two-step setup QR code on the page (qrspot.js)
+  let spotted;
+  document.addEventListener('focusin', (e, f = realTarget(e)) => e.isTrusted && !spotted && window === top && f instanceof HTMLInputElement
+    && /one-time|otp|2fa|mfa|code|token/i.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder}`) && (spotted = 1) && ask({ wardQrSpot: true }).then((r) => (spotted = r)), true);
 
   // --- the save bar, top frame only
   let bar;
@@ -165,7 +169,7 @@ if (!globalThis.bwliteFill) {
     const box = document.createElement('div');
     box.className = 'box';
     const message = document.createElement('p');
-    message.textContent = `Ward found ${what === 'card' ? 'a card' : what === 'address' ? 'an address' : what === 'card and address' ? 'a card and an address' : 'a login'} to save.`;
+    message.textContent = `Ward found ${what === 'card' ? 'a card' : what === 'address' ? 'an address' : what === 'card and address' ? 'a card and an address' : what === 'code' ? 'a two-step setup code' : 'a login'} to save.`;
     box.append(message);
     const review = button(box, 'Review save', async (e) => {
       if (!e.isTrusted) return;

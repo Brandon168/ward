@@ -28,7 +28,20 @@ const page = `<!doctype html><title>Set up two-step</title><body style="font:16p
 const g = document.getElementById('c').getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 205, 205); g.fillStyle = '#000';
 ${JSON.stringify(ROWS)}.forEach((r, y) => { const v = BigInt(parseInt(r, 36)); for (let x = 0; x < 33; x++) if (v >> BigInt(32 - x) & 1n) g.fillRect((x + 4) * 5, (y + 4) * 5, 5, 5); });
 </script>`;
-const server = createServer((req, res) => res.end(req.url === '/plain' ? '<p>No code here</p>' : page)).listen(0, '127.0.0.1');
+// 0.20.0: the same code as an <img> (a data: PNG), as an inline SVG of <rect>s on a transparent background (no quiet
+// zone), and on a small canvas, for qrspot.js, which background.js injects after a focus in a one-time code field
+const draw = (n) => `${JSON.stringify(ROWS)}.forEach((r, y) => { const v = BigInt(parseInt(r, 36)); for (let x = 0; x < 33; x++) if (v >> BigInt(32 - x) & 1n) ${n}; });`;
+const spot = {
+  '/spot-img': `<img id="i" width="164" height="164"><script>const c = document.createElement('canvas'); c.width = c.height = 41 * 4;
+const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 164, 164); g.fillStyle = '#000'; ${draw('g.fillRect((x + 4) * 4, (y + 4) * 4, 4, 4)')}
+document.getElementById('i').src = c.toDataURL();</script>`,
+  '/spot-svg': `<svg id="s" viewBox="0 0 33 33" width="132" height="132" shape-rendering="crispEdges"></svg><script>
+const s = document.getElementById('s'); let h = ''; ${draw('h += `<rect x="${x}" y="${y}" width="1" height="1"/>`')} s.innerHTML = h;</script>`,
+  '/spot-small': `<canvas id="c" width="66" height="66" style="width:66px;height:66px"></canvas><script>
+const g = document.getElementById('c').getContext('2d'); g.fillStyle = '#000'; ${draw('g.fillRect(x * 2, y * 2, 2, 2)')}</script>`,
+};
+const server = createServer((req, res) => res.end(req.url === '/plain' ? '<p>No code here</p>' : spot[req.url]
+  ? `<!doctype html><body style="margin:40px"><h1>Two-step</h1>${spot[req.url]}<p><input autocomplete="one-time-code"></p>` : page)).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const site = `http://127.0.0.1:${server.address().port}`;
 const b = await launch({ extensions: [tree], headless: false });
@@ -50,6 +63,17 @@ try {
   await sleep(300);
   const none = await scan('/plain');
   console.log(/No QR code found/.test(none) ? 'a page without one says so ok' : (failed = true, `FAIL: got ${none}`));
+  // qrspot.js reads the page's own images, SVGs and canvases (no screenshot), as background.js injects it
+  const spotIn = (path) => w.eval(`(async () => { const [t] = await chrome.tabs.query({ url: '${site}${path}' });
+    await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['vendor/jsQR.js', 'qrspot.js'] });
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => globalThis.wardQrSpot() });
+    return r.result; })()`);
+  for (const path of ['/setup', '/spot-img', '/spot-svg', '/spot-small', '/plain']) {
+    await p.goto(`${site}${path}`);
+    await sleep(400);
+    const got = await spotIn(path), want = path === '/plain' ? null : URI;
+    console.log(got === want ? `qrspot.js on ${path} ok` : (failed = true, `FAIL: qrspot.js on ${path} got ${got}`));
+  }
 } finally {
   await b.close();
   server.close();

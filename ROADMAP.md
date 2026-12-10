@@ -125,7 +125,6 @@
   loaded only when Scan is pressed). Only `otpauth://totp/` links are taken, kept whole (issuer, digits, period); HOTP
   and authenticator-export codes get a clear message. The code shows in the field until you press Save; pasting a secret
   or an `otpauth://` link still works.
-
 - The one-time code on the next page (0.20.0): after Ward fills a login that has a TOTP secret (toolbar, shortcut,
   in-page or right-click menu), the site's two-step page in the same tab within 2 minutes gets the current code: an
   `autocomplete=one-time-code` field, one short field labelled as a code (OTP, two-factor, verification…), or 4 to 8
@@ -134,6 +133,14 @@
   tab matching the login, within those 2 minutes. Never on a page still showing a password field, an email or SMS code
   field, one already typed in, or a blocked site. Settings > Autofill "Fill the one-time code on the next page" (on by
   default); copying the code on fill is unchanged. `scripts/e2e-otp.mjs` checks the field rules in Chromium.
+- Setup QR codes spotted on the page (0.21.0): after a real focus in a one-time code field (top frame, a site Ward holds
+  an editable login for, vault unlocked, Saving offers on), background.js injects the vendored jsQR and `qrspot.js` into
+  that document only. It reads the page's own images, inline SVGs and canvases (the 12 largest roughly square ones; a
+  cross-origin image taints the canvas and is skipped; nothing is fetched or captured), and a new `otpauth://totp/` code
+  goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
+  with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
+  nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
    platform ("Windows Hello" on Windows). Try Windows Hello
