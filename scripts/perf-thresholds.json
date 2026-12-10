@@ -1,5 +1,5 @@
 {
-  "_doc": "scripts/perf-gate.mjs reads this (docs/performance.md, 'The speed gate'). Values are medians over rounds of scripts/perf.mjs (500 items). Ceilings are about 2x what GitHub's ubuntu-latest runners measured for 0.23.0 on 2026-12-10 (search <= 4.9 ms, warm menu <= 9.5, first paint 60-66, list <= 53, cold menu <= 36.5, Fill <= 5.7, unlock 105, click <= 331). A change here needs a reason in its commit.",
+  "_doc": "scripts/perf-gate.mjs reads this (docs/performance.md, 'The speed gate'). Values are medians over rounds of scripts/perf.mjs (500 items). Ceilings are about 2x the slowest GitHub ubuntu-latest runner seen for 0.23.0 on 2026-12-10 (runners differ ~1.5x: first paint 40-66 ms across five jobs; search <= 4.9 ms, warm menu <= 9.5, first paint 60-66, list <= 53, cold menu <= 36.5, Fill <= 5.7, unlock 105, click <= 331). A change here needs a reason in its commit.",
   "items": 500,
   "runs": 5,
   "rounds": 2,
@@ -32,9 +32,9 @@
     "viewMotion.cls": 0.1
   },
   "ceilings": {
-    "search.bank.scriptLayout": 8,
-    "search.user0042.scriptLayout": 8,
-    "search.zzz.scriptLayout": 8,
+    "search.bank.scriptLayout": 10,
+    "search.user0042.scriptLayout": 10,
+    "search.zzz.scriptLayout": 10,
     "menu.warm": 20,
     "menu.cold": 75,
     "menu.fill": 12,

@@ -108,8 +108,8 @@ rounds against `scripts/perf-thresholds.json`:
   a 1 ms metric can't fail on noise and a 300 ms one can't hide a real 60 ms loss.
 - **Must be 0**: dropped frames while a popup view and the in-page menu animate in, long animation frames and layout
   shift while the popup opens. Layout shift on a view change stays at or under 0.1.
-- **Hard ceilings**, against slow drift that no single commit shows: about 2× what CI runners measure today (search
-  work 8 ms, warm menu 20 ms, first paint 120 ms, list 100 ms, asleep menu 75 ms, Fill 12 ms, unlock 210 ms, click
+- **Hard ceilings**, against slow drift that no single commit shows: about 2× the slowest CI runner seen today (runners
+  differ by ~1.5×: first paint 40–66 ms across five jobs) (search work 10 ms, warm menu 20 ms, first paint 120 ms, list 100 ms, asleep menu 75 ms, Fill 12 ms, unlock 210 ms, click
   650 ms).
 
 Over a threshold, it runs one more round on each side and judges again on all rounds, so one noisy round can't fail
@@ -120,20 +120,21 @@ When the gate trips, fix the cost first. If it is accepted (a feature worth the 
 updates `scripts/perf-thresholds.json` in the same commit.
 
 Proof, 2026-12-10: current main passed (run 48672281213); the same code with a 5 ms busy loop added to each search
-keystroke failed on all three search metrics (+88–275%, two over the 8 ms ceiling) after the re-run, and on nothing else
-(run 48672285694).
+keystroke failed on all three search metrics (+88–275%; also over the 8 ms search ceiling it had then) after the re-run,
+and on nothing else (run 48672285694). The first run on main passed too (run 48673318447, a faster runner: first paint
+40 ms, search 3.2 ms), which is why the search ceiling went from 8 to 10 ms.
 
-0.23.0 (`58b7208`) on GitHub's ubuntu-latest runners, 500 items, medians over 2–3 rounds of 5 runs, four jobs (0.20.0 to
+0.23.0 (`58b7208`) on GitHub's ubuntu-latest runners, 500 items, medians over 2–3 rounds of 5 runs, five jobs (0.20.0 to
 0.22.0 were never timed on their own; this covers them):
 
 | | ms |
 |---|---|
-| Popup: click to first paint (mostly the browser's) | 318–331 |
-| Popup: list in the page / first paint | 48.7–52.8 / 60–66 |
-| Search: work per keystroke, "bank" / "user0042" / "zzz" | 4.35–4.7 / 4.5–4.85 / 1.4–1.6 |
-| In-page menu, awake / asleep | 8.7–9.5 / 35.7–36.5 |
-| Fill from the menu | 5.4–5.7 |
-| Unlock (600,000 PBKDF2 iterations) | 104–105 |
+| Popup: click to first paint (mostly the browser's) | 305–331 |
+| Popup: list in the page / first paint | 33–52.8 / 40–66 |
+| Search: work per keystroke, "bank" / "user0042" / "zzz" | 3.15–4.7 / 3.1–4.85 / 1.25–1.6 |
+| In-page menu, awake / asleep | 6.8–9.5 / 24.9–36.5 |
+| Fill from the menu | 4.3–5.7 |
+| Unlock (600,000 PBKDF2 iterations) | 75.5–105 |
 | Dropped frames, long frames, layout shift on open and on a view change | 0 |
 
 Size budgets: `scripts/guard.mjs` also fails a commit that both raises `pageScriptsBytes`/`firstPartyJsBytes` and
