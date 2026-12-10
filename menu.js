@@ -24,14 +24,15 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   // 'ok' fills, 'wait' ignores the click (too early, or visibility not confirmed yet), 'no' closes the menu.
   let menuRect = '';
   const rectOf = (el) => { const r = el.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}`; };
-  const genuine = (e) => {
+  // x, y: the click, or the middle of the row Enter picks; nothing of the page's may sit there
+  const genuine = (e, x = e.clientX, y = e.clientY) => {
     if (!e.isTrusted || !menu) return 'no';
     if (performance.now() - menuShownAt < 400) return 'wait'; // too soon after it appeared: maybe swapped in under the cursor
     if (menuVisible === false) return 'no';
     if (menuVisible === null && 'isVisible' in IntersectionObserverEntry.prototype) return 'wait';
     if (rectOf(menu) !== menuRect) return 'no'; // the page moved it
     const root = getComputedStyle(document.documentElement), own = getComputedStyle(menu);
-    return !styleHides(own) && root.opacity === '1' && root.filter === 'none' && document.elementFromPoint(e.clientX, e.clientY) === menu ? 'ok' : 'no';
+    return !styleHides(own) && root.opacity === '1' && root.filter === 'none' && document.elementFromPoint(x, y) === menu ? 'ok' : 'no';
   };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
   const ICON = { lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3', card: 'M3 6h18v12H3zM3 10h18M7 15h3', // popup.js ICONS
@@ -40,18 +41,35 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   const hue = (s) => PALETTE[[...String(s || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length];
   // Ward: the page never sees presses on the menu (southwest.com's login popover closes on any outside mouseup).
   // document_start, so these run before the page's window listeners; the click goes to the row under the pointer.
-  let menuRoot, menuActions = new Map();
+  let menuRoot, menuActions = new Map(), menuRows = [], menuOn = -1;
+  const highlight = (i) => { menuOn = i; menuRows.forEach((b, n) => b.classList.toggle('on', n === i)); };
   for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']) {
     addEventListener(t, (e) => {
       if (!menu || e.target !== menu) return;
       e.stopImmediatePropagation();
       if (t === 'mousedown') e.preventDefault(); // keep focus in the field so the click lands
-      if (t === 'click') menuActions.get(menuRoot.elementFromPoint(e.clientX, e.clientY)?.closest('button'))?.(e);
+      if (t === 'click') menuActions.get(menuRoot.elementFromPoint(e.clientX, e.clientY)?.closest('button'))?.(genuine(e));
     }, true);
   }
-  const pick = (b, message, fillKey) => menuActions.set(b, async (e) => {
-    // the page can hide this menu and draw a decoy over or under it: act only on a click on the visible menu
-    const verdict = genuine(e);
+  // Ward: keyboard-first. While the menu is open under the focused field, ArrowDown/ArrowUp move the highlighted row
+  // (the first from the start) and Enter picks it; focus stays in the field, so typing goes on into the page. Only real
+  // key presses in that field count. Typing drops the highlight, so Enter submits the page again (arrows bring it back).
+  // Enter on a menu that is too new, covered or restyled goes to the page as usual (a covered or restyled menu closes).
+  addEventListener('keydown', (e) => {
+    if (!menu || !e.isTrusted || realTarget(e) !== menuFor || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+    const n = menuRows.length, down = e.key === 'ArrowDown';
+    if (down || e.key === 'ArrowUp') highlight(menuOn < 0 ? (down ? 0 : n - 1) : (menuOn + (down ? 1 : n - 1)) % n);
+    else if (e.key === 'Enter' && menuRows[menuOn]) {
+      const b = menuRows[menuOn], r = b.getBoundingClientRect(), verdict = genuine(e, r.left + r.width / 2, r.top + r.height / 2);
+      if (verdict !== 'ok') return verdict === 'no' && closeMenu();
+      menuActions.get(b)(verdict);
+    } else return;
+    e.preventDefault(); // the page never sees these keys (no caret jump, no form submit, no site dropdown)
+    e.stopImmediatePropagation();
+  }, true);
+  document.addEventListener('input', (e) => menu && e.isTrusted && realTarget(e) === menuFor && highlight(-1), true);
+  const pick = (b, message, fillKey) => menuRows.push(b) && menuActions.set(b, async (verdict) => {
+    // the page can hide this menu and draw a decoy over or under it: act only on a click or Enter on the visible menu
     if (verdict === 'wait') return;
     if (verdict !== 'ok') return closeMenu();
     closeMenu();
@@ -67,19 +85,21 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     menu.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${r.left}px; top: ${r.bottom + 4}px;`;
     const root = menuRoot = menu.attachShadow({ mode: 'closed' });
     menuActions = new Map();
+    menuRows = [];
     root.append(el('style', `${THEME}
       .box { min-width: ${Math.max(r.width, 240)}px; max-width: 360px; padding: 4px; }
       .head { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
       button { all: unset; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; padding: 6px; border-radius: 8px; cursor: pointer; }
-      button:hover { background: var(--raised); }
+      button.on { background: var(--raised); }
       .av { width: 28px; height: 28px; border-radius: 7px; flex: none; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
       .info { flex: 1; min-width: 0; }
       b, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       b { font-weight: 600; } small { color: var(--muted); font-size: 11.5px; }
       .link { margin-top: 4px; padding: 7px 8px 3px; border-top: 1px solid var(--line); border-radius: 0; color: var(--muted); font-size: 12px; }
-      .link:hover { background: none; color: var(--fg); }`));
+      .link.on { color: var(--fg); }`));
     const box = root.appendChild(el('div'));
     box.className = 'box';
+    box.addEventListener('pointermove', (e) => e.isTrusted && menuRows.includes(e.target.closest?.('button')) && highlight(menuRows.indexOf(e.target.closest('button'))));
     box.appendChild(el('div', 'Ward')).className = 'head';
     const row = (avatar, colour, name, sub) => {
       const b = box.appendChild(document.createElement('button'));
@@ -123,6 +143,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       b.title = 'Hand this sign-in to the browser: a phone, security key or the computer\'s own passkeys';
       pick(b, { wardPasskey: 'device' });
     }
+    highlight(0);
     document.documentElement.append(menu);
     menuShownAt = performance.now();
     menuRect = rectOf(menu);

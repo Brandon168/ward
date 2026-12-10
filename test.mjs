@@ -1970,10 +1970,16 @@ assert.match(inpageSource, /bar = document\.createElement\('div'\)/, 'the save b
 assert.ok(!/createElement\('(bwlite|ward)-/.test(menuSource + inpageSource), 'no custom-element hosts in the page scripts');
 assert.ok(!/bwliteMenu|wardFormMenu|bwlite-menu/.test(inpageSource), 'the menu lives in menu.js only, so a page with it turned off runs none of it');
 assert.ok(!(manifestJson.content_scripts || []).some((c) => c.js.includes('inpage.js') || c.js.includes('menu.js')), 'inpage.js and menu.js are registered from Settings, not the manifest');
-assert.match(menuSource, /const verdict = genuine\(e\);\s*if \(verdict === 'wait'\) return;\s*if \(verdict !== 'ok'\) return closeMenu\(\);/, 'a menu click fills only when it is genuine');
+assert.match(menuSource, /async \(verdict\) => \{[^\n]*\n[^\n]*\n\s*if \(verdict === 'wait'\) return;\s*if \(verdict !== 'ok'\) return closeMenu\(\);/, 'a menu pick fills only when it is genuine');
+assert.match(menuSource, /\?\.\(genuine\(e\)\)/, 'a click is judged by genuine()');
+// keyboard-first menu: only real keys in the menu's own field, Enter under the same checks as a click (at the row's middle)
+assert.match(menuSource, /if \(!menu \|\| !e\.isTrusted \|\| realTarget\(e\) !== menuFor/, 'menu keys: trusted, in the menu\'s field only');
+assert.match(menuSource, /verdict = genuine\(e, r\.left \+ r\.width \/ 2, r\.top \+ r\.height \/ 2\);\s*if \(verdict !== 'ok'\) return/, 'Enter picks only a visible, uncovered row');
+assert.ok(!/\.focus\(\)/.test(menuSource.replace(/\/\/.*/g, '')), 'the menu never takes focus from the page field');
+assert.match(menuSource, /realTarget\(e\) === menuFor && highlight\(-1\)/, 'typing drops the highlight so Enter submits the page');
 assert.match(menuSource, /menuGuard\.observe\(menu, \{ attributes: true \}\)/, 'the page cannot move or restyle the menu');
 assert.match(inpageSource, /typed\.get\(i\) === i\.value/, 'only typed passwords are offered for saving');
-assert.match(menuSource, /const genuine = \(e\) => \{\s*if \(!e\.isTrusted[^\n]*\n[\s\S]*?elementFromPoint/, 'genuine: trusted click on the menu itself');
+assert.match(menuSource, /const genuine = \(e, x = e\.clientX, y = e\.clientY\) => \{\s*if \(!e\.isTrusted[^\n]*\n[\s\S]*?elementFromPoint/, 'genuine: trusted click on the menu itself');
 assert.match(menuSource, /trackVisibility: true/, 'genuine: IntersectionObserver v2 occlusion check');
 assert.match(menuSource, /!userFocused\(f\)\) return;/, 'the menu opens only after real user focus');
 assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActive\) return;/, 'save capture needs user activation');

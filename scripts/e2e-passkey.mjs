@@ -180,6 +180,36 @@ try {
     'the popover kept its fields and Ward filled them');
   console.log('a popover that closes on outside presses still fills from the menu');
 
+  // 4a. Keyboard-first (0.18.0): the first row starts highlighted, ArrowDown/ArrowUp move it, Enter fills it; the page
+  // sees none of those keys and focus stays in the field. Typing drops the highlight, so Enter goes to the page again.
+  const press = async (key, code, vk, text) => {
+    await pop.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(text && { text }) });
+    await pop.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
+  const down = () => press('ArrowDown', 'ArrowDown', 40), up = () => press('ArrowUp', 'ArrowUp', 38), enter = () => press('Enter', 'Enter', 13, '\r');
+  await pop.eval(`document.getElementById('u').value = document.getElementById('p').value = '', window.seen = [],
+    document.addEventListener('keydown', (e) => seen.push(e.key)), 0`);
+  rows = await openMenu(pop);
+  const annAt = rows.findIndex((r) => r.text.endsWith('ann'));
+  assert.ok(annAt >= 0, `keyboard menu rows: ${JSON.stringify(rows.map((r) => r.text))}`);
+  await up(); // wraps to the last row, then back down to the first
+  await down();
+  for (let i = 0; i < annAt; i++) await down();
+  await enter();
+  await pop.waitFor(`document.getElementById('u').value === 'ann'`, 5000);
+  assert.deepEqual(await pop.eval(`[document.getElementById('p').value, seen.length, !!document.querySelector('[data-ward-menu]')]`),
+    ['pw-ann', 0, false], 'Enter filled the highlighted login; the page saw no arrow or Enter keys; the menu closed');
+  rows = await openMenu(pop);
+  await pop.type('x');
+  await enter();
+  await sleep(300);
+  assert.deepEqual(await pop.eval(`[document.getElementById('u').value, document.activeElement.id, seen.at(-1)]`), ['annx', 'u', 'Enter'],
+    'after typing, Enter goes to the page and fills nothing; focus never left the field');
+  await down();
+  await press('Escape', 'Escape', 27);
+  assert.equal(await pop.eval(`!!document.querySelector('[data-ward-menu]')`), false, 'Esc closes the menu');
+  console.log('keyboard: arrows and Enter fill from the menu; typing and Esc leave the page in charge');
+
   // 4b. Shadow DOM web-component login form (like aa.com's <adc-text-input> + <adc-button>): autofocus does not pop
   // the menu on its own; clicking the shadow input opens Ward's menu, picking a row fills both shadow fields and enables Submit.
   const sh = await b.newPage('https://login.test/shadow');

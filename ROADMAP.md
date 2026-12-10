@@ -113,6 +113,11 @@
   generator Fill now traverse open shadow roots (and closed custom-element shadow roots via `chrome.dom` where
   available), dispatch composed `input` events, and resolve `activeElement`/events across shadow boundaries, fixing
   web-component login forms such as American Airlines (`login.aa.com`'s `<adc-text-input>`).
+- Keyboard-first in-page menu (0.18.0): the menu under a field opens with its first row highlighted; ↓/↑ move the
+  highlight (the pointer too), Enter fills that login, card or address, Esc closes. Focus stays in the page field and
+  the page never sees those keys. Only real key presses in the menu's own field count, Enter passes the same checks as
+  a click (400 ms, visible, unmoved, nothing over the row), and typing drops the highlight so Enter submits the page.
+  `scripts/e2e-keyboard.mjs` checks it in Chromium.
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the

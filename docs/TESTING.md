@@ -29,6 +29,9 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
    - The menu should NOT appear when the page focuses the field by itself (no click/Tab from you).
    - It should look like the popup: rounded, system font, letter avatars, item name over the username; light/dark
      follows the system (Settings > Appearance applies to the popup only).
+   - **Keyboard (0.18.0)**: Tab into the username field: the first row is highlighted. ↓/↑ move it, Enter fills it
+     (the page doesn't submit), Esc closes the menu. Type a letter: the highlight goes and Enter submits the page as
+     usual; ↓ brings it back. The caret stays in the field throughout.
 4. **Save**: sign in somewhere with a new password → "Ward found a login to save" → Review save.
 5. **Offline**: turn Wi-Fi off, lock (lock button), unlock with the master password, fill. Turn Wi-Fi back on.
 6. **Live sync**: with Ward unlocked, change a password for a login on your phone or in the web vault.

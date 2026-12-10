@@ -61,7 +61,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // pageScriptsBytes 32,500 -> 34,500, first-party 345,000 -> 349,000 (2026-12-10): Shadow DOM traversal, deep activeElement/
 // closest, composedPath listeners and shadow-host hints in inpage.js, menu.js, formfill.js and popup.js (0.17.1, ~1.7 KB
 // per-page, ~3.8 KB total), fixing web-component logins such as aa.com's <adc-text-input>.
-const BUDGET = { pageScriptsBytes: 34_500, firstPartyJsBytes: 349_000 };
+// pageScriptsBytes 34,500 -> 36,000, first-party 349,000 -> 351,000 (2026-12-10): keyboard-first in-page menu in menu.js
+// (arrows move a highlighted row, Enter picks it under the same visibility checks as a click; 0.18.0, ~1.9 KB).
+const BUDGET = { pageScriptsBytes: 36_000, firstPartyJsBytes: 351_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

@@ -127,13 +127,16 @@ copies drift ("design tokens in step").
   `openWindow()` in popup.js for the Touch ID and item windows). The item window, which stays open, opens where the
   user last moved one instead (kept in the extension's `localStorage`, not `chrome.storage`).
 - In-page UI stays minimal and points to Ward's own windows for anything sensitive; it reuses the row, avatar and
-  primary-button look from the popup. Its rows act on a genuine click only (`genuine()` in `inpage.js`): a login row
+  primary-button look from the popup. Its rows act on a genuine click only (`genuine()` in `menu.js`): a login row
   fills, a passkey row signs in to the page's own site (like Fill; no window). When Ward holds the page's passkey
   autofill request, passkey rows come first (their detail line starts with "Passkey · ") and the menu ends with one
   `.link` row, "Use device or security key", the same escape hatch as the passkey window.
   Under a card or address field the rows are cards or identities with the popup's icon avatars (card on `#374151`,
   person on `#0891b2`), the item's name and the list's detail line ("Visa •••• 1111 · 03/29", "Ann Lee · Austin");
   a click fills the whole form.
+  The menu is keyboard-first but never takes focus: one row is highlighted (`.on`, `--raised`; the first on open,
+  the pointer moves it too), ↓/↑ move it, Enter acts on it under the same checks as a click, Esc closes. Typing in
+  the field clears the highlight so Enter belongs to the page again.
   While a vault is locked and nothing can be filled, the menu has one row instead: a grey lock avatar, "Ward is
   locked", "Unlock to fill your logins" ("… your cards" / "… your addresses" under those fields; "Sign in to Ward"
   with no vault), which opens Ward.
