@@ -117,6 +117,7 @@ const inpagePage = (passkey, locked) => `<!doctype html>
   addEventListener('load', () => listeners.forEach((f) => f({ bwliteBar: '00000000-0000-0000-0000-000000000000', what: 'login' })));
 </script>
 <script>${inline(read('inpage.js'))}</script>
+<script>${inline(read('savebar.js'))}</script>
 <script>${inline(read('menu.js'))}</script>
 </head>
 <body>

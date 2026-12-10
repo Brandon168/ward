@@ -20,7 +20,7 @@ const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
 const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
-  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'otp.js', 'qrspot.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
+  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'otp.js', 'qrspot.js', 'signin.js', 'savebar.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
 // Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are
 // registered by background.js from Settings (registerContentScripts, pinned below as pageScripts); with every

@@ -140,6 +140,11 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Per-page diet (0.23.1): the code every page loads is back from 39.9 KB to 35.1 KB. The sign-in-after-fill submit
+  rules (signin.js) go into a frame only after a fill that asks for them, and the save bar (savebar.js) only when Ward
+  offers a save; background.js injects both. No behaviour change: the tests and the fill, sign-in, one-time code, QR
+  and passkey e2e scripts pass, and the menu fill is timed the same (the sign-in rules arrive after the fill, inside
+  the 100 ms it already waited).
 - Smoothness pass (0.23.0): the in-page menu, save bar and passkey pill fade and lift in over 140 ms and fade out over
   100 ms (taking no clicks meanwhile); a new popup view enters over 140 ms (never the first paint, so opening stays
   instant); hover, press and focus-visible states are consistent and ease over 100 ms; only opacity and transform move;

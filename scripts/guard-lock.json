@@ -109,6 +109,8 @@
     "popup.js",
     "qr.js",
     "qrspot.js",
+    "savebar.js",
+    "signin.js",
     "sync.js",
     "theme.js",
     "touch.js",

@@ -1,5 +1,5 @@
 // Content script: fills logins (bwliteFill, for the popup, the shortcut and the menu), notices submitted logins and
-// typed cards and addresses, shows the save bar. background.js registers it from Settings (with menu.js, the menu under
+// typed cards and addresses (the save bar is savebar.js). background.js registers it from Settings (with menu.js, the menu under
 // fields, when that is on) and leaves blocked sites out; fillTab (autofill.js) also injects it to fill, hence the guard.
 if (!globalThis.bwliteFill) {
   // To background.js. When Ward is reloaded or updated under an open page, this copy is cut off (chrome.runtime is gone
@@ -59,35 +59,6 @@ if (!globalThis.bwliteFill) {
 
   let filling = false; // the fill focuses the fields; that must not reopen the menu under them
   // site: a card background.js trusts; the focused one naming it, else the newest
-  // Ward: sign in after a fill the user picked (submit: from background.js or the popup). Only a plain sign-in form: one
-  // password field, no other required field empty; clicks its submit button (or a nearby "Sign in"/"Next" when formless).
-  const SIGN_IN = /^\W*(log ?in|log ?on|sign ?in|sign ?on|continue|next|submit|verify|go|anmelden|weiter|connexion|se connecter|suivant|entrar|iniciar sesi[oó]n|siguiente|accedi|avanti)\W*$/i;
-  const shown = (b) => b && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden';
-  const NOT_SIGN_IN = /sign ?up|register|create|join|forgot|reset/i;
-  const label = (b) => (b.value && b.tagName === 'INPUT' ? b.value : b.textContent || b.getAttribute?.('aria-label') || '').trim();
-  const submitter = (form, field) => {
-    if (form) {
-      const own = [...form.elements].filter((e) => (e.type === 'submit' || e.type === 'image') && shown(e));
-      const b = own.find((x) => SIGN_IN.test(label(x))) || (own.length === 1 ? own[0] : null);
-      return b && !NOT_SIGN_IN.test(label(b)) ? b : null;
-    }
-    for (let el = field.getRootNode?.()?.host || field, n = 0; (el = el.parentElement || el.getRootNode?.()?.host) && n++ < 8;) {
-      const hit = [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b)));
-      if (hit) return hit;
-    }
-    return null;
-  };
-  const signIn = (fields, values, tries = 0) => {
-    const [field] = fields, form = deepClosest(field, 'form');
-    if (fields.some((f, i) => !f.isConnected || f.value !== values[i])) return; // the page cleared or changed them: stop
-    const scope = form ? [...form.elements] : deepInputs(document);
-    if (scope.filter((i) => i.type === 'password' && visible(i)).length > 1) return; // sign-up or password change
-    const empty = (i) => (i.type === 'checkbox' || i.type === 'radio' ? !i.checked : !i.value);
-    if (scope.some((i) => !fields.includes(i) && (i.required || i.getAttribute?.('aria-required') === 'true') && i.type !== 'hidden' && visible(i) && empty(i))) return;
-    const b = submitter(form, field);
-    if (b) b.click();
-    else if (tries < 4) setTimeout(() => signIn(fields, values, tries + 1), 250); // a button the page enables once it saw the input
-  };
   globalThis.bwliteFill = (username, password, code, site, submit) => {
     const card = site && [deepClosest(deepActive(), '[data-ward-site]'), ...[...document.querySelectorAll('[data-ward-site]')].reverse()]
       .find((c) => c?.dataset.wardSite === site);
@@ -111,7 +82,8 @@ if (!globalThis.bwliteFill) {
       const step = pw ? (password && [user && username ? user : null, pw]) : user && username && loginFields(false, card).user === user && [user];
       const fields = step && step.filter(Boolean);
       const values = fields && fields.map((f) => f.value); // as the page left them after its own input handlers
-      if (fields) setTimeout(() => signIn(fields, values), 100);
+      // background.js injects the submit rules (signin.js), which take this step
+      if (fields) globalThis.wardSignInStep = [fields, values, Date.now()], ask({ wardSignIn: true });
     }
     return filled;
   };
@@ -137,7 +109,7 @@ if (!globalThis.bwliteFill) {
     host.animate({ opacity: [1, 0] }, 100).finished.finally(() => host.remove());
   };
   // for menu.js, which runs after this file in the same frame and world
-  globalThis.wardPage = { ask, loginFields, THEME, filling: () => filling, deepActive, deepClosest, realTarget, hostHints, fadeOut };
+  globalThis.wardPage = { ask, visible, deepInputs, loginFields, THEME, filling: () => filling, deepActive, deepClosest, realTarget, hostHints, fadeOut };
 
   // --- logins being submitted: background.js offers to save them after the page navigates
   // Ward: only a submit that follows real user input counts, at most one every 2 s, so a page can't script
@@ -183,56 +155,4 @@ if (!globalThis.bwliteFill) {
   let spotted;
   document.addEventListener('focusin', (e, f = realTarget(e)) => e.isTrusted && !spotted && window === top && f instanceof HTMLInputElement
     && /one-time|otp|2fa|mfa|code|token/i.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder}`) && (spotted = 1) && ask({ wardQrSpot: true }).then((r) => (spotted = r)), true);
-
-  // --- the save bar, top frame only
-  let bar;
-  const removeBar = () => { fadeOut(bar); bar = null; };
-  const button = (root, text, onclick) => {
-    const b = document.createElement('button');
-    b.textContent = text;
-    b.addEventListener('click', onclick);
-    root.append(b);
-    return b;
-  };
-  const showSave = (key, what) => {
-    removeBar();
-    bar = document.createElement('div');
-    bar.dataset.wardSave = '';
-    bar.style.cssText = 'all: initial; position: fixed; top: 12px; right: 12px; z-index: 2147483647;';
-    const root = bar.attachShadow({ mode: 'closed' });
-    const style = document.createElement('style');
-    style.textContent = `${THEME}
-      .box { display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 14px; }
-      p { flex: 1; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      button { font: inherit; cursor: pointer; border-radius: 8px; white-space: nowrap; }
-      .primary { padding: 6px 11px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
-      .primary:hover:not(:disabled) { filter: brightness(1.08); }
-      .primary:disabled { opacity: .45; cursor: default; }
-      .quiet { width: 28px; height: 28px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; }
-      .quiet:hover { background: var(--raised); color: var(--fg); }
-      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }`;
-    root.append(style);
-    const box = document.createElement('div');
-    box.className = 'box';
-    const message = document.createElement('p');
-    message.textContent = `Ward found ${what === 'card' ? 'a card' : what === 'address' ? 'an address' : what === 'card and address' ? 'a card and an address' : what === 'code' ? 'a two-step setup code' : 'a login'} to save.`;
-    box.append(message);
-    const review = button(box, 'Review save', async (e) => {
-      if (!e.isTrusted) return;
-      review.disabled = true;
-      const result = await ask({ bwliteSaveOpen: key });
-      if (result?.opened) removeBar();
-      else review.disabled = false;
-    });
-    review.className = 'primary';
-    const dismiss = button(box, '×', (e) => e.isTrusted && removeBar());
-    dismiss.className = 'quiet';
-    dismiss.title = 'Dismiss';
-    root.append(box);
-    document.documentElement.append(bar);
-  };
-  chrome.runtime.onMessage.addListener((m) => {
-    if (typeof m?.bwliteBar !== 'string' || !/^[0-9a-f-]{20,100}$/.test(m.bwliteBar) || window !== top) return;
-    showSave(m.bwliteBar, m.what);
-  });
 }

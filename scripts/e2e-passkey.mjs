@@ -182,6 +182,19 @@ try {
     'the popover kept its fields and Ward filled them');
   console.log('a popover that closes on outside presses still fills from the menu');
 
+  // 4-. Sign in after a fill (0.22.0): a pick from the menu fills, then signin.js (injected only now, 0.23.1) submits.
+  const si = await b.newPage(SITE);
+  await si.send('DOM.enable');
+  await sleep(500);
+  rows = await openMenu(si);
+  const siAnn = rows.find((r) => r.text.endsWith('ann'));
+  await si.click(siAnn.x, siAnn.y);
+  await si.waitFor(`window.sent === 1`, 5000);
+  assert.deepEqual(await si.eval(`[document.getElementById('u').value, document.getElementById('p').value, window.sent]`), ['ann', 'pw-ann', 1],
+    'the pick filled and signed in once');
+  await si.close();
+  console.log('sign in after a fill from the menu: the submit rules arrive with the fill');
+
   // 4a. Keyboard-first (0.18.0): the first row starts highlighted, ArrowDown/ArrowUp move it, Enter fills it; the page
   // sees none of those keys and focus stays in the field. Typing drops the highlight, so Enter goes to the page again.
   const press = async (key, code, vk, text) => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sign in after a fill (0.22.0): inpage.js's bwliteFill with submit on, in real Chromium pages. Which forms it signs
+// Sign in after a fill (0.22.0): inpage.js's bwliteFill with submit on (and signin.js, which it asks for), in real Chromium pages. Which forms it signs
 // in (a plain sign-in form, the username step of a two-step page, a formless page with a "Sign in" button, a button
 // the page enables after the input) and which it leaves alone (fill only asked, a search box, sign-up forms, another
 // required field empty, no sign-in button, a page that clears the password).   node scripts/e2e-signin.mjs
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { launch, sleep } from './cdp.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const inpage = readFileSync(join(root, 'inpage.js'), 'utf8');
+const inpage = readFileSync(join(root, 'inpage.js'), 'utf8'), signin = readFileSync(join(root, 'signin.js'), 'utf8');
 const F = '<form onsubmit="event.preventDefault(); window.sent = (window.sent || 0) + 1">';
 const UP = '<input name="user"><input type="password" name="pw" id="p">';
 // [page body, submit asked for, sign-ins wanted]
@@ -28,7 +28,8 @@ const PAGES = {
   lateEnable: [`${F}${UP}<button id="b" disabled>Log in</button></form><script>p.addEventListener('input', () => setTimeout(() => (b.disabled = false), 300))</script>`, true, 1],
   cleared: [`${F}${UP}<button>Sign in</button></form><script>p.addEventListener('change', () => setTimeout(() => (p.value = ''), 20))</script>`, true, 0],
 };
-const html = (body) => `<!doctype html><body><script>window.chrome = { runtime: { id: 'x', sendMessage: async () => null, onMessage: { addListener() {} } } };</script>
+const html = (body) => `<!doctype html><body><script>window.chrome = { runtime: { id: 'x', sendMessage: async (m) => (m.wardSignIn && setTimeout(window.wardSignInJs, 20), null), onMessage: { addListener() {} } } };
+window.wardSignInJs = () => { ${signin} }; // background.js injects signin.js into the frame (a round trip, ~20 ms here)</script>
 ${body}<script>${inpage}</script></body>`;
 const server = createServer((req, res) => res.end(html(PAGES[req.url.slice(1)]?.[0] || ''))).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));

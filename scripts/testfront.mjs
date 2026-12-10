@@ -24,10 +24,11 @@ button{margin-top:18px;width:100%;padding:10px;border:0;border-radius:6px;backgr
 <input id="p" name="password" type="password" autocomplete="current-password"><button>Sign in</button></form></body></html>`;
 
 // https://login.test/passkey: a sign-in page with passkey autofill (mediation: conditional) on its username field, a
-// "Passwordless sign in" button that aborts it for a modal request, as real sites do. window.log records the outcomes;
+// "Passwordless sign in" button that aborts it for a modal request, as real sites do. window.log records the outcomes,
+// window.sent the form's submits;
 // window.restart() asks again.
 const PASSKEY = `<!doctype html><html><head><meta charset="utf-8"><title>Passkey sign in</title></head>
-<body style="font:15px system-ui;padding:60px"><form onsubmit="return false" style="width:300px"><label for="u">Username</label>
+<body style="font:15px system-ui;padding:60px"><form onsubmit="window.sent = (window.sent || 0) + 1; return false" style="width:300px"><label for="u">Username</label>
 <input id="u" name="username" autocomplete="username webauthn" style="display:block;width:100%;padding:8px">
 <label for="p">Password</label><input id="p" type="password" autocomplete="current-password" style="display:block;width:100%;padding:8px">
 <button>Sign in</button></form><button id="modal" type="button" style="margin-top:12px">Passwordless sign in</button>

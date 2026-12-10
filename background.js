@@ -478,7 +478,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   const version = stateVersion;
   await session.set({ [`save:${key}`]: { ...p.offer, tabId, expires: Date.now() + 60e3 } });
   if (version !== stateVersion) return session.remove(`save:${key}`);
-  chrome.tabs.sendMessage(tabId, { bwliteBar: key }, { frameId: 0 }).catch(() => session.remove(`save:${key}`));
+  await offerBar(tabId, key);
 });
 chrome.tabs.onRemoved.addListener((tabId) => session.remove([`pending:${tabId}`, `draft:${tabId}`, `otpNext:${tabId}`]));
 // The next page after a fill of a login with a TOTP: otp.js watches its frames of the login's site for the code field.
@@ -556,7 +556,7 @@ async function offerDraft(tabId, tab) {
   await session.set({ [`save:${save}`]: { kind: 'form', card, identity, origin: d.origin, domain: d.domain, tabId, expires: Date.now() + 120e3 } });
   if (version !== stateVersion) return session.remove(`save:${save}`);
   const what = card && identity ? 'card and address' : card ? 'card' : 'address';
-  chrome.tabs.sendMessage(tabId, { bwliteBar: save, what }, { frameId: 0 }).catch(() => session.remove(`save:${save}`));
+  await offerBar(tabId, save, what);
 }
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status === 'complete' || (info.url && tab.status === 'complete')) offerDraft(tabId, tab).catch(() => {});
@@ -635,7 +635,7 @@ async function qrSpot(sender) {
   const key = crypto.randomUUID(), page = new URL(url);
   await session.set({ [`save:${key}`]: { kind: 'otp', a: item.a, id: item.id, uri, origin: page.origin, domain: bw.baseDomain(page.hostname), tabId, expires: Date.now() + 300e3 } });
   if (version !== stateVersion) return session.remove(`save:${key}`).then(() => null);
-  chrome.tabs.sendMessage(tabId, { bwliteBar: key, what: 'code' }, { frameId: 0 }).catch(() => session.remove(`save:${key}`));
+  await offerBar(tabId, key, 'code');
   return true;
 }
 
@@ -733,6 +733,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
       ? twoStepKey().then(() => null)
     : m?.wardQrSpot === true && sender.tab ? qrSpot(sender)
+    : m?.wardSignIn === true && sender.tab && http(sender.url) ? signInFrame(sender)
     : m?.wardWatch === true && sender.tab ? watchFrame(sender)
     : m?.wardOtpCode === true && sender.tab && Number.isInteger(sender.tab.id) && typeof sender.url === 'string' ? otpCode(sender)
     : m?.wardDraft && sender.tab ? draftFrom(sender, m.wardDraft).then(() => null)
@@ -837,6 +838,10 @@ async function otpCode(sender) {
 // carry names and a detail line only (a card's brand and last four digits); the values go out on a click, through
 // fillFormTab, to the frames formFrameAllowed lets that kind fill.
 const frameOf = (sender) => (sender.documentId ? { tabId: sender.tab.id, documentIds: [sender.documentId] } : { tabId: sender.tab.id, frameIds: [sender.frameId] });
+// the save bar (savebar.js) goes in only to offer a save
+const offerBar = (tabId, key, what) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['savebar.js'] })
+  .then(() => chrome.tabs.sendMessage(tabId, { bwliteBar: key, what }, { frameId: 0 })).catch(() => session.remove(`save:${key}`));
+const signInFrame = (sender) => chrome.scripting.executeScript({ target: frameOf(sender), files: ['signin.js'] }).then(() => null, () => null);
 async function formMenu(sender) {
   const top = sender.tab.url;
   if (!https(sender.url) || !https(top)) return [];

@@ -823,7 +823,9 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     assert.equal(execs.length, 0);
     assert.equal(await spot(), true);
     assert.deepEqual(execs.find((x) => x.files)?.files, ['vendor/jsQR.js', 'qrspot.js'], 'jsQR and the finder go in on demand');
-    assert.ok(execs.every((x) => x.target.tabId === 21 && x.target.documentIds?.[0] === 'doc1'), 'into the asking document only');
+    const bar0 = execs.filter((x) => x.files?.includes('savebar.js'));
+    assert.deepEqual(bar0.map((x) => [x.target, x.files]), [[{ tabId: 21, frameIds: [0] }, ['savebar.js']]], 'the save bar goes into the top frame only to offer');
+    assert.ok(execs.filter((x) => !bar0.includes(x)).every((x) => x.target.tabId === 21 && x.target.documentIds?.[0] === 'doc1'), 'into the asking document only');
     // doc1 has had one look; the 'no setup code' looks below use doc3
     const [tabId, bar, opts] = sentTabs.at(-1);
     assert.equal(sentTabs.length, bars + 1);
@@ -992,6 +994,13 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     await localStore.set({ signInAfterFill: false });
     assert.equal(await fill(), false, 'switch off: fill only');
     await localStore.remove('signInAfterFill');
+    // 0.23.1: after such a fill, bwliteFill asks for the submit rules: signin.js goes into the asking document only
+    const realExec = chrome.scripting.executeScript, execs = [];
+    chrome.scripting.executeScript = async (x) => (execs.push(x), []);
+    assert.equal(await sendRuntime({ wardSignIn: true }, { ...at(21), documentId: 'd7' }), null);
+    assert.equal(await sendRuntime({ wardSignIn: true }, { ...at(21), url: 'chrome://settings/' }), undefined, 'never outside web pages');
+    chrome.scripting.executeScript = realExec;
+    assert.deepEqual(execs.map((x) => [x.target, x.files]), [[{ tabId: 21, documentIds: ['d7'] }, ['signin.js']]]);
   }
   await localStore.remove(['badgeCount', 'contextMenu', 'copyTotp']);
   await new Promise((r) => setTimeout(r, 320));
@@ -2034,7 +2043,7 @@ console.log('design tokens in step ok');
   assert.equal(posted.at(-1).wardCondEnd, silent, 'and Ward drops it');
   console.log('page passkey autofill checks ok');
 }
-const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await readFile('./menu.js', 'utf8');
+const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await readFile('./menu.js', 'utf8'), savebarSource = await readFile('./savebar.js', 'utf8');
 { // a click on a page with no password field and no single username-like field (Google's OAuth consent page) used to
   // throw in capture(): loginFields gave user = false and `false?.value.trim()` failed
   const on = {}, sent = [];
@@ -2168,13 +2177,15 @@ const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await r
   assert.deepEqual([fnIn.value, zipIn.value], ['Ann', '78701']);
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.wardReadForm('identity', false))), { firstName: 'Ann', postalCode: '78701' }, 'wardReadForm reads shadow DOM fields');
 }
-assert.equal(inpageSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
-assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');
+assert.equal(savebarSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
+assert.equal(savebarSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');
+// 0.23.1: the save bar (savebar.js) and the sign-in rules (signin.js) load only when used, not on every page
+assert.ok(!/bwliteBar|SIGN_IN/.test(inpageSource + menuSource), 'no save bar or sign-in rules in the per-page scripts');
 assert.equal(menuSource.includes('attachShadow({ mode: \'closed\' })'), true, 'usernames in the menu stay in a closed shadow root');
 // a page can define any custom tag and read its closed root through ElementInternals.shadowRoot: the hosts are plain divs
 assert.match(menuSource, /menu = document\.createElement\('div'\)/, 'the menu host is a built-in element, never a custom one');
-assert.match(inpageSource, /bar = document\.createElement\('div'\)/, 'the save bar host is a built-in element, never a custom one');
-assert.ok(!/createElement\('(bwlite|ward)-/.test(menuSource + inpageSource), 'no custom-element hosts in the page scripts');
+assert.match(savebarSource, /bar = document\.createElement\('div'\)/, 'the save bar host is a built-in element, never a custom one');
+assert.ok(!/createElement\('(bwlite|ward)-/.test(menuSource + inpageSource + savebarSource), 'no custom-element hosts in the page scripts');
 assert.ok(!/bwliteMenu|wardFormMenu|bwlite-menu/.test(inpageSource), 'the menu lives in menu.js only, so a page with it turned off runs none of it');
 assert.ok(!(manifestJson.content_scripts || []).some((c) => c.js.includes('inpage.js') || c.js.includes('menu.js')), 'inpage.js and menu.js are registered from Settings, not the manifest');
 assert.match(menuSource, /async \(verdict\) => \{[^\n]*\n[^\n]*\n\s*if \(verdict === 'wait'\) return;\s*if \(verdict !== 'ok'\) return closeMenu\(\);/, 'a menu pick fills only when it is genuine');
