@@ -235,6 +235,15 @@ for (const [f, why] of [[{ frameId: 0, result: ['https://evil.example/', 'https:
   await fillTab(5, login, null, null, async () => true, null, false);
   await fillTab(5, { ...login, totp: '' }, null, null, async () => true, null, true);
   assert.equal(sess.size, 0, 'switch off, or no TOTP: nothing armed');
+  // 0.22.0: the sign-in-after-fill flag reaches bwliteFill only when asked for, and never for a re-prompt login
+  const goes = async (item, submit) => {
+    calls.length = 0;
+    await fillTab(5, item, null, null, async () => true, null, false, submit);
+    return calls.find((c) => c.args?.length === 6)?.args[5];
+  };
+  assert.equal(await goes(login, true), true, 'asked: the page may sign in');
+  assert.equal(await goes(login), false, 'by default: fill only');
+  assert.equal(await goes({ ...login, reprompt: 1 }, true), false, 'never for a login that asks for the master password');
 }
 if (oldChrome) globalThis.chrome = oldChrome;
 else delete globalThis.chrome;
@@ -972,6 +981,18 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   assert.match((await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21))).code, /^\d{6}$/, 'a fill copies the one-time code');
   await localStore.set({ copyTotp: false });
   assert.equal((await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21))).code, null, 'unless that is turned off');
+  { // 0.22.0: sign in after a fill from the in-page menu, unless off or the site is listed (inpage.js decides the form)
+    const fill = async (sender = at(21)) => (await sendRuntime({ bwliteFillKey: 'm:l1' }, sender))?.submit;
+    assert.equal(await fill(), true, 'a menu fill signs in by default');
+    await localStore.set({ noSignInSites: ['menu.example'] });
+    assert.equal(await fill(), false, 'not on a site listed under "no automatic sign-in"');
+    await localStore.set({ noSignInSites: ['other.example'] });
+    assert.equal(await fill(), true, 'another site listed changes nothing here');
+    await localStore.remove('noSignInSites');
+    await localStore.set({ signInAfterFill: false });
+    assert.equal(await fill(), false, 'switch off: fill only');
+    await localStore.remove('signInAfterFill');
+  }
   await localStore.remove(['badgeCount', 'contextMenu', 'copyTotp']);
   await new Promise((r) => setTimeout(r, 320));
   assert.ok(menuItems.length > 0, 'right-click menu back on');
@@ -1875,7 +1896,7 @@ for (const pw of ['wrong', 'right']) {
   // Settings: clearing off means no clear request
   up.api.settingsView();
   const boxes = (node) => (node?.tagName === 'INPUT' && node.type === 'checkbox' ? [node] : []).concat(...(node?.children || []).map(boxes));
-  const clearBox = boxes(up.app)[10]; // after Autofill (5, with the one-time code on the next page), the two save offers, passkey autofill, copying the code on fill and the password after a username
+  const clearBox = boxes(up.app)[11]; // after Autofill (6, with the one-time code on the next page and signing in after a fill), the two save offers, passkey autofill, copying the code on fill and the password after a username
   clearBox.checked = false;
   await clearBox.listeners.change();
   assert.equal((await up.local.get('clearClipboard')).clearClipboard, false);

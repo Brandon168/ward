@@ -59,7 +59,36 @@ if (!globalThis.bwliteFill) {
 
   let filling = false; // the fill focuses the fields; that must not reopen the menu under them
   // site: a card background.js trusts; the focused one naming it, else the newest
-  globalThis.bwliteFill = (username, password, code, site) => {
+  // Ward: sign in after a fill the user picked (submit: from background.js or the popup). Only a plain sign-in form: one
+  // password field, no other required field empty; clicks its submit button (or a nearby "Sign in"/"Next" when formless).
+  const SIGN_IN = /^\W*(log ?in|log ?on|sign ?in|sign ?on|continue|next|submit|verify|go|anmelden|weiter|connexion|se connecter|suivant|entrar|iniciar sesi[oó]n|siguiente|accedi|avanti)\W*$/i;
+  const shown = (b) => b && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden';
+  const NOT_SIGN_IN = /sign ?up|register|create|join|forgot|reset/i;
+  const label = (b) => (b.value && b.tagName === 'INPUT' ? b.value : b.textContent || b.getAttribute?.('aria-label') || '').trim();
+  const submitter = (form, field) => {
+    if (form) {
+      const own = [...form.elements].filter((e) => (e.type === 'submit' || e.type === 'image') && shown(e));
+      const b = own.find((x) => SIGN_IN.test(label(x))) || (own.length === 1 ? own[0] : null);
+      return b && !NOT_SIGN_IN.test(label(b)) ? b : null;
+    }
+    for (let el = field.getRootNode?.()?.host || field, n = 0; (el = el.parentElement || el.getRootNode?.()?.host) && n++ < 8;) {
+      const hit = [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b)));
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const signIn = (fields, values, tries = 0) => {
+    const [field] = fields, form = deepClosest(field, 'form');
+    if (fields.some((f, i) => !f.isConnected || f.value !== values[i])) return; // the page cleared or changed them: stop
+    const scope = form ? [...form.elements] : deepInputs(document);
+    if (scope.filter((i) => i.type === 'password' && visible(i)).length > 1) return; // sign-up or password change
+    const empty = (i) => (i.type === 'checkbox' || i.type === 'radio' ? !i.checked : !i.value);
+    if (scope.some((i) => !fields.includes(i) && (i.required || i.getAttribute?.('aria-required') === 'true') && i.type !== 'hidden' && visible(i) && empty(i))) return;
+    const b = submitter(form, field);
+    if (b) b.click();
+    else if (tries < 4) setTimeout(() => signIn(fields, values, tries + 1), 250); // a button the page enables once it saw the input
+  };
+  globalThis.bwliteFill = (username, password, code, site, submit) => {
     const card = site && [deepClosest(deepActive(), '[data-ward-site]'), ...[...document.querySelectorAll('[data-ward-site]')].reverse()]
       .find((c) => c?.dataset.wardSite === site);
     if (site && !card) return false;
@@ -78,6 +107,12 @@ if (!globalThis.bwliteFill) {
     if (pw && password) set(pw, password);
     if (otp && code) set(otp, code);
     if (code) navigator.clipboard.writeText(code).catch(() => {});
+    if (submit === true && filled) {
+      const step = pw ? (password && [user && username ? user : null, pw]) : user && username && loginFields(false, card).user === user && [user];
+      const fields = step && step.filter(Boolean);
+      const values = fields && fields.map((f) => f.value); // as the page left them after its own input handlers
+      if (fields) setTimeout(() => signIn(fields, values), 100);
+    }
     return filled;
   };
 

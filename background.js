@@ -24,7 +24,7 @@ async function vault() {
 async function build() {
   const version = stateVersion;
   const stored = await local.get(['accounts', 'used', 'neverSave', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch',
-    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext', 'cardApps', 'fillTotpNext']);
+    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext', 'cardApps', 'fillTotpNext', 'signInAfterFill', 'noSignInSites']);
   const seen = new Set();
   const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
@@ -115,9 +115,10 @@ async function build() {
   const menuLogins = stored.menuLogins !== false, menuForms = stored.menuForms !== false, badgeCount = stored.badgeCount !== false;
   const contextMenu = stored.contextMenu !== false, copyTotp = stored.copyTotp !== false, pasteNext = stored.pasteNext !== false, blockedSites = bw.blockedSites(stored.blockedSites);
   const fillTotpNext = stored.fillTotpNext !== false; // the one-time code filled on the site's two-step page (otp.js)
+  const signInAfterFill = stored.signInAfterFill !== false, noSignInSites = bw.blockedSites(stored.noSignInSites); // submit after a fill
   bw.setDefaultMatch(stored.defaultMatch); // match type for URLs without their own (Settings > Matching)
   return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp, pasteNext,
-    fillTotpNext, blockedSites, cardApps: bw.cardApps(stored.cardApps), items, open, equiv, rank });
+    fillTotpNext, signInAfterFill, noSignInSites, blockedSites, cardApps: bw.cardApps(stored.cardApps), items, open, equiv, rank });
 }
 // A trusted app's sign-in card (bw.cardApps): the URL the in-page menu matches its site as, or null. Only the top frame,
 // and its origin as Chrome reports it (sender.origin), never as the page says; the site the page names is all it adds.
@@ -265,7 +266,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (!item) return v.open < v.accounts.length ? openUnlock({ tab }) : chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   if (version !== stateVersion) return;
   const code = await fillCode(v, item);
-  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url)) && version === stateVersion) {
+  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), signInAt(v, tab.url)) && version === stateVersion) {
     await markUsed(item, version);
     if (code) scheduleClipboardClear(); // the page put the one-time code on the clipboard
   }
@@ -420,7 +421,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   }
   if (what === 'fill') {
     const code = await fillCode(v, item);
-    if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url)) && version === stateVersion) {
+    if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), signInAt(v, tab.url)) && version === stateVersion) {
       await markUsed(item, version);
       if (code) scheduleClipboardClear();
     }
@@ -807,11 +808,13 @@ async function fillFromMenu(k, sender, site) {
   const afterCode = await session.get(`${item.a}:key`);
   if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
   if (!card && item.totp && otpNextAt(v, sender.tab.url, sender.url)) armOtp(sender.tab.id, item, v.equiv.get(item.a)).catch(() => {}); // the page fills next
-  return { username: item.username, password: item.password, code, ...(card && { site }) };
+  return { username: item.username, password: item.password, code, submit: signInAt(v, sender.tab.url, sender.url), ...(card && { site }) };
 }
 
 // --- the one-time code on the next page (Ward): see armOtp in autofill.js and otp.js --------------------------
 const otpNextAt = (v, ...urls) => v.fillTotpNext && !blockedAt(v, ...urls);
+// Sign in after a fill the user picked (Settings > Autofill), unless the page or the frame is on a "not here" site.
+const signInAt = (v, ...urls) => v.signInAfterFill && !urls.some((u) => u && bw.siteBlocked(v.noSignInSites, u));
 // The fill's record for this tab, its login (still this frame's site, still with a TOTP) and the vault state, or null.
 async function otpFor(tabId, url, tabUrl) {
   const key = `otpNext:${tabId}`, { [key]: r } = await session.get(key);

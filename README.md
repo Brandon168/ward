@@ -90,6 +90,9 @@ locks on that reload (0.15.1).
   Copy number, security code, expiry, name on card).
 - Two-step pages: after Ward fills a login with a TOTP, the site's code page (same tab and site, within 2 minutes) gets
   the current one-time code filled in, single field or one box per digit (setting, Autofill).
+- Sign in after filling: a fill you pick presses the form's sign-in (or a two-step page's Next) button; never on page
+  load, for re-prompt logins, sign-up forms or forms with other required fields empty (setting, Autofill, with a
+  per-site off list).
 - Turning on two-step sign-in at a site: Scan (beside a login's TOTP field) or right-click > the login > Scan QR code
   for one-time code reads the site's setup QR code off the page, on the device, into the login; or paste the secret or
   its `otpauth://` link. Ward also notices the setup QR code by itself when you click into the site's "enter the code"

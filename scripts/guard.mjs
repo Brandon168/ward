@@ -72,7 +72,11 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // pageScriptsBytes 36,000 -> 36,500, first-party 362,000 -> 369,000 (2026-12-10): spotting a two-step setup QR code on the
 // page (0.21.0): inpage.js asks once after a real focus in a one-time code field (~490 bytes); qrspot.js (~2.6 KB, with the offer in background.js ~3.4 KB) and
 // jsQR are injected by background.js only then, and only on a site Ward holds a login for.
-const BUDGET = { pageScriptsBytes: 36_500, firstPartyJsBytes: 369_000 };
+// pageScriptsBytes 36,500 -> 39,500, first-party 369,000 -> 374,000 (2026-12-10): sign in after a fill (0.22.0): the
+// submit rules in inpage.js's bwliteFill (one password field, no empty required field, the form's submit button or a
+// nearby "Sign in"/"Next" when formless; ~2.6 KB per page, only run on a fill), the flag through autofill.js,
+// background.js and menu.js, the Settings switch and per-site off list in popup.js.
+const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 374_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

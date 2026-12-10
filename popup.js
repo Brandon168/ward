@@ -180,7 +180,7 @@ async function start() {
   await markToolbar();
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
-      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'fillTotpNext', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'fillTotpNext', 'signInAfterFill', 'noSignInSites', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
   if (typeof s.updateReady === 'string' && s.updateReady !== chrome.runtime.getManifest().version) updateReady = s.updateReady;
@@ -893,7 +893,8 @@ async function fill(item, confirmed) {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
-  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin, st.fillTotpNext !== false).catch((e) => status(e.message));
+  const submit = st.signInAfterFill !== false && !item.reprompt && !bw.siteBlocked(bw.blockedSites(st.noSignInSites), pageUrl || ''); // never a re-prompt login
+  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin, st.fillTotpNext !== false, submit).catch((e) => status(e.message));
   if (!ok) return ok === false && status('No login form for this login on the page');
   if (!await guard()) return status('Vault locked before filling finished');
   await markUsed(item); // before the clipboard, which can throw and leave the fill unrecorded
@@ -1295,6 +1296,7 @@ function settingsView() {
   };
   const neverList = siteList('neverSave', (site) => `Offer to save on ${site} again`);
   const blockedList = siteList('blockedSites', (site) => `Show Ward's menu and save offers on ${site} again`);
+  const noSignInList = siteList('noSignInSites', (site) => `Sign in automatically after filling on ${site} again`);
   // Sign-in cards: apps whose cards may name the site they are for (bw.cardApps). Typed in here only, never offered for the page.
   const appList = siteList('cardApps', (o) => `Stop matching sign-in cards on ${o} to the site they name`);
   const appInput = h('input', { placeholder: 'App address, e.g. app.example.com', ariaLabel: 'App address' }), appErr = h('p', { className: 'err' });
@@ -1319,6 +1321,16 @@ function settingsView() {
       blockHere.remove();
     },
   }, `Block ${host}`);
+  // the per-site off switch for signing in after a fill, for the page the popup was opened on
+  const noSignInHere = !!host && bw.blockedSites([host]).length > 0 && !bw.siteBlocked(bw.blockedSites(st.noSignInSites), pageUrl) && h('button', {
+    className: 'link', title: `Fill only on ${host}; you press its sign-in button yourself`,
+    onclick: async () => {
+      st.noSignInSites = [...new Set(bw.blockedSites(st.noSignInSites).concat(host))];
+      await local.set({ noSignInSites: st.noSignInSites });
+      noSignInList.draw();
+      noSignInHere.remove();
+    },
+  }, `Don't sign in automatically on ${host}`);
   const neverLock = h('input', {
     type: 'checkbox', checked: !!st.neverLock,
     onchange: async () => {
@@ -1377,6 +1389,9 @@ function settingsView() {
     toggle('badgeCount', 'Show the number of logins on the toolbar icon', 'How many saved logins match the page, on Ward\'s icon'),
     toggle('contextMenu', 'Show Ward in the right-click menu', 'Fill and copy from the right-click menu in a field'),
     toggle('fillTotpNext', 'Fill the one-time code on the next page', 'After Ward fills a login with a TOTP secret, the site\'s two-step page (same tab, same site, within 2 minutes) gets the current code in its code field. Not on blocked sites.'),
+    toggle('signInAfterFill', 'Sign in automatically after filling', 'After you fill a login from Ward (its menu, the toolbar icon, the shortcut or the right-click menu), Ward presses the form\'s sign-in button; on a two-step page, the username step\'s Next. Never on page load, never for a login that asks for the master password, never on a sign-up form or one with other required fields still empty.'),
+    h('p', { className: 'muted' }, 'Fill only, no automatic sign-in, on these sites:'),
+    noSignInList, noSignInHere,
     h('p', { className: 'muted' }, 'Blocked sites: no in-page menu, save offers or passkey prompts. The toolbar icon still fills.'),
     blockedList, blockHere,
     h('p', { className: 'muted', title: 'Such an app marks a sign-in form with the site it is for (data-ward-site). On any other page that mark is ignored, so a page can\'t claim to be your bank.' },

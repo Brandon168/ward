@@ -75,7 +75,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     closeMenu();
     if (message) return ask(message);
     const c = await ask({ bwliteFillKey: fillKey, site: menuSite });
-    if (c) bwliteFill(c.username, c.password, c.code, c.site);
+    if (c) bwliteFill(c.username, c.password, c.code, c.site, c.submit === true);
   });
   function showMenu(field, logins) {
     const r = field.getBoundingClientRect();

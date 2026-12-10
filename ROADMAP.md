@@ -141,6 +141,14 @@
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
 
+- Sign in after filling (0.22.0): after a fill you pick (in-page menu, toolbar Fill, shortcut, right-click menu), Ward
+  presses the form's sign-in button; on the username step of a two-step page, its Next (the password step signs in
+  when you pick the login again there). Only a plain sign-in form: one password field (not sign-up or change password),
+  no other required field left empty, values the page didn't clear, and a submit button in the form (or a "Sign in" /
+  "Next" button near the fields on a formless page); a form without one is left alone rather than submitted blind.
+  Never on page load, never for a login that asks for the master password. Settings > Autofill "Sign in automatically
+  after filling" (on by default, as 1Password ships it) with a per-site off list and a "Don't sign in automatically on
+  <site>" button for the current page. `scripts/e2e-signin.mjs` checks the form rules in Chromium.
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
    platform ("Windows Hello" on Windows). Try Windows Hello

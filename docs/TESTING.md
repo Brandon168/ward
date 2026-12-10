@@ -201,6 +201,12 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     running code. No bar when the login already holds that code, on a site with no login, with Saving offers off, or
     for a QR code that isn't a TOTP setup. Automated: `node test.mjs` (background hand-off, the #qr= form) and
     `xvfb-run -a node scripts/e2e-qr.mjs` (qrspot.js reads an image, an SVG and a small canvas in Chromium).
+31. **Sign in after filling (0.22.0)**: on a site's sign-in page, pick a login from Ward's menu: the fields fill and the
+    page signs in. Same from the toolbar's Fill and the shortcut. On a two-step page (username first), picking the login
+    fills the username and presses Next; pick it again on the password step to sign in. A sign-up form, a form with a
+    captcha or another required field empty, and a login that asks for the master password only fill. Settings >
+    Autofill: "Don't sign in automatically on <site>" (or the switch off) makes fills on that site fill only; removing
+    the site from the list brings it back. Automated: `node scripts/e2e-signin.mjs` (the form rules).
 
 ### Automated two-step checks
 
