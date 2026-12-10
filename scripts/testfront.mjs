@@ -8,7 +8,7 @@ import { createServer as https } from 'node:https';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as bw from '../bw.js';
@@ -113,6 +113,7 @@ const SHADOW = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow s
 </script></body></html>`;
 
 export async function startFront({ upstream = 'http://localhost:8099', port = 8443 } = {}) {
+  mkdirSync(join(homedir(), '.cache'), { recursive: true }); // a fresh machine (CI runner) has none
   const work = mkdtempSync(join(homedir(), '.cache', 'ward-front-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=vault.test',
     '-addext', 'subjectAltName=DNS:vault.test,DNS:login.test', '-keyout', join(work, 'key.pem'), '-out', join(work, 'cert.pem')], { stdio: 'ignore' });

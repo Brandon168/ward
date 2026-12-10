@@ -3,6 +3,7 @@
 //
 //   node scripts/guard.mjs           check the working tree against scripts/guard-lock.json
 //   node scripts/guard.mjs --update  rewrite the lock from the working tree (review the lock diff!)
+//   node scripts/guard.mjs --commits A..B  also check each commit in A..B for a budget raise mixed with code (CI: the push)
 //
 // The lock pins everything that widens what Ward can reach or run: manifest permissions and content scripts,
 // every network API call site, every URL literal, dynamic-code sinks, the shipped file list and vendored file
@@ -11,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const root = new URL('..', import.meta.url).pathname;
 const LOCK = join(root, 'scripts/guard-lock.json');
@@ -151,6 +153,29 @@ const pageBytes = PAGE_SCRIPTS.reduce((s, f) => s + statSync(join(root, f)).size
 const jsBytes = firstPartyJs.reduce((s, f) => s + statSync(join(root, f)).size, 0);
 if (pageBytes > BUDGET.pageScriptsBytes) problems.push(`per-page scripts are ${pageBytes} bytes, budget ${BUDGET.pageScriptsBytes}`);
 if (jsBytes > BUDGET.firstPartyJsBytes) problems.push(`first-party JS is ${jsBytes} bytes, budget ${BUDGET.firstPartyJsBytes}`);
+
+// A size-budget raise is its own commit, with its reason in the log above BUDGET, never inside a change to shipped code:
+// a feature that needs more bytes stops here, so the cost is seen and argued for (2026-12-10: page scripts went 34.5 ->
+// 40.5 KB in one day, each feature raising the budget by what it needed). Checked for uncommitted changes against HEAD,
+// for HEAD itself, and with --commits for every commit of a push (CI).
+const git = (...a) => { try { return execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
+const lines = (s) => (s || '').split('\n').filter(Boolean);
+const budgetOf = (src) => src?.match(/const BUDGET = \{ pageScriptsBytes: ([\d_]+), firstPartyJsBytes: ([\d_]+) \}/)?.slice(1).map((n) => +n.replace(/_/g, ''));
+const shippedPath = (f) => SHIPPED.some((s) => f === s || f.startsWith(`${s}/`)) && !NOT_SHIPPED.has(f);
+const raisedWithCode = (before, after, changed, what) => {
+  const a = budgetOf(before), b = budgetOf(after), code = changed.filter(shippedPath);
+  if (a && b && (b[0] > a[0] || b[1] > a[1]) && code.length) problems.push(`${what} raises a size budget and changes shipped code (${
+    code.slice(0, 4).join(', ')}${code.length > 4 ? ', …' : ''}): commit the budget raise on its own, its reason in the log above BUDGET`);
+};
+const range = process.argv.includes('--commits') ? process.argv[process.argv.indexOf('--commits') + 1] : null;
+const listed = range ? lines(git('rev-list', range)) : [], commits = listed.length ? listed : lines(git('rev-parse', 'HEAD'));
+for (const c of commits) {
+  if (!git('rev-parse', '--verify', '-q', `${c}^`)) continue; // the first commit, or a shallow clone
+  raisedWithCode(git('show', `${c}^:scripts/guard.mjs`), git('show', `${c}:scripts/guard.mjs`),
+    lines(git('diff-tree', '--no-commit-id', '--name-only', '-r', c)), `commit ${c.slice(0, 7)}`);
+}
+if (git('rev-parse', '--verify', '-q', 'HEAD')) raisedWithCode(git('show', 'HEAD:scripts/guard.mjs'), read('scripts/guard.mjs'),
+  [...lines(git('diff', '--name-only', 'HEAD')), ...lines(git('ls-files', '--others', '--exclude-standard'))], 'the working tree');
 
 if (update) {
   writeFileSync(LOCK, JSON.stringify(now, null, 2) + '\n');

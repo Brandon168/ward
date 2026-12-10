@@ -35,7 +35,7 @@ export async function launch({ chromium = process.env.CHROMIUM || '/usr/bin/chro
   proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; !existsSync(portFile) || readFileSync(portFile, 'utf8').split('\n').length < 2; i++) {
-    if (i > 200 || proc.exitCode !== null) throw new Error(`Chromium did not start: ${stderr}`);
+    if (i > 600 || proc.exitCode !== null) throw new Error(`Chromium did not start: ${stderr}`); // 30 s: a cold CI runner is slow the first time
     await sleep(50);
   }
   const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n');

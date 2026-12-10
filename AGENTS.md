@@ -19,6 +19,7 @@ findings privately). Start with README.md, ROADMAP.md, docs/security-review.md a
 ```sh
 node test.mjs                 # offline checks
 node scripts/guard.mjs        # security guard rails (permissions, size budgets); update scripts/guard-lock.json deliberately
+node scripts/perf-gate.mjs    # the speed gate CI runs: this tree against HEAD^ (needs Vaultwarden on :8099 and Chromium)
 node test.mjs --integration   # against a throwaway Vaultwarden on 127.0.0.1:8099 (container `ward-vw`, see README)
 MAILPIT=http://localhost:8025 node test.mjs --integration   # adds email two-step (Vaultwarden mailing to Mailpit, docs/TESTING.md)
 node scripts/e2e-twostep.mjs  # security key two-step through the real popup in Chromium; run after touching that flow
@@ -30,14 +31,21 @@ xvfb-run -a node scripts/e2e-qr.mjs       # Scan for one-time codes: a real tab 
 xvfb-run -a node scripts/e2e-windows.mjs  # windows opened for a page (save, passkey, Touch ID) show their buttons; run after touching their views or sizes
 ```
 
-CI (.github/workflows/ci.yml) runs all three plus `./pack.sh` in one job on every push, except pushes that only change
-Markdown or docs/.
+CI (.github/workflows/ci.yml) runs the guard, the tests and `./pack.sh` in one job, and the speed gate
+(`scripts/perf-gate.mjs`) in a second job beside it, on every push except pushes that only change Markdown or docs/.
 
 ## Speed
 
 Ward must feel instant. Changes to the popup's start, the list, matching in `bw.js`, or the service worker's menu path
 are measured with `node scripts/perf.mjs` before and after (docs/performance.md has the method and budgets). Prefer
 work done once (at sync, per view) over work per keystroke or per item, and build UI only when it shows.
+
+- **The speed gate fails CI** when a commit makes a timing clearly worse than the commit before it (over 25% and over
+  3 ms), drops a frame or shifts layout, or crosses a hard ceiling (`scripts/perf-thresholds.json`). When it trips,
+  fix the cost first. If the cost is accepted, the commit says why and updates the thresholds in the same commit.
+- **Size budgets don't ratchet**: `scripts/guard.mjs` fails when one commit both raises `pageScriptsBytes` or
+  `firstPartyJsBytes` and changes shipped code. Shrink the change first; a raise that is really needed is its own
+  commit (only `scripts/guard.mjs`, its reason in the log above `BUDGET`), made before the feature commit.
 
 ## UI work
 

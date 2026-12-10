@@ -95,3 +95,47 @@ Run `scripts/perf.mjs` before and after a change to the popup's start, the list,
 worker's menu path. On the reference VM: a search keystroke stays under 8 ms of work, the warm in-page menu under
 20 ms, and the popup's first paint doesn't move by more than a few ms. Smoothness: no dropped frames while a view or the menu
 animates in, no long animation frames and CLS 0 while the popup opens. A regression needs a reason in the commit.
+
+## The speed gate (CI)
+
+Every push that changes code runs `scripts/perf-gate.mjs` in its own CI job (`perf`, about 4 minutes, beside the tests).
+It makes one 500-item vault, then runs `scripts/perf.mjs` (5 runs) on the pushed commit and on the build before the push, in
+alternating rounds on the same runner, loading both builds with the pushed commit's harness. It judges the median over
+rounds against `scripts/perf-thresholds.json`:
+
+- **Against the previous build**: a timing (popup click, list, first paint, script, layout; search work per keystroke;
+  in-page menu awake, asleep, Fill; unlock) fails when it is worse by more than 25% **and** by more than 3 ms. Both, so
+  a 1 ms metric can't fail on noise and a 300 ms one can't hide a real 60 ms loss.
+- **Must be 0**: dropped frames while a popup view and the in-page menu animate in, long animation frames and layout
+  shift while the popup opens. Layout shift on a view change stays at or under 0.1.
+- **Hard ceilings**, against slow drift that no single commit shows: about 2× what CI runners measure today (search
+  work 8 ms, warm menu 20 ms, first paint 120 ms, list 100 ms, asleep menu 75 ms, Fill 12 ms, unlock 210 ms, click
+  650 ms).
+
+Over a threshold, it runs one more round on each side and judges again on all rounds, so one noisy round can't fail
+a push. The job summary shows the table; `gate.json` (artifact) has every round. 2,000-item runs stay manual
+(`node scripts/perf.mjs`).
+
+When the gate trips, fix the cost first. If it is accepted (a feature worth the milliseconds), the commit says why and
+updates `scripts/perf-thresholds.json` in the same commit.
+
+Proof, 2026-12-10: current main passed (run 48672281213); the same code with a 5 ms busy loop added to each search
+keystroke failed on all three search metrics (+88–275%, two over the 8 ms ceiling) after the re-run, and on nothing else
+(run 48672285694).
+
+0.23.0 (`58b7208`) on GitHub's ubuntu-latest runners, 500 items, medians over 2–3 rounds of 5 runs, four jobs (0.20.0 to
+0.22.0 were never timed on their own; this covers them):
+
+| | ms |
+|---|---|
+| Popup: click to first paint (mostly the browser's) | 318–331 |
+| Popup: list in the page / first paint | 48.7–52.8 / 60–66 |
+| Search: work per keystroke, "bank" / "user0042" / "zzz" | 4.35–4.7 / 4.5–4.85 / 1.4–1.6 |
+| In-page menu, awake / asleep | 8.7–9.5 / 35.7–36.5 |
+| Fill from the menu | 5.4–5.7 |
+| Unlock (600,000 PBKDF2 iterations) | 104–105 |
+| Dropped frames, long frames, layout shift on open and on a view change | 0 |
+
+Size budgets: `scripts/guard.mjs` also fails a commit that both raises `pageScriptsBytes`/`firstPartyJsBytes` and
+changes shipped code (checked for uncommitted changes, for HEAD, and in CI for every commit of a push), so a feature
+can't quietly raise the budget it needs. A needed raise is its own commit, with its reason in the log above `BUDGET`.

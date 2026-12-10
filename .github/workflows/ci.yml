@@ -44,11 +44,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the guard checks every pushed commit for a size-budget raise mixed with code
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - name: Guard rails (permissions, network call sites, dynamic code, vendor hashes, size budgets)
-        run: node scripts/guard.mjs
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then node scripts/guard.mjs --commits "$BEFORE..$SHA"
+          else node scripts/guard.mjs; fi
       - name: Vendored argon2 is byte-identical to hash-wasm 4.12.0 on npm
         run: |
           curl -sSfL -o /tmp/hw.tgz https://registry.npmjs.org/hash-wasm/-/hash-wasm-4.12.0.tgz
@@ -75,3 +82,50 @@ jobs:
         with:
           name: dist
           path: dist/*.zip
+
+  # The speed gate (docs/performance.md): scripts/perf.mjs on this commit and the previous one, alternating rounds on this
+  # runner; fails on a clear regression, a dropped frame or layout shift, or a hard ceiling (scripts/perf-thresholds.json).
+  # Its own job, so it runs beside the tests instead of after them.
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      vaultwarden:
+        image: vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f
+        ports: ['8099:80']
+        env:
+          I_REALLY_WANT_VOLATILE_STORAGE: 'true'
+          LOGIN_RATELIMIT_MAX_BURST: '1000'
+          LOGIN_RATELIMIT_SECONDS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Find Chromium (branded Chrome no longer loads unpacked extensions)
+        run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's sandbox needs
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          for c in /usr/local/share/chromium/chrome-linux/chrome "$(command -v chromium)" "$(command -v chromium-browser)"; do
+            if [ -x "$c" ]; then echo "CHROMIUM=$c" >> "$GITHUB_ENV"; "$c" --version
+              timeout 60 "$c" --headless=new --dump-dom about:blank >/dev/null 2>&1 || true # warm its files: the first start is slow
+              exit 0; fi
+          done
+          echo "no Chromium on this runner" >&2; exit 1
+      - name: Wait for Vaultwarden
+        run: timeout 60 sh -c 'until curl -sf localhost:8099/alive; do sleep 1; done'
+      - name: Speed gate against the previous build (the commit before this push; else HEAD^)
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then node scripts/perf-gate.mjs --base "$BEFORE" --json gate.json
+          else node scripts/perf-gate.mjs --json gate.json; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-gate
+          path: gate.json

@@ -5,6 +5,8 @@
 // animate in. Headless Chromium against a throwaway Vaultwarden through
 // scripts/testfront.mjs (a throwaway Vaultwarden on :8099, see docs/performance.md). Results: bench/perf-<n>.json.
 //   node scripts/perf.mjs [--items 2000] [--runs 7] [--profile]   (--profile: top functions while the popup opens)
+// For scripts/perf-gate.mjs (CI): --make-vault prints the email of a new vault and stops; --email uses that vault instead
+// of making one; --ext loads the extension from another tree (the previous build) with this harness; --out the JSON file.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +18,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const ITEMS = +arg('items', 2000), RUNS = +arg('runs', 7), PROFILE = process.argv.includes('--profile');
 const UPSTREAM = arg('server', 'http://localhost:8099'), PASSWORD = 'correct horse battery staple 42';
+const EXT = arg('ext', null), EMAIL = arg('email', null), OUT = arg('out', null);
 const med = (xs) => { const s = [...xs].sort((a, b) => a - b); return Math.round(s[s.length >> 1] * 10) / 10; };
 const log = (...a) => console.error(...a);
 // In a page: the buffered entries of one PerformanceObserver type (layout-shift, long-animation-frame)
@@ -61,11 +64,11 @@ new MutationObserver((m, o) => { if (document.querySelectorAll('.item').length >
 
 async function main() {
   const front = await startFront({ upstream: UPSTREAM });
-  const b = await launch({ extensions: [root], args: front.args });
+  const b = await launch({ extensions: [EXT || root], args: front.args });
   const out = { items: ITEMS, runs: RUNS, date: new Date().toISOString() };
   try {
     log(`vault with ${ITEMS} items…`);
-    const email = await makeVault();
+    const email = EMAIL || await makeVault();
     const ext = new URL((await b.waitTarget((t) => t.type === 'service_worker' && t.url.includes('nnejaecbmnadljdpinaljbdpfcoocain'))).url).host;
     const POPUP = `chrome-extension://${ext}/popup.html`;
     const popupPage = (before) => b.newPage(null, { before: async (s) => {
@@ -219,9 +222,13 @@ async function main() {
     await b.close();
     front.close();
   }
-  mkdirSync(join(root, 'bench'), { recursive: true });
-  writeFileSync(join(root, 'bench', `perf-${ITEMS}.json`), JSON.stringify(out, null, 2) + '\n');
+  if (OUT) writeFileSync(OUT, JSON.stringify(out, null, 2) + '\n');
+  else {
+    mkdirSync(join(root, 'bench'), { recursive: true });
+    writeFileSync(join(root, 'bench', `perf-${ITEMS}.json`), JSON.stringify(out, null, 2) + '\n');
+  }
   console.log(JSON.stringify(out, null, 2));
 }
-await main();
+if (process.argv.includes('--make-vault')) console.log(await makeVault());
+else await main();
 process.exit(0);
