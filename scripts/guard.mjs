@@ -76,7 +76,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // submit rules in inpage.js's bwliteFill (one password field, no empty required field, the form's submit button or a
 // nearby "Sign in"/"Next" when formless; ~2.6 KB per page, only run on a fill), the flag through autofill.js,
 // background.js and menu.js, the Settings switch and per-site off list in popup.js.
-const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 374_000 };
+// pageScriptsBytes 39,500 -> 40,500, first-party 374,000 -> 376,500 (2026-12-10): the smoothness pass (0.23.0): open and
+// close motion on the in-page menu, save bar and pill, hover/press states, view-enter motion in the popup (~2 KB).
+const BUDGET = { pageScriptsBytes: 40_500, firstPartyJsBytes: 376_500 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

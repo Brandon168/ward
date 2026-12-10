@@ -121,6 +121,7 @@ try {
   const signedModal = Buffer.concat([b64(modal.signed.auth), nodeCrypto.createHash('sha256').update(b64(modal.signed.data)).digest()]);
   assert.ok(nodeCrypto.verify('sha256', signedModal, { key: Buffer.from(made.result.response.publicKey, 'base64url'), format: 'der', type: 'spki' }, b64(modal.signed.sig)),
     'the site verifies the pill\'s signature');
+  await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
   assert.equal(await pg.eval(`!!document.querySelector('[data-ward-pill]')`), false, 'the pill is gone');
   console.log('abort ends autofill; the modal request shows the pill and one click signs in');
   rows = await openMenu(pg);
@@ -165,6 +166,7 @@ try {
   await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   const esc = (await pg.waitFor(`log.some((x) => x.how === 'modal') && log`, 10000)).find((x) => x.how === 'modal');
   assert.equal(esc.user, 'user-dev', `Esc hands the pill's request to the browser: ${JSON.stringify(esc)}`);
+  await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
   assert.equal(await pg.eval(`!!document.querySelector('[data-ward-pill]')`), false, 'the pill is gone');
   console.log('Esc on the pill hands the request to the browser');
 
@@ -197,6 +199,7 @@ try {
   for (let i = 0; i < annAt; i++) await down();
   await enter();
   await pop.waitFor(`document.getElementById('u').value === 'ann'`, 5000);
+  await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
   assert.deepEqual(await pop.eval(`[document.getElementById('p').value, seen.length, !!document.querySelector('[data-ward-menu]')]`),
     ['pw-ann', 0, false], 'Enter filled the highlighted login; the page saw no arrow or Enter keys; the menu closed');
   rows = await openMenu(pop);
@@ -207,6 +210,7 @@ try {
     'after typing, Enter goes to the page and fills nothing; focus never left the field');
   await down();
   await press('Escape', 'Escape', 27);
+  await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
   assert.equal(await pop.eval(`!!document.querySelector('[data-ward-menu]')`), false, 'Esc closes the menu');
   console.log('keyboard: arrows and Enter fill from the menu; typing and Esc leave the page in charge');
 

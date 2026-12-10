@@ -1925,6 +1925,17 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
   // pill.js (the passkey pill) is injected on its own, so it carries the same copy of the tokens, palette and icons
   const pillJs = await readFile(new URL('./pill.js', import.meta.url), 'utf8');
   assert.equal(pillJs.match(/const THEME = `([\s\S]*?)`;/)[1], theme, 'pill.js THEME matches inpage.js');
+  // motion (0.23.0, SYSTEM.md "Motion"): 100-160 ms, transform and opacity only, none with reduced motion
+  assert.match(theme, /\.box \{ animation: ward-in \.14s[^}]*\}\s*@keyframes ward-in \{ from \{ opacity: 0; transform: [^;]*; \} \}/, 'in-page boxes enter on opacity and transform');
+  assert.match(theme, /prefers-reduced-motion: reduce\) \{ \.box \{ animation: none; \}/, 'in-page motion honours reduced motion');
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \*, ::before, ::after \{ transition: none !important; animation: none !important; \} \}/, 'popup motion honours reduced motion');
+  for (const [, props] of (css + theme).matchAll(/transition: ([^;]+);/g)) {
+    for (const p of props.replace(/\([^)]*\)/g, '').split(',')) assert.match(p.trim(), /^((background-color|border-color|color|filter|box-shadow|transform|opacity) \.\d+s|none( !important)?$)/, `transitions animate paint-only properties: ${p}`);
+  }
+  for (const [file, src] of [['inpage.js', inpage], ['pill.js', pillJs], ['popup.js', popupJs]]) {
+    assert.match(src, /prefers-reduced-motion: reduce/, `${file} skips its motion with reduced motion`);
+    for (const [, kf] of src.matchAll(/\.animate\?*\.?\(\{ ([a-z]+):/g)) assert.ok(['opacity', 'transform'].includes(kf), `${file} animates ${kf}`);
+  }
   assert.deepEqual(JSON.parse(palette(pillJs)), JSON.parse(palette(popupJs)), 'pill.js avatar palette matches popup.js');
   // a page can define any custom tag and read its closed root through ElementInternals.shadowRoot: the host is a plain div
   assert.match(pillJs, /host = document\.createElement\('div'\)/, 'the pill host is a built-in element, never a custom one');

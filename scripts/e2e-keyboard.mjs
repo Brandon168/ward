@@ -28,6 +28,7 @@ assert.equal(await pg.eval(`${u}.value`), '', 'synthetic Enter fills nothing'); 
 await press('ArrowUp', 38); await press('ArrowDown', 40); await press('ArrowDown', 40); await press('ArrowDown', 40);
 await press('Enter', 13, '\r');
 await pg.waitFor(`${u}.value === 'ann@example.com'`, 3000);
+await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
 assert.deepEqual(await pg.eval(`[${p}.value, seen, !!document.querySelector('[data-ward-menu]')]`), ['pw3', [], false]);
 // typing drops the highlight: Enter goes to the page (submit), focus stays
 await open();
@@ -40,6 +41,7 @@ await press('Enter', 13, '\r');
 await pg.waitFor(`${u}.value === 'ann.lee'`, 3000);
 await open();
 await press('Escape', 27);
+await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
 assert.equal(await pg.eval(`!!document.querySelector('[data-ward-menu]')`), false, 'Esc closes');
 // too soon after showing: Enter goes to the page
 await pg.eval(`document.activeElement?.blur(), seen.length = 0, 0`); await pg.clickSel('[name=username]'); await pg.waitFor(`!!document.querySelector('[data-ward-menu]')`, 5000);
@@ -49,6 +51,7 @@ assert.deepEqual(await pg.eval(`[${u}.value, seen]`), ['ann.lee', ['Enter', 'sub
 await sleep(600);
 await pg.eval(`(() => { const d = document.createElement('div'); d.id = 'cover'; d.style.cssText = 'position:fixed;inset:0;z-index:2147483647'; document.documentElement.append(d); seen.length = 0; ${u}.value = ''; })(), 0`); await sleep(300);
 await press('Enter', 13, '\r'); await sleep(200);
+await sleep(150); // a closed menu or pill fades out over 100 ms (0.23.0)
 assert.deepEqual(await pg.eval(`[${u}.value, !!document.querySelector('[data-ward-menu]')]`), ['', false], 'covered: closes, fills nothing');
 console.log('keyboard menu ok');
 process.exit(0);

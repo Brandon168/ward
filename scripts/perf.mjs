@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Ward's speed, measured where it is felt: popup open, each search keystroke, the in-page menu after a click (with
-// the service worker awake and asleep), and unlocking. Headless Chromium against a throwaway Vaultwarden through
+// the service worker awake and asleep), and unlocking. Smoothness too: layout shift (CLS) and long animation frames
+// (> 50 ms) while the popup opens and lists, dropped frames (missed 60 Hz vsyncs) while a popup view and the in-page menu
+// animate in. Headless Chromium against a throwaway Vaultwarden through
 // scripts/testfront.mjs (a throwaway Vaultwarden on :8099, see docs/performance.md). Results: bench/perf-<n>.json.
 //   node scripts/perf.mjs [--items 2000] [--runs 7] [--profile]   (--profile: top functions while the popup opens)
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -16,6 +18,22 @@ const ITEMS = +arg('items', 2000), RUNS = +arg('runs', 7), PROFILE = process.arg
 const UPSTREAM = arg('server', 'http://localhost:8099'), PASSWORD = 'correct horse battery staple 42';
 const med = (xs) => { const s = [...xs].sort((a, b) => a - b); return Math.round(s[s.length >> 1] * 10) / 10; };
 const log = (...a) => console.error(...a);
+// In a page: the buffered entries of one PerformanceObserver type (layout-shift, long-animation-frame)
+const ENTRIES = `(type) => new Promise((res) => { const o = new PerformanceObserver((l) => (o.disconnect(), res(l.getEntries())));
+  o.observe({ type, buffered: true }); setTimeout(() => (o.disconnect(), res([])), 300); })`;
+const JANK = `(async () => { const take = ${ENTRIES}; const ls = await take('layout-shift'), lo = await take('long-animation-frame');
+  const long = lo.filter((e) => e.duration > 50);
+  return { cls: ls.filter((e) => !e.hadRecentInput).reduce((s, e) => s + e.value, 0), longFrames: long.length,
+    worstFrame: Math.max(0, ...lo.map((e) => e.duration)) }; })()`;
+// In a page: run act, then watch frames for ms: dropped = missed vsyncs (a 33 ms gap is one), worst = the longest gap
+const FRAMES = (act, ms = 400) => `(async () => { const t = [], cls = []; let on = true;
+  const o = new PerformanceObserver((l) => cls.push(...l.getEntries())); o.observe({ type: 'layout-shift' });
+  const tick = (ts) => { t.push(ts); if (on) requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  await new Promise((r) => requestAnimationFrame(() => r())); ${act};
+  await new Promise((r) => setTimeout(r, ${ms})); on = false; o.disconnect();
+  const gaps = t.slice(1).map((x, i) => x - t[i]);
+  return { dropped: gaps.reduce((s, g) => s + Math.max(0, Math.round(g / 16.67) - 1), 0), worst: Math.round(Math.max(0, ...gaps) * 10) / 10,
+    cls: cls.reduce((s, e) => s + e.value, 0) }; })()`;
 
 async function makeVault() {
   const email = `perf-${Date.now()}@example.com`;
@@ -91,7 +109,9 @@ async function main() {
       const r = await popup.waitFor(`(() => { const m = performance.getEntriesByName('ward:list')[0], f = performance.getEntriesByName('first-contentful-paint')[0];
         return m && f && { list: m.startTime, fcp: f.startTime, origin: performance.timeOrigin, nodes: document.getElementsByTagName('*').length }; })()`, 30000);
       const m = Object.fromEntries((await popup.send('Performance.getMetrics')).metrics.map((x) => [x.name, x.value]));
-      opens.push({ click: r.origin + r.fcp - result.value, list: r.list, fcp: r.fcp, nodes: r.nodes,
+      await sleep(700); // the list settles (icons, the status line): what shifts by then counts
+      const j = await popup.eval(JANK);
+      opens.push({ cls: j.cls, longFrames: j.longFrames, worstFrame: j.worstFrame, click: r.origin + r.fcp - result.value, list: r.list, fcp: r.fcp, nodes: r.nodes,
         script: m.ScriptDuration * 1000, layout: (m.LayoutDuration + m.RecalcStyleDuration) * 1000, heap: m.JSHeapUsedSize / 1048576 });
       if (i < RUNS - 1) { await b.send('Target.closeTarget', { targetId: t.targetId }); await sleep(300); }
     } catch (e) { // a popup or worker session can vanish mid-round (focus, idle); redo the round
@@ -100,7 +120,8 @@ async function main() {
       i--;
       await sleep(500);
     }
-    out.popup = Object.fromEntries(['click', 'list', 'fcp', 'script', 'layout', 'heap', 'nodes'].map((k) => [k, med(opens.map((o) => o[k]))]));
+    out.popup = Object.fromEntries(['click', 'list', 'fcp', 'script', 'layout', 'heap', 'nodes', 'longFrames', 'worstFrame'].map((k) => [k, med(opens.map((o) => o[k]))]));
+    out.popup.cls = Math.round(Math.max(...opens.map((o) => o.cls)) * 1000) / 1000; // the worst open, not the median
     if (process.env.DEBUG) log('opens done');
     out.popup.siteRows = await popup.eval(`document.querySelector('.group')?.textContent`);
     if (process.env.DEBUG) log('profile done');
@@ -119,6 +140,14 @@ async function main() {
         worstScriptLayout: Math.round(Math.max(...times.map((t) => t[2])) * 10) / 10 };
     }
     out.search = typing;
+    // 2b. a view change animates in (Settings, then back to the list): frames dropped, layout shift
+    const views = [];
+    for (let i = 0; i < RUNS; i++) {
+      views.push(await q.eval(FRAMES(`document.querySelector('[title="Settings"]').click()`)));
+      views.push(await q.eval(FRAMES(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Done')?.click()`)));
+      await q.waitFor(`!!document.getElementById('search')`, 5000);
+    }
+    out.viewMotion = { dropped: med(views.map((v) => v.dropped)), worst: med(views.map((v) => v.worst)), cls: Math.max(...views.map((v) => v.cls)) };
     await b.send('Target.closeTarget', { targetId: q.targetId });
     await site.close();
     if (PROFILE) { // one more open (as a tab) with the profiler, after the real popup is done: a new tab closes it: where the popup's own time goes
@@ -134,7 +163,8 @@ async function main() {
     // 3. in-page menu: a trusted click into the login field until Ward's menu is in the page
     const menuOnce = async (cold) => {
       const pg = await b.newPage(null, { before: (s) => s.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-        addEventListener('pointerdown', () => (window.__down = performance.now()), true);
+        addEventListener('pointerdown', () => { window.__down = performance.now(); const t = [], end = __down + 500;
+          const tick = (ts) => { t.push(ts); if (ts < end) requestAnimationFrame(tick); else window.__frames = t; }; requestAnimationFrame(tick); }, true);
         addEventListener('input', (e) => e.target.id === 'u' && e.target.value && !window.__filled && (window.__filled = performance.now()), true);
         new MutationObserver((m, o) => { if (document.querySelector('[data-ward-menu]')) { window.__menu = performance.now(); o.disconnect(); } })
           .observe(document, { childList: true, subtree: true });` }) });
@@ -152,6 +182,9 @@ async function main() {
       await pg.clickSel('#u');
       await pg.waitFor('window.__menu', 10000);
       const ms = await pg.eval('window.__menu - window.__down');
+      const f = await pg.waitFor(`window.__frames && (() => { const g = __frames.slice(1).map((x, i) => x - __frames[i]);
+        return { dropped: g.reduce((s, x) => s + Math.max(0, Math.round(x / 16.67) - 1), 0), worst: Math.max(0, ...g) }; })()`, 5000);
+      (cold ? coldFrames : warmFrames).push(f);
       if (!cold) { // Fill: click the first login in the menu (after its 400 ms guard) until the field is filled
         await sleep(600);
         const r = await pg.eval(`(() => { const b = document.querySelector('[data-ward-menu]').getBoundingClientRect(); return { x: b.left + 20, y: b.top + 44 }; })()`);
@@ -162,11 +195,13 @@ async function main() {
       await pg.close();
       return ms;
     };
-    const fills = [];
+    const fills = [], warmFrames = [], coldFrames = [];
     const warm = [], cold = [];
     for (let i = 0; i < RUNS; i++) warm.push(await menuOnce(false));
     for (let i = 0; i < Math.min(RUNS, 4); i++) cold.push(await menuOnce(true));
-    out.menu = { warm: med(warm), cold: med(cold), fill: med(fills) };
+    out.menu = { warm: med(warm), cold: med(cold), fill: med(fills),
+      warmDropped: med(warmFrames.map((f) => f.dropped)), warmWorstFrame: med(warmFrames.map((f) => f.worst)),
+      coldDropped: med(coldFrames.map((f) => f.dropped)), coldWorstFrame: med(coldFrames.map((f) => f.worst)) };
     // 4. unlock with the master password (lock first), to the list
     const u = await popupPage();
     await u.goto(POPUP);

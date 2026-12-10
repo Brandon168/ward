@@ -58,8 +58,16 @@ function h(tag, props = {}, ...kids) {
 }
 // Replaces the whole view; skips the false/null left by `condition && element` (the DOM would print them).
 // What the view is made of is a class on <main> (popup.css lays it out by these): a :has() selector would be re-checked on every DOM change in the list, each keystroke.
+// A new view (not the first, so the popup paints at once; not a redraw of the same one) enters in 140 ms: opacity and
+// transform only, so nothing shifts or relayouts; none with reduced motion.
+let viewSig = null;
 const render = (...kids) => {
   const parts = kids.filter((k) => k != null && k !== false && k !== '');
+  const sig = parts[0] ? `${parts[0].tagName}.${parts[0].className} ${parts[0].textContent.slice(0, 24)}` : '';
+  if (viewSig !== null && sig !== viewSig && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    app.animate?.({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 140, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  }
+  viewSig = sig;
   for (const [cls, tag] of [['has-split', 'split'], ['has-gate', 'gate'], ['has-header', 'HEADER']]) app.classList.toggle(cls, parts.some((k) => (tag === 'HEADER' ? k.tagName === tag : k.classList?.contains(tag))));
   app.replaceChildren(...parts);
 };

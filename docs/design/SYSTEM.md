@@ -165,6 +165,22 @@ copies drift ("design tokens in step").
   the keystroke: the pane is rebuilt only when the selected item changes.
 - Feedback goes on the control that caused it (a copied button turns `--ok`), not in toasts.
 
+## Motion
+
+Ward glides rather than snaps, and never waits on motion (0.23.0; `docs/design/motion-0.23.0.png` shows before and after).
+
+- Only `opacity` and `transform` move, so nothing relayouts or shifts. Durations 100-160 ms; easing
+  `cubic-bezier(.2, 0, 0, 1)` for entering, linear for fading out.
+- Enter: the in-page menu, save bar and pill (`.box`, `ward-in` in the shared `THEME`) fade in and lift 4 px over 140 ms;
+  a new popup view (not the first paint, not a redraw of the same view) fades in and rises 4 px over 140 ms (`render()`).
+  The generator panel slides in over 160 ms.
+- Leave: the in-page menu, save bar and pill fade out over 100 ms and take no clicks meanwhile (`fadeOut` in inpage.js).
+- States: background, border, colour, filter and shadow changes ease over 100 ms. Hover is one step up (`--panel` on
+  rows, `--raised` on quiet buttons); press is one step further (`--line` on quiet buttons, `--raised` on rows,
+  `brightness(.94)` on filled buttons); focus is the `:focus-visible` outline below.
+- `prefers-reduced-motion: reduce` turns all of it off. `node scripts/perf.mjs` measures it: layout shift and long
+  animation frames while the popup opens, dropped frames while a view and the menu animate in (docs/performance.md).
+
 ## Copy
 
 - Sentence case. Buttons are short verbs: Save, Update, Sign in, Fill, Not now, Cancel.
@@ -173,7 +189,7 @@ copies drift ("design tokens in step").
 
 ## Accessibility
 
-- Every control is reachable by keyboard and shows `:focus-visible` (2px accent outline).
+- Every control is reachable by keyboard and shows `:focus-visible` (2px accent outline; fields show an accent border).
 - Text keeps readable contrast on both themes; muted text is for secondary information only.
 - Truncated text (`text-overflow: ellipsis`) carries the full value in `title`.
 

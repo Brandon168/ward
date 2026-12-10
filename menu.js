@@ -2,12 +2,12 @@
 // ask, loginFields and fill it uses) only while Settings > Autofill shows the menu, and never on blocked sites.
 if (globalThis.wardPage && !globalThis.wardMenu) {
   globalThis.wardMenu = true;
-  const { ask, loginFields, THEME, filling, deepActive, deepClosest, realTarget, hostHints } = globalThis.wardPage;
+  const { ask, loginFields, THEME, filling, deepActive, deepClosest, realTarget, hostHints, fadeOut } = globalThis.wardPage;
   // --- menu under a login field: logins for this frame's site. A closed shadow root on a plain div (never a custom tag
   // the page could define) keeps the usernames from the page; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
   let menuGuard, menuSite; // the site the field's sign-in card names (data-ward-site); background.js decides
-  const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), menu?.remove(), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
+  const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), fadeOut(menu), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
   // Ward: the menu opens only right after a real pointer press on the field or a Tab/arrow key press, never on a
   // focus the page made with field.focus(), so a page can't pop it open under a decoy.
   let pressedOn = null, pressedPath = null, pressedAt = -1e9, keyedAt = -1e9;
@@ -90,7 +90,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       .box { min-width: ${Math.max(r.width, 240)}px; max-width: 360px; padding: 4px; }
       .head { padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
       button { all: unset; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; padding: 6px; border-radius: 8px; cursor: pointer; }
-      button.on { background: var(--raised); }
+      button.on { background: var(--raised); } button:active { background: var(--line); }
       .av { width: 28px; height: 28px; border-radius: 7px; flex: none; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
       .info { flex: 1; min-width: 0; }
       b, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

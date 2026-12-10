@@ -124,9 +124,20 @@ if (!globalThis.bwliteFill) {
       box-sizing: border-box; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 12px;
       box-shadow: 0 8px 24px #0000004d, 0 1px 3px #00000033; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
     @media (prefers-color-scheme: light) { .box { --bg: #fff; --panel: #f6f7f9; --raised: #eef0f3; --fg: #14171c; --muted: #6b7280;
-      --line: #e3e6ea; --accent: #2f6fec; box-shadow: 0 8px 24px #0f172a1f, 0 1px 3px #0f172a14; } }`;
+      --line: #e3e6ea; --accent: #2f6fec; box-shadow: 0 8px 24px #0f172a1f, 0 1px 3px #0f172a14; } }
+    .box { animation: ward-in .14s cubic-bezier(.2, 0, 0, 1); }
+    @keyframes ward-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+    button { transition: background-color .1s, color .1s, filter .1s; }
+    @media (prefers-reduced-motion: reduce) { .box { animation: none; } button { transition: none; } }`;
+  // Ward: a closed menu or bar fades out (100 ms, opacity only) and takes no clicks meanwhile; at once with reduced motion
+  const fadeOut = (host) => {
+    if (!host) return;
+    host.style.pointerEvents = 'none';
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !host.animate) return host.remove();
+    host.animate({ opacity: [1, 0] }, 100).finished.finally(() => host.remove());
+  };
   // for menu.js, which runs after this file in the same frame and world
-  globalThis.wardPage = { ask, loginFields, THEME, filling: () => filling, deepActive, deepClosest, realTarget, hostHints };
+  globalThis.wardPage = { ask, loginFields, THEME, filling: () => filling, deepActive, deepClosest, realTarget, hostHints, fadeOut };
 
   // --- logins being submitted: background.js offers to save them after the page navigates
   // Ward: only a submit that follows real user input counts, at most one every 2 s, so a page can't script
@@ -175,7 +186,7 @@ if (!globalThis.bwliteFill) {
 
   // --- the save bar, top frame only
   let bar;
-  const removeBar = () => { bar?.remove(); bar = null; };
+  const removeBar = () => { fadeOut(bar); bar = null; };
   const button = (root, text, onclick) => {
     const b = document.createElement('button');
     b.textContent = text;

@@ -140,6 +140,11 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Smoothness pass (0.23.0): the in-page menu, save bar and passkey pill fade and lift in over 140 ms and fade out over
+  100 ms (taking no clicks meanwhile); a new popup view enters over 140 ms (never the first paint, so opening stays
+  instant); hover, press and focus-visible states are consistent and ease over 100 ms; only opacity and transform move;
+  `prefers-reduced-motion` turns it all off. `scripts/perf.mjs` now measures layout shift, long animation frames and
+  dropped frames; before and after: no regressions, zero dropped frames (docs/performance.md, docs/design/motion-0.23.0.png).
 
 - Sign in after filling (0.22.0): after a fill you pick (in-page menu, toolbar Fill, shortcut, right-click menu), Ward
   presses the form's sign-in button; on the username step of a two-step page, its Next (the password step signs in

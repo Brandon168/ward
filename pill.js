@@ -11,7 +11,11 @@ if (!globalThis.wardPill) {
       box-sizing: border-box; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 12px;
       box-shadow: 0 8px 24px #0000004d, 0 1px 3px #00000033; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
     @media (prefers-color-scheme: light) { .box { --bg: #fff; --panel: #f6f7f9; --raised: #eef0f3; --fg: #14171c; --muted: #6b7280;
-      --line: #e3e6ea; --accent: #2f6fec; box-shadow: 0 8px 24px #0f172a1f, 0 1px 3px #0f172a14; } }`;
+      --line: #e3e6ea; --accent: #2f6fec; box-shadow: 0 8px 24px #0f172a1f, 0 1px 3px #0f172a14; } }
+    .box { animation: ward-in .14s cubic-bezier(.2, 0, 0, 1); }
+    @keyframes ward-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+    button { transition: background-color .1s, color .1s, filter .1s; }
+    @media (prefers-reduced-motion: reduce) { .box { animation: none; } button { transition: none; } }`;
   const PALETTE = ['#2f6fec', '#e2553f', '#16a34a', '#9333ea', '#ea8a0c', '#0891b2', '#db2777', '#4b5563']; // popup.js
   const hue = (s) => PALETTE[[...String(s || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length];
   const ICON = { // popup.js ICONS
@@ -40,7 +44,9 @@ if (!globalThis.wardPill) {
     let shownAt = 0, visible = null, rect = '', watch, guard, timer, open = false;
     const close = () => {
       if (!host) return;
-      watch?.disconnect(), guard?.disconnect(), clearTimeout(timer), host.remove();
+      const h = host; // fades out (100 ms, opacity only), taking no clicks; at once with reduced motion
+      watch?.disconnect(), guard?.disconnect(), clearTimeout(timer), (h.style.pointerEvents = 'none');
+      matchMedia('(prefers-reduced-motion: reduce)').matches ? h.remove() : h.animate({ opacity: [1, 0] }, 100).finished.finally(() => h.remove());
       removeEventListener('keydown', onKey, true), removeEventListener('resize', moved);
       host = done = null;
     };
@@ -91,6 +97,7 @@ if (!globalThis.wardPill) {
       .box.more { margin-top: 6px; padding: 4px; width: 300px; max-width: 100%; }
       .row { all: unset; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; padding: 6px; border-radius: 8px; cursor: pointer; }
       .row:hover { background: var(--raised); }
+      .row:active, .quiet:active { background: var(--line); } .primary:active { filter: brightness(.94); }
       .row:focus-visible { outline: 2px solid var(--accent); }
       .row .info { flex: 1; max-width: none; }
       .link { all: unset; display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 7px 8px 3px; border-top: 1px solid var(--line);

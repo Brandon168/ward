@@ -131,6 +131,8 @@ locks on that reload (0.15.1).
   a strength bar. Fill also copies the value and counts as typed, so submitting the form offers to save it.
 - Logins: search, fill (popup, in-page menu under the login field, Cmd+Shift+L), copy, add, edit, delete. The
   in-page menu works from the keyboard: ↓/↑ pick a row, Enter fills, Esc closes, and typing stays in the field
+- Calm motion: menus, bars and views glide in and out in 100–160 ms (opacity and transform only, no layout shift);
+  none at all with the system's Reduce motion setting
 - TOTP codes, passkeys (stored in Bitwarden's format, so the official apps can use them), save/update prompts
 - Passkey pill: when a site asks for a passkey (its "Sign in with passkey" button) and your vault has one for it, a
   small bar appears centred at the top of the page with the login and **Use passkey**: one click signs in, no window.

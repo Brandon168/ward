@@ -32,6 +32,9 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
    - **Keyboard (0.18.0)**: Tab into the username field: the first row is highlighted. ↓/↑ move it, Enter fills it
      (the page doesn't submit), Esc closes the menu. Type a letter: the highlight goes and Enter submits the page as
      usual; ↓ brings it back. The caret stays in the field throughout.
+   - **Motion (0.23.0)**: the menu fades in and lifts slightly, and fades out when closed; rows and buttons darken a
+     little on press. Turn on Reduce motion (macOS: Accessibility > Display): the menu, save bar, pill and popup views
+     appear and go at once.
 4. **Save**: sign in somewhere with a new password → "Ward found a login to save" → Review save.
 5. **Offline**: turn Wi-Fi off, lock (lock button), unlock with the master password, fill. Turn Wi-Fi back on.
 6. **Live sync**: with Ward unlocked, change a password for a login on your phone or in the web vault.

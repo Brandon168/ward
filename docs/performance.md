@@ -3,7 +3,10 @@
 Ward should feel instant. `scripts/perf.mjs` measures the moments a user feels, in headless Chromium against a
 throwaway Vaultwarden with a 2,000-item vault: the real toolbar popup opened over a sign-in page that has a saved
 login, each search keystroke, the in-page menu after a click (with the service worker awake and asleep), Fill from
-that menu, and unlocking.
+that menu, and unlocking. Since 0.23.0 it also measures smoothness: layout shift (CLS, the worst open) and long
+animation frames (> 50 ms) while the popup opens and lists (`popup.cls`, `popup.longFrames`, `popup.worstFrame`), and
+missed 60 Hz frames while a popup view animates in (`viewMotion`: Settings and back) and while the in-page menu appears
+(`menu.warmDropped`, `menu.coldDropped`, with the longest frame gap).
 
 ```sh
 docker run -d --name ward-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true \
@@ -68,8 +71,27 @@ list in the page 77 → 57 ms. Not the detail pane: it already waits for a pause
   guard rails. Not worth it.
 - Splitting the suffix list out of the startup path: it's needed to find this site's logins, which the popup shows first.
 
+0.23.0 (smoothness pass: open/close motion on the menu, save bar and pill, hover/press states, view-enter motion in the
+popup) measured as a change on top of 0.19.0 (before 0.20.0-0.22.0 landed), two alternating rounds each on one throwaway sbx VM (2000 items, 9 runs; medians, round 1 / round
+2). No dropped frames, no long animation frames and no layout shift on popup open in any run, before or after.
+
+| | 0.19.0 | 0.19.0 + this pass |
+|---|---|---|
+| Popup: list in the page | 44.7 / 39.6 ms | 39.2 / 49.0 ms |
+| Popup: first paint | 56 / 56 ms | 52 / 56 ms |
+| Search: work per keystroke, "bank" | 3.8 / 3.5 ms | 3.9 / 3.4 ms |
+| In-page menu, awake / asleep | 8.6 / 7.7, 54.8 / 53.7 ms | 7.4 / 9.0, 58.3 / 56.3 ms |
+| Fill from the menu | 7.5 / 5.9 ms | 6.3 / 5.0 ms |
+| Unlock | 213 / 219 ms | 215 / 221 ms |
+| Dropped frames: view change, menu appearing | 0, 0 | 0, 0 |
+| Layout shift: popup open; view change | 0; 0.077 | 0; 0.0004 |
+
+Every difference flips sign between rounds (run-to-run spread). The 0.077 on a view change is the toolbar popup's width
+change between the split list (680 px) and the centred 560 px column of other views; the 140 ms enter now covers it.
+
 ## Budgets for changes
 
 Run `scripts/perf.mjs` before and after a change to the popup's start, the list, matching (`bw.js`), or the service
 worker's menu path. On the reference VM: a search keystroke stays under 8 ms of work, the warm in-page menu under
-20 ms, and the popup's first paint doesn't move by more than a few ms. A regression needs a reason in the commit.
+20 ms, and the popup's first paint doesn't move by more than a few ms. Smoothness: no dropped frames while a view or the menu
+animates in, no long animation frames and CLS 0 while the popup opens. A regression needs a reason in the commit.
