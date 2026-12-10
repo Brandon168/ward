@@ -766,6 +766,18 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   assert.ok(titles.includes('Menu site — mia'), 'the menu lists this site\'s logins');
   assert.ok(!titles.some((t) => /Guarded|Elsewhere/.test(t)), 're-prompt logins and other sites are not in the menu');
   assert.ok(menuItems.every((m) => m.contexts?.includes('editable')), 'the menu appears on page fields');
+  { // 0.19.0: Scan QR code for one-time code: a hand-off naming the login, the tab and its window, then Ward's #qr= window
+    assert.ok(menuItems.some((m) => m.id === 'ward|qr|m:l1' && m.parentId === 'ward|item|m:l1' && m.title === 'Scan QR code for one-time code…'));
+    const opened = createdWindows.length;
+    await Promise.all(menuClicks.map((fn) => fn({ menuItemId: 'ward|qr|m:l1' }, { id: 21, windowId: 3, url: 'https://menu.example/settings/2fa' })));
+    assert.equal(createdWindows.length, opened + 1, 'one window opens');
+    const key = createdWindows.at(-1).url.match(/^popup\.html#qr=([\w-]+)$/)?.[1];
+    assert.deepEqual(sessionStore.data.get(`qr:${key}`), { a: 'm', id: 'l1', tabId: 21, windowId: 3, url: 'https://menu.example/settings/2fa' });
+    await sessionStore.remove(`qr:${key}`);
+    await Promise.all(menuClicks.map((fn) => fn({ menuItemId: 'ward|qr|m:l1' }, { id: 21, windowId: 3, url: 'https://evil.example/' })));
+    await Promise.all(menuClicks.map((fn) => fn({ menuItemId: 'ward|qr|m:l2' }, { id: 21, windowId: 3, url: 'https://menu.example/' })));
+    assert.equal(createdWindows.length, opened + 1, 'a stale menu on another site, or a re-prompt login, opens nothing');
+  }
   const click = (id, url = 'https://menu.example/login') => Promise.all(menuClicks.map((fn) => fn({ menuItemId: id }, { id: 21, url })));
   await click('ward|pass|m:l1');
   assert.equal(offscreenMessages.at(-1)?.text, 'pw-m', 'Copy password goes through the offscreen document');
@@ -1131,6 +1143,7 @@ function popupElement(tag) {
     addEventListener(type, fn) { this.listeners[type] = fn; if (type === 'click') this.onclick = fn; }
     remove() { this.removed = true; }
     focus() { this.focused = true; }
+    click() { this.onclick?.({}); }
     select() { this.selected = true; }
     setAttribute(name, value) { this[name] = String(value); }
     get firstChild() { return this.children[0]; }
@@ -1193,7 +1206,7 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
-    bw: bwHarness, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, AUTO_LOCK_CHOICES, autoLockMinutes, touch, storeSync, fillFormTab: async () => 0, formFrameAllowed,
+    bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, AUTO_LOCK_CHOICES, autoLockMinutes, touch, storeSync, fillFormTab: async () => 0, formFrameAllowed,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
     crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
@@ -1331,6 +1344,48 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
     await w.api.start();
     assert.equal(w.closed, true, `the item window opens nothing ${why}`);
   }
+
+  // 0.19.0: Scan QR code for one-time code (right-click menu) opens #qr=: the login's edit form, which scans the page's
+  // window at once and puts the setup link in the one-time code field; nothing is saved until Save.
+  const uri = 'otpauth://totp/Example:ann?secret=JBSWY3DPEHPK3PXP&issuer=Example';
+  const findPh = (node, ph) => node?.placeholder === ph ? node : (node?.children || []).reduce((f, c) => f || findPh(c, ph), null);
+  const scans = [];
+  const qrWin = makePopup('#qr=q1', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed,
+    'qr:q1': { ...handoff, tabId: 9, windowId: 4, url: 'https://bank.example/settings/2fa' } } },
+  { qr: { scanTab: async (w) => (scans.push(w), uri) } });
+  await qrWin.api.start();
+  const qrTotp = findPh(qrWin.app, 'Secret or otpauth:// URI');
+  await settle(() => qrTotp?.value === uri);
+  assert.deepEqual(scans, [4], 'the window scans the page\'s browser window once, as it opens');
+  assert.equal(qrTotp.value, uri, 'the setup link lands in the one-time code field');
+  assert.ok(textOf(qrWin.app).includes('Edit login') && findButton(qrWin.app, 'Save'), 'it is the login\'s edit form, saved by hand');
+  assert.equal((await qrWin.session.get('qr:q1'))['qr:q1'], undefined, 'the hand-off is used once');
+  findButton(qrWin.app, 'Cancel').onclick();
+  assert.equal(qrWin.closed, true, 'Cancel closes the window');
+  const qrBad = makePopup('#qr=q2', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed, 'qr:q2': handoff } });
+  await qrBad.api.start();
+  assert.equal(qrBad.closed, true, 'a hand-off without the page\'s tab and window opens nothing');
+  const failing = makePopup('#qr=q3', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed,
+    'qr:q3': { ...handoff, tabId: 9, windowId: 4, url: 'https://bank.example/' } } });
+  await failing.api.start();
+  await settle(() => textOf(failing.app).includes('No QR code found'));
+  assert.ok(textOf(failing.app).includes('No QR code found') && !failing.closed, 'a failed scan says so under the form');
+
+  // The toolbar popup's edit form scans the window of the tab it was opened on.
+  const tbScans = [];
+  const tb = makePopup('', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed } },
+    { tabs: [{ id: 9, windowId: 7, url: 'https://bank.example/login' }], qr: { scanTab: async (w) => (tbScans.push(w), uri) } });
+  await tb.api.start();
+  findTitle(tb.app, /^Open · Bank/).onclick({ stopPropagation() {} });
+  await settle(() => findTitle(tb.app, /^Edit · Bank/));
+  findTitle(tb.app, /^Edit · Bank/).onclick({ stopPropagation() {} });
+  await settle(() => findTitle(tb.app, /setup QR code/));
+  const scanBtn = findTitle(tb.app, /setup QR code on bank\.example/);
+  assert.ok(scanBtn, 'the edit form has Scan, naming the page\'s site');
+  await scanBtn.onclick({});
+  await settle(() => findPh(tb.app, 'Secret or otpauth:// URI')?.value === uri);
+  assert.deepEqual(tbScans, [7], 'Scan captures the browser window the popup was opened on');
+  assert.equal(findPh(tb.app, 'Secret or otpauth:// URI').value, uri);
 }
 
 const staleAccount = popupAccount('stale');
@@ -2065,6 +2120,42 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   assert.match((await prompt({ challenge: 'AQID' }, 'h')).error, /cancelled or timed out/);
   assert.match((await prompt({}, 'h')).error, /no security key challenge/);
   console.log('two-step login (bw.js, security key prompt) ok');
+}
+
+{ // qr.js: the vendored jsQR reads a setup QR code out of a screenshot-sized image; only TOTP setup links are accepted
+  globalThis.jsQR = createRequire(import.meta.url)('./vendor/jsQR.js');
+  const qr = await import('./qr.js');
+  // QR modules (base-36 rows, made once with node-qrcode, level L), drawn 4 px a module with a quiet zone on a busy page
+  const image = (rows, w = 420, h = 300, at = [250, 120], dark = false) => {
+    const n = rows.length, px = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) px.fill(i % 7 === 0 ? 200 : 245, i * 4, i * 4 + 3), (px[i * 4 + 3] = 255);
+    for (let y = -4; y < n + 4; y++) for (let x = -4; x < n + 4; x++) {
+      const on = y >= 0 && x >= 0 && y < n && x < n && BigInt.asUintN(n, BigInt(parseInt(rows[y], 36))) >> BigInt(n - 1 - x) & 1n;
+      for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) {
+        const o = ((at[1] + y * 4 + dy) * w + at[0] + x * 4 + dx) * 4;
+        px.fill(on ? 0 : 255, o, o + 3);
+      }
+    }
+    if (dark) for (let i = 0; i < px.length; i += 4) px.fill(255 - px[i], i, i + 3);
+    return [px, w, h];
+  };
+  const otp = ['3x0w1a7', '20n2729', '2vi68v1', '2vdjk2l', '2vq0llp', '20iqe69', '3xbl6yn', 'du03k', '395ip9y', '1kj1pc1', '2rdxsvx',
+    '3s8bpsp', '3qetpe1', '3kx8nht', '1mvau72', '6b6aq', '11f7fjn', '2jsxwn8', '2kqab87', 'c0rsew', '30a7jj6', 'tnkwjx', '34b1jjl',
+    '1jwwguo', '2td1dyq', 'efket', '3x90wgi', '208nqcb', '2v9ocfn', '2vmtg1q', '2vfp321', '20gqzow', '3xcvghe'];
+  const link = ['jvq7z', 'a59hd', 'ekacd', 'ekw9p', 'el93x', 'a62pt', 'jvfy7', 'w74', 'ixa59', 'dirhe', 'j75dc', 'gwjrg', 'd0n9z',
+    '9qdip', '7pjbq', 'd4tm9', '3xptr', '2lg5', 'juw5z', 'a6dci', 'ej7cq', 'ek3xb', 'ekyc6', 'a7c2c', 'jv37j'];
+  const uri = 'otpauth://totp/Example:ann?secret=JBSWY3DPEHPK3PXP&issuer=Example';
+  assert.equal(qr.decode(...image(otp)), uri, 'a setup QR code on the page is read');
+  assert.equal(qr.decode(...image(otp, 420, 300, [20, 20], true)), uri, 'light on dark (a dark-mode settings page) too');
+  assert.equal(await qr.otpUri(` ${uri}\n`), uri, 'the setup link is kept whole (issuer, digits, period)');
+  assert.equal(qr.decode(...image(link)), 'https://example.com/');
+  await assert.rejects(qr.otpUri('https://example.com/'), /not a one-time code setup/);
+  await assert.rejects(qr.otpUri('otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1'), /counter-based/);
+  await assert.rejects(qr.otpUri('otpauth-migration://offline?data=AA'), /authenticator apps/);
+  await assert.rejects(qr.otpUri('otpauth://totp/x?secret=1!'), /no usable secret/);
+  const blank = new Uint8ClampedArray(64 * 64 * 4).fill(255);
+  assert.equal(qr.decode(blank, 64, 64), null, 'no QR code: null');
+  console.log('QR code scan for one-time codes ok');
 }
 
 { // vendor/public_suffix_list.js is generated from the .dat by vendor/psl.sh: same rules, in lookup form

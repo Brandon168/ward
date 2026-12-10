@@ -9,7 +9,7 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | Surface | Where | Styles |
 | --- | --- | --- |
 | Toolbar popup: vault list, edit, settings, vaults, unlock | `popup.js` views | `popup.css` |
-| Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details or full Ward in a mini window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`, `#popout=`), `body.window` (except `#popout=`) | `popup.css` |
+| Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details or full Ward in a mini window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`, `#popout=`, `#qr=`), `body.window` (except `#popout=`) | `popup.css` |
 | In-page UI: menu under fields, "found a login to save" bar | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
 | The passkey pill: a site asks for a passkey Ward holds | `pill.js`, injected into the page's top frame only then, closed shadow root | its own copy of `THEME`, `PALETTE` and the icons it uses |
 
@@ -111,6 +111,11 @@ copies drift ("design tokens in step").
   The title sits in a `.bar` (0.16.0: no pop-out button; the `#item=` window below only opens from a hand-off). That window (`#item=`) is an extension window: brand bar, the item's name as the title (and as the
   window's title, "GitHub · Ward", so the window switcher names it), the same rows, then Edit and Close. It has no
   Fill: the page in front of it may be another site's.
+- The TOTP field in a login's edit form is an `.inline` row: the input, then a plain "Scan" button (title "Read the
+  two-step setup QR code on <site>") that reads the page's setup QR code into the field; while it runs it reads
+  "Scanning…" and on success turns `--ok` for a moment (`.inline button.done`), failures go to the form's `.err` line.
+  Scan shows only when the form belongs to a web page. The right-click "Scan QR code for one-time code…" opens the same
+  form in a window of its own (`#qr=`), which scans as it opens; Save or Cancel closes it.
 - Custom fields in a form (`fieldsEditor()`): a `div.field` like URLs, one `.cfield` per field: an `.inline` row with
   the name, a kind `select` (Text, Hidden, Checkbox, Linked) and a `.quiet` remove icon, the value under it; entries
   are divided by a `--line` rule. "Add field" is the `.link` at the end.

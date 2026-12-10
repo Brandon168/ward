@@ -375,6 +375,7 @@ async function buildMenu() {
     if (i.username) chrome.contextMenus.create({ id: `ward|user|${k}`, parentId, title: 'Copy username', contexts });
     if (i.password && i.viewPassword !== false) chrome.contextMenus.create({ id: `ward|pass|${k}`, parentId, title: 'Copy password', contexts });
     if (i.totp) chrome.contextMenus.create({ id: `ward|code|${k}`, parentId, title: 'Copy one-time code', contexts });
+    chrome.contextMenus.create({ id: `ward|qr|${k}`, parentId, title: 'Scan QR code for one-time code…', contexts });
   }
   const forms = [...ids.map((i) => [i, {}]), ...cards.map((i) => [i, only])];
   forms.forEach(([i, o], n) => {
@@ -411,6 +412,11 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   }
   const item = forSite(v, tab.url).find((i) => `${i.a}:${i.id}` === k && !i.reprompt); // still this site's login?
   if (!item) return refreshMenu();
+  if (what === 'qr') { // the login's edit form in a window, which captures this tab (activeTab, granted by this click)
+    const key = crypto.randomUUID();
+    await session.set({ [`qr:${key}`]: { a: item.a, id: item.id, tabId: tab.id, windowId: tab.windowId, url: tab.url } });
+    return wardWindow({ url: `popup.html#qr=${key}`, type: 'popup', width: 420, height: 580, focused: true }, tab.windowId);
+  }
   if (what === 'fill') {
     const code = await fillCode(v, item);
     if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) {

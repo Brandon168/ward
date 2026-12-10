@@ -182,6 +182,13 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     folder's `manifest.json` (or pull a newer commit). Nothing reloads while the popup is open. Close it and leave the
     vault locked (or stop typing for 5 minutes): within about 5 minutes the extensions page shows the new version, and
     the vault is locked. Put the version back afterwards.
+28. **One-time code from a setup QR code (0.19.0)**: open a page showing a TOTP setup QR code (a site's "set up
+    authenticator app" step, or any page with an `otpauth://totp/` QR code). Toolbar popup → the site's login → Edit →
+    **Scan** beside TOTP: the field fills with the `otpauth://` link and Scan flashes green; Save, and the login shows a
+    running code that matches another authenticator app's. Right-click a field on that page → Ward → the login → **Scan
+    QR code for one-time code…**: a Ward window opens on the login's edit form with the field already filled. A page with
+    no QR code says "No QR code found"; a plain link QR code says it isn't a one-time code setup. Nothing is saved until Save.
+    Automated: `xvfb-run -a node scripts/e2e-qr.mjs` captures a real tab and decodes it in Chromium.
 
 ### Automated two-step checks
 

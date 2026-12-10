@@ -118,6 +118,13 @@
   the page never sees those keys. Only real key presses in the menu's own field count, Enter passes the same checks as
   a click (400 ms, visible, unmoved, nothing over the row), and typing drops the highlight so Enter submits the page.
   `scripts/e2e-keyboard.mjs` checks it in Chromium.
+- One-time codes from a site's setup QR code (0.19.0): Scan beside the TOTP field of a login's edit form, and "Scan QR
+  code for one-time code…" under each login in the right-click menu (it opens the login's edit form in a Ward window and
+  scans at once), capture the visible tab only on that click (`captureVisibleTab`, allowed by `activeTab`; no new
+  permission) and read the code on the device with the vendored jsQR 1.4.0 (Apache-2.0, `vendor/jsQR.js`, hash-pinned,
+  loaded only when Scan is pressed). Only `otpauth://totp/` links are taken, kept whole (issuer, digits, period); HOTP
+  and authenticator-export codes get a clear message. The code shows in the field until you press Save; pasting a secret
+  or an `otpauth://` link still works.
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the

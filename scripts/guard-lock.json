@@ -103,6 +103,7 @@
     "popup.css",
     "popup.html",
     "popup.js",
+    "qr.js",
     "sync.js",
     "theme.js",
     "touch.js",
@@ -110,12 +111,16 @@
     "vendor/argon2.umd.min.js",
     "vendor/eff_large_wordlist.js",
     "vendor/hash-wasm.LICENSE",
+    "vendor/jsQR.LICENSE",
+    "vendor/jsQR.js",
     "vendor/public_suffix_list.js"
   ],
   "vendor": {
     "vendor/argon2.umd.min.js": "dcec617a2e1b700fa132d1583a186cb70611113395e869f2dd6cc82b415d3094",
     "vendor/eff_large_wordlist.js": "307c728d647abec2292b3dd189460a2dc1ffc71521d5e2512461161a7791c37b",
     "vendor/hash-wasm.LICENSE": "c14dea172f72f2714284a0ac2ab1b00b5352a01409d58255a46227ffc541debd",
+    "vendor/jsQR.LICENSE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+    "vendor/jsQR.js": "bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859",
     "vendor/public_suffix_list.js": "deb48c9627b5d40dc77cf67e0a3208091f0f8fd4da59a7c22b19a3f7d1858840"
   }
 }

@@ -88,6 +88,9 @@ locks on that reload (0.15.1).
 - Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code; on
   https pages also your identities (Fill / Copy name, address, email, phone) and, on a checkout, your cards (Fill /
   Copy number, security code, expiry, name on card).
+- Turning on two-step sign-in at a site: Scan (beside a login's TOTP field) or right-click > the login > Scan QR code
+  for one-time code reads the site's setup QR code off the page, on the device, into the login; or paste the secret or
+  its `otpauth://` link.
 - Copied passwords, codes and card details are cleared from the clipboard after 30 s (setting).
 - Copy a login's username (popup, details or right-click) and the first paste into an input field in a tab of the site
   you copied it on (any frame, so a secure form in an iframe counts, even when the login's saved URL doesn't match) puts

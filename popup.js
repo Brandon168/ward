@@ -2,6 +2,7 @@ import * as bw from './bw.js';
 import { fillTab, fillFormTab, formFrameAllowed } from './autofill.js';
 import * as touch from './touch.js';
 import * as gen from './gen.js';
+import * as qr from './qr.js';
 import { storeSync } from './sync.js';
 import { withStateLock, mutateAccounts, AUTO_LOCK_CHOICES, autoLockMinutes } from './coord.js';
 
@@ -18,6 +19,7 @@ const collator = { compare: (a, b) => (collatorObj ||= new Intl.Collator()).comp
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false;
+let pageWindow = null; // the browser window of the page Ward is for: Scan captures its visible tab
 // A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
 let onApp = false, signin = null, matchUrl = null, siteHost = null;
@@ -32,6 +34,7 @@ const guarded = (i, fn) => (i.reprompt ? repromptView(i, fn) : fn());
 // an extension-owned save confirmation window. pk / sv are hand-offs from session storage.
 // #item=<key>: an item's details in a window of their own; popped is its hand-off.
 // #popout=<key>: full Ward in a mini window of its own, keeping the toolbar popup's site context and open draft.
+// #qr=<key>: a login's edit form in a window of its own that scans the page's two-step setup QR code (right-click menu).
 const [mode, modeKey] = location.hash.slice(1).split('=');
 let pk, sv, popped;
 if (mode && mode !== 'popout') document.body.classList.add('window'); // a prompt/item window of its own, not the toolbar popup
@@ -208,10 +211,14 @@ async function start() {
     if (!Number.isInteger(sv.tabId) || window !== top) return closeSave();
     tab = { id: sv.tabId, url: sv.origin };
   } else if (window !== top) return; // a web page framing the full popup gets nothing
-  if (mode === 'item') { // one use: a reload or a copied address opens nothing
-    popped = s[`item:${modeKey}`];
-    await session.remove(`item:${modeKey}`);
+  if (mode === 'item' || mode === 'qr') { // one use: a reload or a copied address opens nothing
+    popped = s[`${mode}:${modeKey}`];
+    await session.remove(`${mode}:${modeKey}`);
     if (typeof popped?.a !== 'string' || !/^[\w-]{1,64}$/.test(popped.a) || typeof popped.id !== 'string') return window.close();
+    if (mode === 'qr') {
+      if (!Number.isInteger(popped.tabId) || !Number.isInteger(popped.windowId) || typeof popped.url !== 'string') return window.close();
+      tab = { id: popped.tabId, url: popped.url, windowId: popped.windowId };
+    }
   }
   let popCtx = null;
   if (mode === 'popout') {
@@ -222,6 +229,7 @@ async function start() {
   }
   pageUrl = popCtx ? (/^https?:\/\//i.test(popCtx.url) ? popCtx.url : null) : (/^https?:\/\//i.test(tab?.url) ? tab.url : null);
   host = pageUrl && new URL(pageUrl).hostname;
+  pageWindow = pageUrl ? (popCtx ? popCtx.windowId : tab?.windowId) ?? null : null;
   st.cardApps = bw.cardApps(st.cardApps);
   onApp = popCtx ? !!popCtx.onApp : (!mode && !!pageUrl && st.cardApps.includes(new URL(pageUrl).origin));
   matchUrl = popCtx?.matchUrl || pageUrl;
@@ -263,6 +271,7 @@ async function start() {
   });
   if (mode === 'touch' && modeKey !== 'password') return touchView(modeKey); // touch=password is the gate's password form
   if (mode === 'item') return itemWindow();
+  if (mode === 'qr') return qrWindow();
   if (!mode && s.twostep) return twoStepView(s.twostep); // a login waiting for its second step
   // The save offer is a tiny extension-owned window. It must never fall
   // through to the full login/unlock/vault views when its account closed.
@@ -1001,7 +1010,7 @@ async function popOutApp(defaultW = 680, defaultH = 580, before = null) {
   if (![at?.left, at?.top, at?.width].every(Number.isFinite)) at = null;
   const w = at ? Math.min(Math.max(at.width, 380), 1040) : defaultW;
   const ht = at && Number.isFinite(at.height) ? Math.min(Math.max(at.height, 420), 900) : defaultH;
-  await session.set({ [`popout:${key}`]: { url: pageUrl, host, matchUrl, siteHost, onApp, signin } });
+  await session.set({ [`popout:${key}`]: { url: pageUrl, host, matchUrl, siteHost, onApp, signin, windowId: pageWindow } });
   await openWindow(`popout=${key}`, w, ht, at && { left: at.left, top: at.top });
 }
 async function trackPopoutBounds() {
@@ -1014,7 +1023,7 @@ async function trackPopoutBounds() {
 let restored = false;
 const searchText = new WeakMap(); // item -> its search text, built on first search
 function vaultView() {
-  if (mode === 'item') return window.close(); // the item window has no list: Back, a delete or a failed load close it
+  if (mode === 'item' || mode === 'qr') return window.close(); // these windows have no list: Back, a delete or a failed load close them
   if (mode === 'save' && !sv) return closeSave();
   if (pk) return passkeyView();
   if (sv) return saveView();
@@ -1805,8 +1814,16 @@ async function itemWindow() {
   trackPopoutBounds();
 }
 
+// Ward: Scan QR code for one-time code in the right-click menu: the login's edit form, scanning the page at once.
+async function qrWindow() {
+  if (!keys[popped.a]) return window.close();
+  try { editView(await loadItem(popped), () => window.close(), null, true); } catch { return window.close(); }
+  await fitWindow();
+}
+
 // back: where Cancel goes, and (with true) where a save goes; the item's details when the form was opened from there.
-function editView(item, back = vaultView, draft = null) {
+// scanNow: read the page's setup QR code into the one-time code field as the form opens (the #qr= window).
+function editView(item, back = vaultView, draft = null, scanNow = false) {
   if (mode === 'save') return closeSave();
   const t = item ? typeOf(item) : draft?.type || kind || 1;
   if (t !== 1) return otherEditView(item, t, null, back, draft);
@@ -1816,6 +1833,14 @@ function editView(item, back = vaultView, draft = null) {
   const hidden = item?.viewPassword === false; // hidden by an organization policy: left empty, the saved one is kept
   const pass = h('input', { type: 'password', value: draft ? draft.password || '' : hidden ? '' : item?.password || '', placeholder: hidden ? 'Hidden by your organization' : null });
   const totp = h('input', { value: draft ? draft.totp || '' : item?.totp || '', placeholder: 'Secret or otpauth:// URI' });
+  // Scan: the two-step setup QR code on the page in front, decoded on this device; the code shows here until Save.
+  const scan = pageWindow != null && h('button', { type: 'button', title: `Read the two-step setup QR code on ${host}`,
+    onclick: () => run(scan, err, async () => {
+      totp.value = await qr.scanTab(pageWindow);
+      persist();
+      scan.classList.add('done');
+      setTimeout(() => scan.classList.remove('done'), 1100);
+    }, 'Scanning…') }, 'Scan');
   const uris = uriEditor(draft && Array.isArray(draft.uris) ? draft.uris : item ? item.uris.map((u, n) => [u, item.m?.[n] ?? null]) : signin ? [[matchUrl, null]] : host && !onApp && pageUrl ? [[new URL(pageUrl).origin, null]] : [], () => persist());
   const notes = h('textarea', { rows: 3, value: draft ? draft.notes || '' : item?.notes || '' });
   const custom = fieldsEditor(draft && Array.isArray(draft.fields) ? draft.fields : item?.fields, hidden, 1, () => persist());
@@ -1861,7 +1886,7 @@ function editView(item, back = vaultView, draft = null) {
       h('button', { type: 'button', className: 'quiet', title: 'Generator options', onclick: () => generatorView({
         type: gen.normalize(st.generator).type === 'passphrase' ? 'passphrase' : 'password', back: show,
         use: (v) => ((pass.value = v), (pass.type = 'text'), persist(), show()) }) }, icon('dice')))),
-    field('TOTP', totp), uris.el, custom.el, field('Notes', notes),
+    field('TOTP', scan ? h('div', { className: 'inline' }, totp, scan) : totp), uris.el, custom.el, field('Notes', notes),
     h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: () => (clearDraft(), back()) }, 'Cancel'), item && !readOnly && del), err);
   // show() also returns here from the generator with the form as it was
   const heading = h('div', { className: 'bar' }, title(item ? 'Edit login' : 'Add login'),
@@ -1871,7 +1896,8 @@ function editView(item, back = vaultView, draft = null) {
   function show() { render(heading, tag, form); }
   show();
   persist();
-  name.focus();
+  if (scanNow && scan) scan.click();
+  else name.focus();
 }
 
 // Ward: add/edit a secure note (2), card (3) or identity (4). item: the full decrypted item (openEdit) or null.
@@ -2119,7 +2145,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     .map(([k]) => k.slice(0, k.lastIndexOf(':'))))];
   if (!removed.length) return;
   for (const id of removed) { delete keys[id]; delete lists[id]; }
-  if (mode === 'item') { if (!keys[popped?.a]) window.close(); return; } // its vault locked
+  if (mode === 'item' || mode === 'qr') { if (!keys[popped?.a]) window.close(); return; } // its vault locked
   merge();
   if (pk) answer(CANCEL);
   else if (mode === 'save') closeSave();
@@ -2159,7 +2185,7 @@ async function fitWindow(max = screen.availHeight) {
   } catch {}
 }
 // A page's windows stay fitted: a view that changes after it shows (an error line, a list filling in) refits.
-if (['save', 'pk', 'touch'].includes(mode)) new ResizeObserver(() => app.firstChild && fitWindow()).observe(document.body);
+if (['save', 'pk', 'touch', 'qr'].includes(mode)) new ResizeObserver(() => app.firstChild && fitWindow()).observe(document.body);
 
 // ponytail: user verification is the unlocked vault plus this click; there is no extra master password prompt.
 function passkeyView() {

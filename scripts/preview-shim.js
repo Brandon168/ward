@@ -35,6 +35,8 @@ const handoffs = {
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } } },
   // the details window the item view's New window button opens (popup.js popOut)
   'item-window': { 'item:demo': { a: 'v', id: 'gh' } },
+  // Scan QR code for one-time code (right-click menu): GitHub's edit form, scanning its two-step setup page
+  'qr': { 'qr:demo': { a: 'v', id: 'gh', tabId: 1, windowId: 1, url: 'https://github.com/settings/two_factor_authentication/setup' } },
   'save': { 'save:demo': { kind: 'add', tabId: 1, origin: 'https://news.example', username: 'ann@example.com', password: 'pw7', expires: later } },
   'save-update': { 'save:demo': { kind: 'update', tabId: 1, origin: 'https://amazon.com', a: 'v', id: 'am', username: 'ann@example.com', password: 'pw8', expires: later } },
   'save-card': { 'save:demo': { kind: 'form', tabId: 1, origin: 'https://shop.example', expires: later,
@@ -98,12 +100,15 @@ window.wardPreviewSeed = async (bw) => {
   document.querySelector('.item.sel button[title^="Open"]')?.click();
 };
 // The Touch ID window waits for the system prompt, which never comes in a preview: it stays on its "waiting" state.
+// Scan: the sandbox can't capture a tab or load vendor/jsQR.js, so a blank screenshot "holds" GitHub's setup code.
+if (view === 'qr') window.jsQR = () => ({ data: 'otpauth://totp/GitHub:ann?secret=JBSWY3DPEHPK3PXP&issuer=GitHub' });
+const blankShot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
 if (view === 'touch') Object.defineProperty(navigator, 'credentials', { value: { get: () => new Promise(() => {}), create: () => new Promise(() => {}) } });
 window.chrome = {
   storage:{ local: { ...area(localData), get: async (k) => (await ready, area(localData).get(k)) },
     session: area({ ...(!locked && view !== 'touch' && { 'v:key': key, 'v:list': JSON.stringify(list) }), ...handoffs }), onChanged: { addListener() {} } },
   tabs: { query: async () => [{ id: 1, url: 'https://github.com/login', windowId: 1 }], get: async () => ({ id: 1, url: 'https://github.com/login', windowId: 1 }),
-    sendMessage: async () => null, create: async () => ({}) },
+    sendMessage: async () => null, create: async () => ({}), captureVisibleTab: async () => blankShot },
   runtime: { sendMessage: async () => null, getManifest: () => ({ version: 'preview' }) },
   scripting: { executeScript: async (o) => (o.func?.name === 'passwordFields' ? [{ result: 2 }] : []) }, // the sample page has a sign-up form action: { openPopup: async () => {} },
   windows: { create: async () => {}, update: async () => {}, getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }) },

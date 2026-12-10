@@ -18,7 +18,7 @@ const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
 const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
-  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
+  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
 // Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are
 // registered by background.js from Settings (registerContentScripts, pinned below as pageScripts); with every
@@ -63,7 +63,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // per-page, ~3.8 KB total), fixing web-component logins such as aa.com's <adc-text-input>.
 // pageScriptsBytes 34,500 -> 36,000, first-party 349,000 -> 351,000 (2026-12-10): keyboard-first in-page menu in menu.js
 // (arrows move a highlighted row, Enter picks it under the same visibility checks as a click; 0.18.0, ~1.9 KB).
-const BUDGET = { pageScriptsBytes: 36_000, firstPartyJsBytes: 351_000 };
+// first-party 351,000 -> 354,000 (2026-12-10): Scan for a login's one-time code (0.19.0): qr.js (~2 KB) reads a two-step
+// setup QR code off the visible tab with the vendored jsQR (vendor/jsQR.js, Apache-2.0, loaded only when Scan is pressed),
+// the Scan button and the #qr= window in popup.js, the right-click entry in background.js; no page pays for it.
+const BUDGET = { pageScriptsBytes: 36_000, firstPartyJsBytes: 354_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
