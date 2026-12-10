@@ -80,7 +80,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // background.js and menu.js, the Settings switch and per-site off list in popup.js.
 // pageScriptsBytes 39,500 -> 40,500, first-party 374,000 -> 376,500 (2026-12-10): the smoothness pass (0.23.0): open and
 // close motion on the in-page menu, save bar and pill, hover/press states, view-enter motion in the popup (~2 KB).
-const BUDGET = { pageScriptsBytes: 40_500, firstPartyJsBytes: 376_500 };
+// pageScriptsBytes 40,500 -> 35,500 (2026-12-10): the per-page diet (0.23.1): the sign-in rules (signin.js) and the save
+// bar (savebar.js) are injected by background.js only when used; pages carry 35,077 bytes.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 376_500 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
