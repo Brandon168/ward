@@ -284,8 +284,10 @@ try {
 
   // 8. Settings > Autofill (0.11.0): the page scripts are registered from the switches. A blocked site gets none
   // (excludeMatches), so no menu; with both menus off only inpage.js runs on pages; switched back on, the menu returns.
-  const setLocal = (o) => unlockWin.eval(`chrome.storage.local.set(${JSON.stringify(o)}).then(() => true)`);
-  const scripts = async () => { await sleep(300); return unlockWin.eval(`chrome.scripting.getRegisteredContentScripts().then((s) => JSON.stringify(s.map((x) => [x.js, x.excludeMatches || []])))`); };
+  // Storage calls go through the popup tab p: the unlock window above is the toolbar popup where Chrome can open it,
+  // and that closes (as it should) once the page takes focus back, so its DevTools session is gone by now.
+  const setLocal = (o) => p.eval(`chrome.storage.local.set(${JSON.stringify(o)}).then(() => true)`);
+  const scripts = async () => { await sleep(300); return p.eval(`chrome.scripting.getRegisteredContentScripts().then((s) => JSON.stringify(s.map((x) => [x.js, x.excludeMatches || []])))`); };
   const noMenu = async (why) => {
     await pop.goto('https://login.test/popover');
     await sleep(500);
