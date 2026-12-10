@@ -180,7 +180,7 @@ async function start() {
   await markToolbar();
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
-      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'fillTotpNext', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
   if (typeof s.updateReady === 'string' && s.updateReady !== chrome.runtime.getManifest().version) updateReady = s.updateReady;
@@ -893,7 +893,7 @@ async function fill(item, confirmed) {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
-  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin).catch((e) => status(e.message));
+  const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin, st.fillTotpNext !== false).catch((e) => status(e.message));
   if (!ok) return ok === false && status('No login form for this login on the page');
   if (!await guard()) return status('Vault locked before filling finished');
   await markUsed(item); // before the clipboard, which can throw and leave the fill unrecorded
@@ -1376,6 +1376,7 @@ function settingsView() {
     toggle('menuForms', 'Show Ward\'s menu on card and address fields', 'Off: no menu under checkout and address fields. Fill cards and addresses from the toolbar icon or the right-click menu.'),
     toggle('badgeCount', 'Show the number of logins on the toolbar icon', 'How many saved logins match the page, on Ward\'s icon'),
     toggle('contextMenu', 'Show Ward in the right-click menu', 'Fill and copy from the right-click menu in a field'),
+    toggle('fillTotpNext', 'Fill the one-time code on the next page', 'After Ward fills a login with a TOTP secret, the site\'s two-step page (same tab, same site, within 2 minutes) gets the current code in its code field. Not on blocked sites.'),
     h('p', { className: 'muted' }, 'Blocked sites: no in-page menu, save offers or passkey prompts. The toolbar icon still fills.'),
     blockedList, blockHere,
     h('p', { className: 'muted', title: 'Such an app marks a sign-in form with the site it is for (data-ward-site). On any other page that mark is ignored, so a page can\'t claim to be your bank.' },

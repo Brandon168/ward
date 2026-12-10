@@ -88,6 +88,8 @@ locks on that reload (0.15.1).
 - Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code; on
   https pages also your identities (Fill / Copy name, address, email, phone) and, on a checkout, your cards (Fill /
   Copy number, security code, expiry, name on card).
+- Two-step pages: after Ward fills a login with a TOTP, the site's code page (same tab and site, within 2 minutes) gets
+  the current one-time code filled in, single field or one box per digit (setting, Autofill).
 - Turning on two-step sign-in at a site: Scan (beside a login's TOTP field) or right-click > the login > Scan QR code
   for one-time code reads the site's setup QR code off the page, on the device, into the login; or paste the secret or
   its `otpauth://` link.

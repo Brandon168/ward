@@ -18,7 +18,7 @@ const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
 const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
-  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
+  'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'otp.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
 // Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are
 // registered by background.js from Settings (registerContentScripts, pinned below as pageScripts); with every
@@ -66,7 +66,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 351,000 -> 354,000 (2026-12-10): Scan for a login's one-time code (0.19.0): qr.js (~2 KB) reads a two-step
 // setup QR code off the visible tab with the vendored jsQR (vendor/jsQR.js, Apache-2.0, loaded only when Scan is pressed),
 // the Scan button and the #qr= window in popup.js, the right-click entry in background.js; no page pays for it.
-const BUDGET = { pageScriptsBytes: 36_000, firstPartyJsBytes: 354_000 };
+// first-party 354,000 -> 362,000 (2026-12-10): the one-time code on the next page (0.20.0): otp.js (~4 KB), injected only
+// into the filled login's frames for two minutes after a fill of a login with a TOTP; armOtp/watchOtp in autofill.js, the
+// code hand-off (wardOtpCode) and the re-arm after a page load in background.js, the Settings switch. No page pays for it.
+const BUDGET = { pageScriptsBytes: 36_000, firstPartyJsBytes: 362_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

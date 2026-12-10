@@ -214,6 +214,28 @@ for (const [f, why] of [[{ frameId: 0, result: ['https://evil.example/', 'https:
   frames = [f];
   assert.equal(await fillTab(1, adp, null, null, async () => true, { origins: apps, site: 'adp.com' }), false, `${why} can't name a site`);
 }
+{ // 0.20.0: a fill of a login with a TOTP, with "Fill the one-time code on the next page" on, arms the tab and starts
+  // otp.js in the login's frames; without the switch, a TOTP, or on a sign-in card it doesn't
+  const sess = new Map(), calls = [];
+  globalThis.chrome = {
+    storage: { session: { set: async (o) => Object.entries(o).forEach(([k, v]) => sess.set(k, v)) } },
+    scripting: { executeScript: async (o) => {
+      calls.push(o);
+      if (o.files || o.args?.length === 2 && typeof o.args[1] === 'number') return [];
+      if (o.target.allFrames) return String(o.func).includes('self.origin') ? [{ frameId: 0, result: ['https://example.com/login', 'https://example.com'] }]
+        : [{ frameId: 0, result: 'https://example.com/login' }, { frameId: 2, result: 'https://ads.example/' }];
+      return [{ result: true }];
+    } },
+  };
+  const login = { a: 'v', id: 'x', uris: ['https://example.com'], totp: 'JBSWY3DPEHPK3PXP' };
+  assert.equal(await fillTab(5, login, null, null, async () => true, null, true), true);
+  assert.equal(sess.get('otpNext:5')?.id, 'x', 'the tab is armed');
+  assert.deepEqual(calls.filter((c) => c.files?.includes('otp.js')).map((c) => c.target.frameIds), [[0]], 'otp.js only in the login\'s frame');
+  sess.clear();
+  await fillTab(5, login, null, null, async () => true, null, false);
+  await fillTab(5, { ...login, totp: '' }, null, null, async () => true, null, true);
+  assert.equal(sess.size, 0, 'switch off, or no TOTP: nothing armed');
+}
 if (oldChrome) globalThis.chrome = oldChrome;
 else delete globalThis.chrome;
 console.log('offline checks ok');
@@ -913,6 +935,53 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   await localStore.remove(['badgeCount', 'contextMenu', 'copyTotp']);
   await new Promise((r) => setTimeout(r, 320));
   assert.ok(menuItems.length > 0, 'right-click menu back on');
+  { // 0.20.0: the one-time code on the site's two-step page after a fill (otp.js asks with wardOtpCode)
+    const two = 'https://menu.example/two-step', settle = () => new Promise((r) => setTimeout(r, 20));
+    const ask = (sender = at(21, two)) => sendRuntime({ wardOtpCode: true }, sender);
+    const arm = (id = 'l1', ago = 0) => sessionStore.set({ 'otpNext:21': { a: 'm', id, at: Date.now() - ago } });
+    await sessionStore.remove('otpNext:21');
+    assert.equal(await ask(), null, 'no fill: no code');
+    await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21));
+    await settle();
+    assert.equal(sessionStore.data.get('otpNext:21')?.id, 'l1', 'filling a login with a TOTP from the in-page menu arms its tab');
+    assert.equal(await ask(at(22, two)), null, 'another tab gets nothing');
+    assert.equal(await ask({ ...at(21), url: 'https://evil.example/2fa' }), null, 'a frame of another site gets nothing');
+    assert.match((await ask())?.code, /^\d{6}$/, 'a frame of the login\'s site in that tab gets the current code');
+    assert.equal(await ask(), null, 'once');
+    await arm('l1', 121e3);
+    assert.equal(await ask(), null, 'after two minutes, nothing');
+    await arm('l2');
+    assert.equal(await ask(), null, 'never for a login that asks for the master password');
+    await arm('l3');
+    assert.equal(await ask(), null, 'never for a login of another site, whatever the record says');
+    await arm();
+    await localStore.set({ fillTotpNext: false });
+    assert.equal(await ask(), null, 'switch off: nothing');
+    await sessionStore.remove('otpNext:21');
+    await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21));
+    await settle();
+    assert.equal(sessionStore.data.get('otpNext:21'), undefined, 'switch off: a fill arms nothing');
+    await localStore.remove('fillTotpNext');
+    await arm();
+    await localStore.set({ blockedSites: ['menu.example'] });
+    assert.equal(await ask(), null, 'not on a blocked site');
+    await localStore.remove('blockedSites');
+    // The next page in that tab: otp.js goes into its frames of the login's site only, with the rest of the two minutes
+    const realExec = chrome.scripting.executeScript, calls = [];
+    chrome.scripting.executeScript = async (o) => (calls.push(o), o.files || o.args ? [] : [{ frameId: 0, result: two }, { frameId: 4, result: 'https://ads.example/x' }]);
+    await arm('l1', 30e3);
+    for (const fn of tabUpdates) await fn(21, { status: 'complete' }, { id: 21, url: two, status: 'complete' });
+    await settle();
+    assert.deepEqual(calls.filter((c) => c.files).map((c) => [c.target.frameIds, c.files]), [[[0], ['otp.js']]], 'otp.js only in the site\'s frame');
+    const ms = calls.find((c) => c.args)?.args[1];
+    assert.ok(ms > 85e3 && ms <= 90e3, 'the watch runs out with the fill\'s two minutes');
+    calls.length = 0;
+    for (const fn of tabUpdates) await fn(21, { status: 'complete' }, { id: 21, url: 'https://elsewhere.example/', status: 'complete' });
+    await settle();
+    assert.equal(calls.length, 0, 'a page of another site in that tab is left alone');
+    chrome.scripting.executeScript = realExec;
+    await sessionStore.remove('otpNext:21');
+  }
   chrome.tabs.query = realQuery;
   await sessionStore.remove(['m:key', 'm:list']);
   await localStore.set({ accounts: [] });
@@ -1755,7 +1824,7 @@ for (const pw of ['wrong', 'right']) {
   // Settings: clearing off means no clear request
   up.api.settingsView();
   const boxes = (node) => (node?.tagName === 'INPUT' && node.type === 'checkbox' ? [node] : []).concat(...(node?.children || []).map(boxes));
-  const clearBox = boxes(up.app)[9]; // after Autofill (4), the two save offers, passkey autofill, copying the code on fill and the password after a username
+  const clearBox = boxes(up.app)[10]; // after Autofill (5, with the one-time code on the next page), the two save offers, passkey autofill, copying the code on fill and the password after a username
   clearBox.checked = false;
   await clearBox.listeners.change();
   assert.equal((await up.local.get('clearClipboard')).clearClipboard, false);

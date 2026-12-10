@@ -126,6 +126,14 @@
   and authenticator-export codes get a clear message. The code shows in the field until you press Save; pasting a secret
   or an `otpauth://` link still works.
 
+- The one-time code on the next page (0.20.0): after Ward fills a login that has a TOTP secret (toolbar, shortcut,
+  in-page or right-click menu), the site's two-step page in the same tab within 2 minutes gets the current code: an
+  `autocomplete=one-time-code` field, one short field labelled as a code (OTP, two-factor, verification…), or 4 to 8
+  one-digit boxes. `otp.js` is injected only into frames whose URL matches the filled login, watches for the field (also
+  when a page swaps its sign-in form in place), and background.js hands the code over once, only to a frame of that
+  tab matching the login, within those 2 minutes. Never on a page still showing a password field, an email or SMS code
+  field, one already typed in, or a blocked site. Settings > Autofill "Fill the one-time code on the next page" (on by
+  default); copying the code on fill is unchanged. `scripts/e2e-otp.mjs` checks the field rules in Chromium.
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
    platform ("Windows Hello" on Windows). Try Windows Hello

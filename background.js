@@ -3,7 +3,7 @@
 // vaults the popup has opened (session storage); writing stays in the extension-owned save confirmation and passkey
 // windows.
 import * as bw from './bw.js';
-import { fillTab, fillFormTab, formFrameAllowed, PAYMENT_PATTERNS } from './autofill.js';
+import { fillTab, fillFormTab, formFrameAllowed, PAYMENT_PATTERNS, armOtp, watchOtp, OTP_NEXT_MS } from './autofill.js';
 import { withStateLock, lockEverything, shouldAutoLock, autoLockMinutes } from './coord.js';
 import { syncOpenVault, liveHub, freshTokens, SYNC_EVERY_MIN } from './sync.js';
 import { securityKeyPrompt } from './twostep.js';
@@ -24,7 +24,7 @@ async function vault() {
 async function build() {
   const version = stateVersion;
   const stored = await local.get(['accounts', 'used', 'neverSave', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch',
-    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext', 'cardApps']);
+    'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'pasteNext', 'cardApps', 'fillTotpNext']);
   const seen = new Set();
   const accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => accountId(a?.id) && !seen.has(a.id) && seen.add(a.id)) : [];
   const used = stored.used && typeof stored.used === 'object' ? stored.used : {};
@@ -114,9 +114,10 @@ async function build() {
   // the login count on the toolbar icon, the right-click menu, the one-time code copied on fill; blocked sites.
   const menuLogins = stored.menuLogins !== false, menuForms = stored.menuForms !== false, badgeCount = stored.badgeCount !== false;
   const contextMenu = stored.contextMenu !== false, copyTotp = stored.copyTotp !== false, pasteNext = stored.pasteNext !== false, blockedSites = bw.blockedSites(stored.blockedSites);
+  const fillTotpNext = stored.fillTotpNext !== false; // the one-time code filled on the site's two-step page (otp.js)
   bw.setDefaultMatch(stored.defaultMatch); // match type for URLs without their own (Settings > Matching)
   return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp, pasteNext,
-    blockedSites, cardApps: bw.cardApps(stored.cardApps), items, open, equiv, rank });
+    fillTotpNext, blockedSites, cardApps: bw.cardApps(stored.cardApps), items, open, equiv, rank });
 }
 // A trusted app's sign-in card (bw.cardApps): the URL the in-page menu matches its site as, or null. Only the top frame,
 // and its origin as Chrome reports it (sender.origin), never as the page says; the site the page names is all it adds.
@@ -264,7 +265,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (!item) return v.open < v.accounts.length ? openUnlock({ tab }) : chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   if (version !== stateVersion) return;
   const code = await fillCode(v, item);
-  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) {
+  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url)) && version === stateVersion) {
     await markUsed(item, version);
     if (code) scheduleClipboardClear(); // the page put the one-time code on the clipboard
   }
@@ -419,7 +420,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   }
   if (what === 'fill') {
     const code = await fillCode(v, item);
-    if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion) && version === stateVersion) {
+    if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url)) && version === stateVersion) {
       await markUsed(item, version);
       if (code) scheduleClipboardClear();
     }
@@ -478,7 +479,13 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (version !== stateVersion) return session.remove(`save:${key}`);
   chrome.tabs.sendMessage(tabId, { bwliteBar: key }, { frameId: 0 }).catch(() => session.remove(`save:${key}`));
 });
-chrome.tabs.onRemoved.addListener((tabId) => session.remove([`pending:${tabId}`, `draft:${tabId}`]));
+chrome.tabs.onRemoved.addListener((tabId) => session.remove([`pending:${tabId}`, `draft:${tabId}`, `otpNext:${tabId}`]));
+// The next page after a fill of a login with a TOTP: otp.js watches its frames of the login's site for the code field.
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status !== 'complete') return;
+  const found = await otpFor(tabId, tab.url, tab.url).catch(() => null);
+  if (found) await watchOtp(tabId, found.item, found.v.equiv.get(found.item.a), found.r.at).catch(() => {});
+});
 
 // --- card and address save offers (Ward) ------------------------------------------------------------------
 // inpage.js asks to watch a frame where the user typed into a card/address field; formfill.js then sends drafts of
@@ -682,6 +689,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
       ? twoStepKey().then(() => null)
     : m?.wardWatch === true && sender.tab ? watchFrame(sender)
+    : m?.wardOtpCode === true && sender.tab && Number.isInteger(sender.tab.id) && typeof sender.url === 'string' ? otpCode(sender)
     : m?.wardDraft && sender.tab ? draftFrom(sender, m.wardDraft).then(() => null)
     : typeof m?.bwliteSaveOpen === 'string' ? openSave(m.bwliteSaveOpen, sender)
     : m?.bwliteUsed && typeof m.bwliteUsed.a === 'string' && m.bwliteUsed.a.length < 65
@@ -754,7 +762,27 @@ async function fillFromMenu(k, sender, site) {
   const code = await fillCode(v, item);
   const afterCode = await session.get(`${item.a}:key`);
   if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
+  if (!card && item.totp && otpNextAt(v, sender.tab.url, sender.url)) armOtp(sender.tab.id, item, v.equiv.get(item.a)).catch(() => {}); // the page fills next
   return { username: item.username, password: item.password, code, ...(card && { site }) };
+}
+
+// --- the one-time code on the next page (Ward): see armOtp in autofill.js and otp.js --------------------------
+const otpNextAt = (v, ...urls) => v.fillTotpNext && !blockedAt(v, ...urls);
+// The fill's record for this tab, its login (still this frame's site, still with a TOTP) and the vault state, or null.
+async function otpFor(tabId, url, tabUrl) {
+  const key = `otpNext:${tabId}`, { [key]: r } = await session.get(key);
+  if (!r || !(Date.now() - r.at < OTP_NEXT_MS)) return null;
+  const v = await vault();
+  const item = v.items.find((i) => i.a === r.a && i.id === r.id);
+  if (!item?.totp || item.reprompt || !otpNextAt(v, url, tabUrl) || !http(url) || !bw.matches(item, url, v.equiv.get(item.a))) return null;
+  return { r, v, item };
+}
+async function otpCode(sender) {
+  const found = await otpFor(sender.tab.id, sender.url, sender.tab.url);
+  if (!found) return null;
+  await session.remove(`otpNext:${sender.tab.id}`); // once
+  const code = (await bw.totp(found.item.totp).catch(() => null))?.code;
+  return code ? { code } : null;
 }
 
 // Ward: the menu under a card or address field. inpage.js asks after a click in a field that looks like one; the

@@ -5,7 +5,8 @@ import { matches, baseDomain, siteUrl } from './bw.js';
 // from another site never gets the password. code: TOTP to put on the clipboard from the page.
 // claim: { origins, site } when the tab is a trusted app's sign-in card (bw.cardApps): its top frame, if its own origin is
 // one of those, matches as the card's site and fills that card's form only.
-export async function fillTab(tabId, item, equiv, code = null, guard = async () => true, claim = null) {
+// otpNext: Settings > Autofill "Fill the one-time code on the next page" (armOtp below, for a login with a TOTP).
+export async function fillTab(tabId, item, equiv, code = null, guard = async () => true, claim = null, otpNext = false) {
   const all = { tabId, allFrames: true };
   if (!await guard()) return false;
   await chrome.scripting.executeScript({ target: all, files: ['inpage.js'] });
@@ -25,7 +26,30 @@ export async function fillTab(tabId, item, equiv, code = null, guard = async () 
       func: (expected, u, p, c, s) => location.href === expected && bwliteFill(u, p, c, s), // the frame may have navigated meanwhile
     }).catch(() => []); // a frame that went away must not hide the fill that worked in another
   }));
-  return res.some(([r]) => r?.result);
+  const ok = res.some(([r]) => r?.result);
+  if (ok && otpNext && item.totp && !claim && await guard()) await armOtp(tabId, item, equiv);
+  return ok;
+}
+
+// Ward: the one-time code on the site's two-step page. A fill of a login with a TOTP leaves a record for its tab
+// (session otpNext:<tabId>, two minutes); otp.js watches the login's own frames for the code field, here at once (a
+// page that swaps its form) and again from background.js after each page load in that tab. background.js hands the
+// code over (wardOtpCode) only to a frame of that tab whose URL matches the login, within those two minutes.
+export const OTP_NEXT_MS = 120e3;
+export async function armOtp(tabId, item, equiv) {
+  const at = Date.now();
+  await chrome.storage.session.set({ [`otpNext:${tabId}`]: { a: item.a, id: item.id, at } });
+  await watchOtp(tabId, item, equiv, at);
+}
+export async function watchOtp(tabId, item, equiv, at) {
+  const frames = (await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => location.href }).catch(() => []))
+    .filter((r) => /^https?:/.test(r.result) && matches(item, r.result, equiv));
+  await Promise.all(frames.map(async ({ frameId, documentId, result: href }) => {
+    const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, frameIds: [frameId] };
+    await chrome.scripting.executeScript({ target, files: ['otp.js'] });
+    await chrome.scripting.executeScript({ target, args: [href, at + OTP_NEXT_MS - Date.now()],
+      func: (expected, ms) => location.href === expected && globalThis.wardOtpWatch(ms) });
+  }).map((p) => p.catch(() => {})));
 }
 
 // --- cards and identities (Ward) ---------------------------------------------------------------------------

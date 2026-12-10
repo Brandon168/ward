@@ -189,6 +189,11 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     QR code for one-time code…**: a Ward window opens on the login's edit form with the field already filled. A page with
     no QR code says "No QR code found"; a plain link QR code says it isn't a one-time code setup. Nothing is saved until Save.
     Automated: `xvfb-run -a node scripts/e2e-qr.mjs` captures a real tab and decodes it in Chromium.
+29. **One-time code on the next page (0.20.0)**: with a login that has a TOTP secret for a site with two-step sign-in
+    (e.g. a GitHub test account), fill it from the toolbar, the shortcut or Ward's menu and sign in: on the two-step page
+    the code field fills by itself (and is still on the clipboard). Wait more than 2 minutes before submitting the
+    password: nothing is filled. Turn off Settings > Autofill > "Fill the one-time code on the next page": nothing is
+    filled. An email or SMS code page is left alone. Automated: `node scripts/e2e-otp.mjs` (the field rules).
 
 ### Automated two-step checks
 
