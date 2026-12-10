@@ -1447,10 +1447,25 @@ const meterOf = (bits) => [Math.min(100, Math.round(bits)), bits < 60 ? 'weak' :
 // Runs in the page; origin: the page the popup was opened on, so a tab that navigated meanwhile gets nothing.
 function passwordFields(origin, value) {
   if (self.origin !== origin) return 0;
+  const shadowOf = (el) => el?.shadowRoot || (globalThis.HTMLElement && el instanceof HTMLElement && el.tagName.includes('-')
+    ? chrome?.dom?.openOrClosedShadowRoot?.(el) || null : null);
+  const deepClosest = (el, sel) => { for (let c = el, n = 0; c && n++ < 16; c = c.getRootNode?.()?.host) { const h = c.closest?.(sel); if (h) return h; } return null; };
+  const deepPws = (root, out = [], d = 0) => {
+    if (d > 12) return out;
+    for (const el of root.querySelectorAll('*')) {
+      if (el instanceof HTMLInputElement && el.type === 'password') out.push(el);
+      const s = shadowOf(el);
+      if (s) deepPws(s, out, d + 1);
+    }
+    return out;
+  };
+  let active = document.activeElement, s, n = 0;
+  while (n++ < 16 && (s = shadowOf(active))?.activeElement && s.activeElement !== active) active = s.activeElement;
   const shown = (i) => !i.disabled && !i.readOnly && i.getClientRects().length > 0 && getComputedStyle(i).visibility !== 'hidden';
-  const all = [...document.querySelectorAll('input[type=password]')].filter(shown);
-  const form = document.activeElement?.closest?.('form');
-  let mine = form && all.some((i) => form.contains(i)) ? all.filter((i) => form.contains(i)) : all.filter((i) => i.form === all[0]?.form);
+  const all = deepPws(document).filter(shown);
+  const formOf = (i) => i.form || deepClosest(i, 'form');
+  const form = deepClosest(active, 'form');
+  let mine = form && all.some((i) => formOf(i) === form) ? all.filter((i) => formOf(i) === form) : all.filter((i) => formOf(i) === formOf(all[0]));
   if (mine.length > 1) mine = mine.filter((i) => i.autocomplete !== 'current-password');
   if (mine.length === 3) mine = mine.slice(1); // current, new, confirm
   if (value == null) return mine.length;
@@ -1458,7 +1473,7 @@ function passwordFields(origin, value) {
   for (const el of mine) {
     el.focus();
     set.call(el, value);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     globalThis.bwliteTyped?.set(el, value); // this world is inpage.js's: counts as typed, so a submit gets the save offer
   }

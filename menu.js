@@ -2,7 +2,7 @@
 // ask, loginFields and fill it uses) only while Settings > Autofill shows the menu, and never on blocked sites.
 if (globalThis.wardPage && !globalThis.wardMenu) {
   globalThis.wardMenu = true;
-  const { ask, loginFields, THEME, filling } = globalThis.wardPage;
+  const { ask, loginFields, THEME, filling, deepActive, deepClosest, realTarget, hostHints } = globalThis.wardPage;
   // --- menu under a login field: logins for this frame's site. A closed shadow root on a plain div (never a custom tag
   // the page could define) keeps the usernames from the page; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
@@ -10,10 +10,11 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), menu?.remove(), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
   // Ward: the menu opens only right after a real pointer press on the field or a Tab/arrow key press, never on a
   // focus the page made with field.focus(), so a page can't pop it open under a decoy.
-  let pressedOn = null, pressedAt = 0, keyedAt = 0;
-  document.addEventListener('pointerdown', (e) => e.isTrusted && ((pressedOn = e.target), (pressedAt = performance.now())), true);
+  let pressedOn = null, pressedPath = null, pressedAt = -1e9, keyedAt = -1e9;
+  document.addEventListener('pointerdown', (e) => e.isTrusted && ((pressedOn = realTarget(e)), (pressedPath = e.composedPath?.() || null), (pressedAt = performance.now())), true);
   document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Tab' && (keyedAt = performance.now()), true);
   const pressedField = (f) => pressedOn === f || pressedOn?.control === f || pressedOn?.closest?.('label')?.control === f
+    || !!pressedPath?.some((n) => n === f || n?.control === f)
     || (pressedOn instanceof Node && [...(f.labels || [])].some((l) => l.contains(pressedOn)));
   const userFocused = (f) => (pressedField(f) && performance.now() - pressedAt < 1500) || performance.now() - keyedAt < 800;
   // Ward: is the menu what the user saw? Chromium's IntersectionObserver v2 reports isVisible = false when anything
@@ -137,26 +138,27 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   // Ward: maybe a card or address field (formfill.js decides). Not in a small frame (Stripe's card box): cut off there
   const FIELDISH = /cc-|card|cv[vc]|csc|exp|\bmm\b|zip|post|addr|street|city|town|name|given|family|phone|mobile|tel|mail|state|province|region|country|apart|suite|company/i;
   const formish = (f) => location.protocol === 'https:' && (window === top || innerHeight > 150) && (f instanceof HTMLInputElement ? /^(text|email|tel|number)$/.test(f.type) : f instanceof HTMLTextAreaElement)
-    && FIELDISH.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder} ${f.getAttribute('aria-label') || ''} ${
+    && FIELDISH.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder} ${f.getAttribute('aria-label') || ''} ${hostHints(f)} ${
       [...(f.labels || [])].map((l) => l.textContent).join(' ')} ${(f.parentElement?.textContent || '').slice(0, 80)}`);
   async function maybeShow(f) {
     if (filling() || f === menuFor) return;
     closeMenu();
     if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) || !userFocused(f)) return;
-    const card = f.closest('[data-ward-site]'), site = menuSite = card?.dataset.wardSite;
+    const card = deepClosest(f, '[data-ward-site]'), site = menuSite = card?.dataset.wardSite;
     const { user, pw } = loginFields(false, card);
     let rows;
     // wardHeld (bridge.js): Ward holds this page's passkey autofill request, so ask for its passkeys too
     if ((f === user || f === pw) && f.autocomplete !== 'new-password') rows = await ask({ bwliteMenu: true, site, ...(globalThis.wardHeld && { pk: true }) });
     // else, or nothing to fill (a checkout's email field): cards or identities
     if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
-    if (rows?.length && document.activeElement === f && !menu) showMenu(f, rows);
+    if (rows?.length && deepActive() === f && !menu) showMenu(f, rows);
   }
   // click too: a field the page focused before this script ran (autofocus) gets no focusin when clicked
-  document.addEventListener('focusin', (e) => maybeShow(e.target), true);
-  document.addEventListener('click', (e) => e.isTrusted && e.target === document.activeElement && maybeShow(e.target), true);
-  if (document.activeElement instanceof HTMLInputElement) maybeShow(document.activeElement);
-  document.addEventListener('focusout', (e) => e.target === menuFor && closeMenu(), true);
+  document.addEventListener('focusin', (e) => maybeShow(realTarget(e)), true);
+  document.addEventListener('click', (e) => { const t = realTarget(e); if (e.isTrusted && t === deepActive()) maybeShow(t); }, true);
+  const active = deepActive();
+  if (active instanceof HTMLInputElement) maybeShow(active);
+  document.addEventListener('focusout', (e) => realTarget(e) === menuFor && closeMenu(), true);
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
   addEventListener('scroll', closeMenu, true);
   addEventListener('resize', closeMenu);

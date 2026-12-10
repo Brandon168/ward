@@ -1865,6 +1865,102 @@ const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await r
     for (const f of [...on.click, ...on.submit]) assert.doesNotThrow(() => f({ isTrusted: true, target: button }), 'no error once Ward is cut off');
   }
 }
+{ // Shadow DOM inputs (e.g. web components like <adc-text-input> on aa.com): login fill, document order, closed
+  // custom-element roots, two-step host hints, save capture via composedPath, and formfill.js card/address fill.
+  const on = {}, sent = [];
+  class Ev { constructor(type, opts = {}) { this.type = type; this.bubbles = !!opts.bubbles; this.composed = !!opts.composed; } }
+  class El {
+    constructor(tag = 'DIV', attrs = {}) { this.tagName = tag; this.id = attrs.id || ''; this._attrs = attrs; this._root = null; this._form = null; }
+    getAttribute(k) { return this._attrs[k] ?? null; }
+    getRootNode() { return this._root || doc; }
+    closest(s) { return s === 'form' ? this._form : s.includes('button') && this.tagName === 'BUTTON' ? this : null; }
+  }
+  class HTMLInput extends El {
+    constructor(opts = {}) {
+      super('INPUT', opts.attrs || {});
+      Object.assign(this, { name: '', autocomplete: '', type: 'text', placeholder: '', disabled: false, readOnly: false, tabIndex: 0, labels: [], _v: '', events: [] }, opts);
+    }
+    get value() { return this._v; }
+    set value(v) { this._v = v; }
+    focus() { focused = this; }
+    blur() {}
+    dispatchEvent(e) { this.events.push(e); }
+    getBoundingClientRect() { return { width: 200, height: 40, right: 220, bottom: 80 }; }
+  }
+  class HTMLSelect extends El {}
+  class HTMLTextArea extends El {}
+  const makeRoot = (host, kids) => {
+    const r = { host, activeElement: null, querySelectorAll: () => kids, getElementById: () => null };
+    for (const k of kids) k._root = r;
+    return r;
+  };
+  let focused = null, doc;
+  const uHost = new El('ADC-TEXT-INPUT', { id: 'username', name: 'username', 'label-text': 'Username' });
+  const uIn = new HTMLInput({ name: 'username', id: 'adc-1', autocomplete: 'off' });
+  uHost.shadowRoot = makeRoot(uHost, [uIn]);
+  const pHost = new El('ADC-TEXT-INPUT', { id: 'password', name: 'password', 'label-text': 'Password' });
+  const pIn = new HTMLInput({ name: 'password', id: 'adc-2', type: 'password', autocomplete: 'off' });
+  pHost.shadowRoot = makeRoot(pHost, [pIn]);
+  const btnHost = new El('ADC-BUTTON');
+  const btnIn = new El('BUTTON');
+  btnHost.shadowRoot = makeRoot(btnHost, [btnIn]);
+  const closedHost = new El('CLOSED-INPUT', { name: 'pw' });
+  const closedIn = new HTMLInput({ type: 'password' });
+  const closedRoot = makeRoot(closedHost, [closedIn]);
+  doc = { activeElement: uHost, querySelectorAll: () => [uHost, pHost, btnHost], addEventListener: (t, f) => (on[t] ||= []).push(f), getElementById: () => null };
+  uHost.shadowRoot.activeElement = uIn;
+  const ctx = {
+    HTMLElement: El, HTMLInputElement: HTMLInput, HTMLSelectElement: HTMLSelect, HTMLTextAreaElement: HTMLTextArea,
+    Node: El, Event: Ev, performance, scrollX: 0, scrollY: 0,
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block' }), location: { protocol: 'https:' }, navigator: { userActivation: { isActive: true } },
+    addEventListener() {}, document: doc,
+    chrome: {
+      dom: { openOrClosedShadowRoot: (el) => (el === closedHost ? closedRoot : null) },
+      runtime: { id: 'x', sendMessage: async (m) => (sent.push(m), null), onMessage: { addListener() {} } },
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(inpageSource, ctx);
+  assert.equal(ctx.bwliteFill('alice', 's3cret', null, null), true, 'bwliteFill finds and fills open shadow DOM inputs');
+  assert.deepEqual([uIn.value, pIn.value], ['alice', 's3cret']);
+  assert.equal(uIn.events.find((e) => e.type === 'input')?.composed, true, 'input event is composed so shadow hosts see it');
+  assert.equal(ctx.wardPage.deepActive(), uIn, 'deepActive walks into shadowRoot.activeElement');
+
+  // Save capture: trusted input + shadow button click via composedPath()
+  uIn.value = 'bob'; pIn.value = 'new-pw';
+  for (const f of on.input) f({ isTrusted: true, target: pHost, composedPath: () => [pIn, pHost] });
+  for (const f of on.click) f({ isTrusted: true, target: btnHost, composedPath: () => [btnIn, btnHost] });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), { bwliteSubmit: { username: 'bob', password: 'new-pw' } }, 'shadow DOM submit captures typed password');
+
+  // Mixed order (shadow username BEFORE light password) + closed custom-element shadow root
+  const mixedUHost = new El('X-USER'), mixedU = new HTMLInput({ id: 'x1' });
+  mixedUHost.shadowRoot = makeRoot(mixedUHost, [mixedU]);
+  doc.querySelectorAll = () => [mixedUHost, closedHost];
+  doc.activeElement = null;
+  assert.equal(ctx.bwliteFill('carol', 'closed-pw', null, null), true, 'fills shadow username + closed custom-element password in order');
+  assert.deepEqual([mixedU.value, closedIn.value], ['carol', 'closed-pw']);
+
+  // Two-step login with username hint only on the shadow host
+  const stepHost = new El('X-FIELD', { 'label-text': 'Username' }), stepIn = new HTMLInput({ id: 'f0' });
+  stepHost.shadowRoot = makeRoot(stepHost, [stepIn]);
+  const otherIn = new HTMLInput({ id: 'search' });
+  doc.querySelectorAll = () => [stepHost, otherIn];
+  assert.equal(ctx.wardPage.loginFields(false).user, stepIn, 'two-step username uses shadow host hints');
+
+  // formfill.js inside shadow DOM: wardFieldKind, wardFillForm and wardReadForm
+  const fnHost = new El('ADC-TEXT-INPUT', { id: 'firstName', 'label-text': 'First name' }), fnIn = new HTMLInput({ id: 'a1' });
+  fnHost.shadowRoot = makeRoot(fnHost, [fnIn]);
+  const zipHost = new El('ADC-TEXT-INPUT', { id: 'postal', autocomplete: 'postal-code' }), zipIn = new HTMLInput({ id: 'a2', autocomplete: 'off' });
+  zipHost.shadowRoot = makeRoot(zipHost, [zipIn]);
+  doc.querySelectorAll = () => [fnHost, zipHost];
+  doc.activeElement = fnHost;
+  fnHost.shadowRoot.activeElement = fnIn;
+  vm.runInNewContext(await readFile('./formfill.js', 'utf8'), ctx);
+  assert.equal(ctx.wardFieldKind(), 'identity', 'wardFieldKind inspects deepActive inside shadow DOM');
+  assert.equal(ctx.wardFillForm('identity', { firstName: 'Ann', postalCode: '78701' }), 2, 'wardFillForm fills shadow DOM address fields');
+  assert.deepEqual([fnIn.value, zipIn.value], ['Ann', '78701']);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.wardReadForm('identity', false))), { firstName: 'Ann', postalCode: '78701' }, 'wardReadForm reads shadow DOM fields');
+}
 assert.equal(inpageSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
 assert.equal(inpageSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');
 assert.equal(menuSource.includes('attachShadow({ mode: \'closed\' })'), true, 'usernames in the menu stay in a closed shadow root');

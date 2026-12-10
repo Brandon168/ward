@@ -180,6 +180,26 @@ try {
     'the popover kept its fields and Ward filled them');
   console.log('a popover that closes on outside presses still fills from the menu');
 
+  // 4b. Shadow DOM web-component login form (like aa.com's <adc-text-input> + <adc-button>): autofocus does not pop
+  // the menu on its own; clicking the shadow input opens Ward's menu, picking a row fills both shadow fields and enables Submit.
+  const sh = await b.newPage('https://login.test/shadow');
+  await sh.send('DOM.enable');
+  await sleep(500);
+  assert.equal(await sh.eval(`!!document.querySelector('[data-ward-menu]')`), false, 'autofocus inside shadow DOM does not pop menu');
+  const shBox = await sh.eval(`(() => { const r = document.getElementById('username').shadowRoot.querySelector('input').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await sh.click(shBox.x, shBox.y);
+  await sh.waitFor(`!!document.querySelector('[data-ward-menu]')`, 10000);
+  await sleep(600);
+  rows = await menuButtons(sh);
+  const shAnn = rows.find((r) => r.text.endsWith('ann'));
+  assert.ok(shAnn, `shadow DOM menu rows: ${JSON.stringify(rows.map((r) => r.text))}`);
+  await sh.click(shAnn.x, shAnn.y);
+  await sh.waitFor(`document.getElementById('password').value === 'pw-ann'`, 5000);
+  assert.deepEqual(await sh.eval(`[document.getElementById('username').value, document.getElementById('password').value, document.getElementById('submit').disabled]`),
+    ['ann', 'pw-ann', false], 'shadow DOM inputs filled and submit button enabled');
+  await sh.close();
+  console.log('shadow DOM web-component login fills from the menu');
+
   // 5. A billing form like Skipify's paylink (floating labels, autocomplete="off", a state <select>): the menu under
   // "First name" lists the identity and a click fills the address; under "Card number" the card, and a click fills it.
   const co = await b.newPage('https://login.test/checkout');

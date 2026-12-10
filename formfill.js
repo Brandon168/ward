@@ -100,8 +100,33 @@
     }
   }
 
+  const shadowOf = (el) => el?.shadowRoot || (globalThis.HTMLElement && el instanceof HTMLElement && el.tagName.includes('-')
+    ? chrome?.dom?.openOrClosedShadowRoot?.(el) || null : null);
+  const deepFields = (root, out = [], depth = 0) => {
+    if (depth > 12) return out;
+    for (const el of root.querySelectorAll('*')) {
+      if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) out.push(el);
+      const s = shadowOf(el);
+      if (s) deepFields(s, out, depth + 1);
+    }
+    return out;
+  };
+  const deepActive = () => {
+    let a = document.activeElement, s, n = 0;
+    while (n++ < 16 && (s = shadowOf(a))?.activeElement && s.activeElement !== a) a = s.activeElement;
+    return a;
+  };
+  const deepClosest = (el, sel) => {
+    for (let cur = el, n = 0; cur && n++ < 16; cur = cur.getRootNode?.()?.host) {
+      const hit = cur.closest?.(sel);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
   const labelText = (el) => [...(el.labels || [])].map((l) => l.textContent).join(' ')
-    || el.closest?.('label')?.textContent || document.getElementById(el.getAttribute('aria-labelledby') || '')?.textContent
+    || el.closest?.('label')?.textContent
+    || (el.getRootNode?.()?.getElementById?.(el.getAttribute('aria-labelledby') || '') || document.getElementById(el.getAttribute('aria-labelledby') || ''))?.textContent
     || floatingLabel(el);
   // A floating label that isn't tied to its field (<div><input><span>First name</span></div>): the short text of the
   // nearest wrapper around this field and no other.
@@ -114,12 +139,17 @@
     }
     return '';
   };
-  const hints = (el) => ({
-    ac: el.getAttribute('autocomplete') || '', type: (el.type || '').toLowerCase(),
-    text: [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('data-testid'), labelText(el),
-      el.tagName === 'SELECT' && el.options[0]?.value === '' && el.options[0].text] // a select's "State" placeholder option
-      .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(),
-  });
+  const hints = (el) => {
+    const h = el.getRootNode?.()?.host, ownAc = el.getAttribute('autocomplete') || '';
+    return {
+      ac: ownAc && ownAc !== 'off' ? ownAc : h?.getAttribute?.('autocomplete') || ownAc,
+      type: (el.type || '').toLowerCase(),
+      text: [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('data-testid'), labelText(el),
+        h?.getAttribute?.('name'), h?.id, h?.getAttribute?.('placeholder'), h?.getAttribute?.('label-text'), h?.getAttribute?.('aria-label'),
+        el.tagName === 'SELECT' && el.options[0]?.value === '' && el.options[0].text] // a select's "State" placeholder option
+        .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(),
+    };
+  };
   const usable = (el) => {
     if (el.disabled || el.readOnly || el.type === 'hidden') return false;
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
@@ -131,7 +161,7 @@
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     el.focus();
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el.blur();
   }
@@ -143,7 +173,7 @@
       || opts.find((o) => want.some((w) => w.length > 2 && norm(o.textContent).startsWith(w)));
     if (!hit) return false;
     el.value = hit.value;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   }
@@ -166,7 +196,7 @@
   function readForm(want, typedOnly) {
     const typed = globalThis.bwliteTyped;
     const out = {};
-    for (const el of document.querySelectorAll('input, select, textarea')) {
+    for (const el of deepFields(document)) {
       if (!usable(el) || SKIP.test(el.type || '')) continue;
       const kind = classify(hints(el), want);
       if (!kind || (el.type === 'password' && kind !== 'cc-csc')) continue;
@@ -219,7 +249,7 @@
   // The focused field's kind for Ward's in-page menu (background.js asks after a click in a likely field): 'card',
   // 'identity' or null. Card first: "Name on card" is a card field, not the identity's name.
   globalThis.wardFieldKind = () => {
-    const el = document.activeElement;
+    const el = deepActive();
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || SKIP.test(el.type || '') || !usable(el)) return null;
     const h = hints(el);
     if (classify(h, 'card')) return 'card';
@@ -229,9 +259,9 @@
   // want: 'card' | 'identity'; d: the card or identity fields. Returns how many fields were filled.
   globalThis.wardFillForm = (want, d) => {
     if (!d || (want !== 'card' && want !== 'identity')) return 0;
-    const root = document.activeElement?.closest?.('form') || document;
+    const root = deepClosest(deepActive(), 'form') || document;
     let n = 0;
-    for (const el of root.querySelectorAll('input, select, textarea')) {
+    for (const el of deepFields(root)) {
       if (!usable(el) || SKIP.test(el.type || '')) continue;
       const kind = classify(hints(el), want);
       if (!kind || (el.type === 'password' && kind !== 'cc-csc')) continue; // never touch a login password

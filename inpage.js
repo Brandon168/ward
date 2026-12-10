@@ -11,27 +11,56 @@ if (!globalThis.bwliteFill) {
     const r = i.getBoundingClientRect();
     return r.width > 0 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && getComputedStyle(i).visibility !== 'hidden'; // page, not viewport: scrolled-off fields are real
   };
+  // Open shadow roots (and closed ones on custom elements via chrome.dom, when available) keep web-component inputs
+  // like <adc-text-input> (aa.com) reachable without touching Ward's own closed plain-div hosts.
+  const shadowOf = (el) => el?.shadowRoot || (globalThis.HTMLElement && el instanceof HTMLElement && el.tagName.includes('-')
+    ? chrome?.dom?.openOrClosedShadowRoot?.(el) || null : null);
+  const deepInputs = (root, out = [], depth = 0) => {
+    if (depth > 12) return out;
+    for (const el of root.querySelectorAll('*')) {
+      if (el instanceof HTMLInputElement) out.push(el);
+      const s = shadowOf(el);
+      if (s) deepInputs(s, out, depth + 1);
+    }
+    return out;
+  };
+  const deepActive = () => {
+    let a = document.activeElement, s, n = 0;
+    while (n++ < 16 && (s = shadowOf(a))?.activeElement && s.activeElement !== a) a = s.activeElement;
+    return a;
+  };
+  const deepClosest = (el, sel) => {
+    for (let cur = el, n = 0; cur && n++ < 16; cur = cur.getRootNode?.()?.host) {
+      const hit = cur.closest?.(sel);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const realTarget = (e) => e.composedPath?.()[0] || e.target;
+  const hostHints = (i) => {
+    const h = i.getRootNode?.()?.host;
+    return h ? `${h.getAttribute?.('autocomplete') || ''} ${h.getAttribute?.('name') || ''} ${h.id || ''} ${h.getAttribute?.('label-text') || ''} ${h.getAttribute?.('aria-label') || ''}` : '';
+  };
   // Only the focused field's form, so a search box elsewhere on the page is never taken for the username.
   // loose: with no password field, fall back to the only text field (the username step of a two-step login).
   // user is an input or undefined, never false: `false?.value` is undefined, and .trim() on it threw on every click.
-  // ponytail: fields inside shadow DOM aren't seen.
   // card: an app's sign-in card (data-ward-site): its fields say what they are
   const loginFields = (loose, card) => {
     if (card) {
-      const all = [...card.querySelectorAll('input')].filter(visible), by = (a) => all.find((i) => i.autocomplete === a);
+      const all = deepInputs(card).filter(visible), by = (a) => all.find((i) => i.autocomplete === a);
       return { all, user: by('username'), pw: by('current-password'), otp: by('one-time-code') };
     }
-    const root = document.activeElement?.closest('form') || document;
-    const all = [...root.querySelectorAll('input')].filter(visible), pw = all.find((i) => i.type === 'password');
+    const root = deepClosest(deepActive(), 'form') || document;
+    const all = deepInputs(root).filter(visible), pw = all.find((i) => i.type === 'password');
     const texts = (pw ? all.slice(0, all.indexOf(pw)) : all).filter((i) => ['text', 'email', 'tel'].includes(i.type));
-    const user = pw ? texts.at(-1) : texts.find((i) => i.type === 'email' || /user|email|login|webauthn/i.test(i.autocomplete + i.name + i.id)) || (loose && texts.length === 1 ? texts[0] : undefined);
+    const user = pw ? texts.at(-1) : texts.find((i) => i.type === 'email' || /user|email|login|webauthn/i.test(i.autocomplete + i.name + i.id + hostHints(i))) || (loose && texts.length === 1 ? texts[0] : undefined);
     return { all, user, pw };
   };
 
   let filling = false; // the fill focuses the fields; that must not reopen the menu under them
   // site: a card background.js trusts; the focused one naming it, else the newest
   globalThis.bwliteFill = (username, password, code, site) => {
-    const card = site && [document.activeElement?.closest?.('[data-ward-site]'), ...[...document.querySelectorAll('[data-ward-site]')].reverse()]
+    const card = site && [deepClosest(deepActive(), '[data-ward-site]'), ...[...document.querySelectorAll('[data-ward-site]')].reverse()]
       .find((c) => c?.dataset.wardSite === site);
     if (site && !card) return false;
     const { user, pw, otp } = loginFields(true, card);
@@ -41,7 +70,7 @@ if (!globalThis.bwliteFill) {
       el.focus();
       filling = false;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       filled = true;
     };
@@ -62,7 +91,7 @@ if (!globalThis.bwliteFill) {
     @media (prefers-color-scheme: light) { .box { --bg: #fff; --panel: #f6f7f9; --raised: #eef0f3; --fg: #14171c; --muted: #6b7280;
       --line: #e3e6ea; --accent: #2f6fec; box-shadow: 0 8px 24px #0f172a1f, 0 1px 3px #0f172a14; } }`;
   // for menu.js, which runs after this file in the same frame and world
-  globalThis.wardPage = { ask, loginFields, THEME, filling: () => filling };
+  globalThis.wardPage = { ask, loginFields, THEME, filling: () => filling, deepActive, deepClosest, realTarget, hostHints };
 
   // --- logins being submitted: background.js offers to save them after the page navigates
   // Ward: only a submit that follows real user input counts, at most one every 2 s, so a page can't script
@@ -74,11 +103,11 @@ if (!globalThis.bwliteFill) {
   const FORMISH = /cc-|card|cvv|cvc|csc|expir|\bexp|zip|postal|address|street|\bcity\b|first.?name|last.?name|given|family|phone/i;
   let watching = false;
   const note = (e) => {
-    const el = e.target;
+    const el = realTarget(e);
     if (!e.isTrusted || !(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) return;
     typed.set(el, el.value);
     if (!watching && el.type !== 'password' && location.protocol === 'https:'
-      && FORMISH.test(`${el.autocomplete} ${el.name} ${el.id} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''}`)) {
+      && FORMISH.test(`${el.autocomplete} ${el.name} ${el.id} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${hostHints(el)}`)) {
       watching = true;
       ask({ wardWatch: true });
     }
@@ -102,8 +131,8 @@ if (!globalThis.bwliteFill) {
     if (pws.length || username) ask({ bwliteSubmit: { username, password: pws.at(-1)?.value || '' } });
   }
   document.addEventListener('submit', capture, true);
-  document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement && capture(), true);
-  document.addEventListener('click', (e) => e.isTrusted && e.target.closest?.('button, input[type=submit], [role=button]') && capture(), true);
+  document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Enter' && realTarget(e) instanceof HTMLInputElement && capture(), true);
+  document.addEventListener('click', (e) => e.isTrusted && deepClosest(realTarget(e), 'button, input[type=submit], [role=button]') && capture(), true);
 
   // --- the save bar, top frame only
   let bar;

@@ -77,6 +77,41 @@ const CARD = `<!doctype html><html><head><meta charset="utf-8"><title>App</title
 <form data-ward-site="adp.example" onsubmit="return false"><input id="cu" type="text" autocomplete="username">
 <input id="cp" type="password" autocomplete="current-password"><button>Submit</button></form></body></html>`;
 
+// https://login.test/shadow: a login page whose fields and submit button live inside open shadow DOM web components
+// (modeled on aa.com's <adc-text-input> and <adc-button>): autofocus on username, button enables once both fill.
+const SHADOW = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow sign in</title></head>
+<body style="font:15px system-ui;padding:60px"><div style="width:300px">
+<x-field id="username" name="username" label-text="Username" type="text" autofocus></x-field>
+<x-field id="password" name="password" label-text="Password" type="password"></x-field>
+<x-btn id="submit">Log in</x-btn></div><script>
+  const sync = () => {
+    const u = document.getElementById('username'), p = document.getElementById('password'), b = document.getElementById('submit');
+    b.disabled = !(u.value && p.value);
+  };
+  customElements.define('x-field', class extends HTMLElement {
+    connectedCallback() {
+      const r = this.attachShadow({ mode: 'open' });
+      const id = 'in-' + this.id;
+      const lbl = document.createElement('label'); lbl.htmlFor = id; lbl.textContent = this.getAttribute('label-text') || '';
+      const i = document.createElement('input'); i.id = id; i.name = this.getAttribute('name') || ''; i.type = this.getAttribute('type') || 'text';
+      i.autocomplete = 'off'; i.style.cssText = 'display:block;width:100%;padding:8px;margin:4px 0 10px';
+      i.addEventListener('input', () => { this.value = i.value; sync(); });
+      this.value = '';
+      r.append(lbl, i);
+      if (this.hasAttribute('autofocus')) i.focus();
+    }
+  });
+  customElements.define('x-btn', class extends HTMLElement {
+    connectedCallback() {
+      const r = this.attachShadow({ mode: 'open' });
+      const b = document.createElement('button'); b.textContent = this.textContent; b.disabled = true;
+      r.append(b); this._b = b;
+    }
+    set disabled(v) { if (this._b) this._b.disabled = v; }
+    get disabled() { return !!this._b?.disabled; }
+  });
+</script></body></html>`;
+
 export async function startFront({ upstream = 'http://localhost:8099', port = 8443 } = {}) {
   const work = mkdtempSync(join(homedir(), '.cache', 'ward-front-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=vault.test',
@@ -85,7 +120,7 @@ export async function startFront({ upstream = 'http://localhost:8099', port = 84
   const server = https({ key: readFileSync(join(work, 'key.pem')), cert: readFileSync(join(work, 'cert.pem')) }, (req, res) => {
     if ((req.headers.host || '').startsWith('login.test')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(req.url === '/passkey' ? PASSKEY : req.url === '/popover' ? POPOVER : req.url === '/checkout' ? CHECKOUT : req.url === '/card' ? CARD : SIGNIN);
+      return res.end(req.url === '/passkey' ? PASSKEY : req.url === '/popover' ? POPOVER : req.url === '/checkout' ? CHECKOUT : req.url === '/card' ? CARD : req.url === '/shadow' ? SHADOW : SIGNIN);
     }
     const p = request({ host: up.hostname, port: up.port, path: req.url, method: req.method, headers: { ...req.headers, host: up.host } }, (r) => {
       res.writeHead(r.statusCode, r.headers);

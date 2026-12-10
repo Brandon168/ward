@@ -58,7 +58,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // and the popup's "Ward x.y.z is ready · Update now" line while a pulled version waits to load (0.16.3, ~0.7 KB).
 // first-party 338,000 -> 345,000 (2026-12-06): keep open Add/Edit form drafts across popup close/reopen (draft:popup in
 // session storage) and pop out Ward into a standalone mini window (#popout=, 0.17.0, ~5.6 KB).
-const BUDGET = { pageScriptsBytes: 32_500, firstPartyJsBytes: 345_000 };
+// pageScriptsBytes 32,500 -> 34,500, first-party 345,000 -> 349,000 (2026-12-10): Shadow DOM traversal, deep activeElement/
+// closest, composedPath listeners and shadow-host hints in inpage.js, menu.js, formfill.js and popup.js (0.17.1, ~1.7 KB
+// per-page, ~3.8 KB total), fixing web-component logins such as aa.com's <adc-text-input>.
+const BUDGET = { pageScriptsBytes: 34_500, firstPartyJsBytes: 349_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');

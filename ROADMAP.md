@@ -109,6 +109,10 @@
   window" button in the toolbar popup's top bar and Add/Edit header pops Ward out into a standalone mini window
   (`#popout=`) that stays open beside the page, carries the current site context and draft, and remembers its moved/resized
   bounds.
+- Shadow DOM autofill (0.17.1): login fill, the in-page field menu, save-on-submit capture, card/address fill and
+  generator Fill now traverse open shadow roots (and closed custom-element shadow roots via `chrome.dom` where
+  available), dispatch composed `input` events, and resolve `activeElement`/events across shadow boundaries, fixing
+  web-component login forms such as American Airlines (`login.aa.com`'s `<adc-text-input>`).
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
