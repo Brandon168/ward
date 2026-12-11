@@ -527,7 +527,7 @@ assert.equal(bridgeContext.wardHeld, null);
 console.log('bridge boundary checks ok');
 
 // Minimal Chrome storage/runtime harness for service-worker regressions; no browser or Docker is needed.
-const changesListeners = [], runtimeListeners = [], tabUpdates = [], sentTabs = [], createdWindows = [];
+const changesListeners = [], runtimeListeners = [], tabUpdates = [], sentTabs = [], createdWindows = [], installedListeners = [], openedPopups = [];
 const menuItems = [], menuClicks = [], offscreenMessages = [], alarmsCreated = [];
 const makeArea = (area) => {
   const data = new Map();
@@ -548,7 +548,7 @@ globalThis.chrome = {
     local: localStore, session: sessionStore,
     onChanged: { addListener: (fn) => changesListeners.push(fn) },
   },
-  action: { setBadgeBackgroundColor: () => {}, setBadgeText: async () => {}, openPopup: async () => {} },
+  action: { setBadgeBackgroundColor: () => {}, setBadgeText: async () => {}, openPopup: async (o) => { openedPopups.push(o); } },
   commands: { onCommand: { addListener: () => {} } },
   tabs: {
     query: async () => [], get: async (id) => ({ id, url: 'https://two.example/home' }),
@@ -557,7 +557,7 @@ globalThis.chrome = {
   },
   windows: { create: async (o) => createdWindows.push(o), update: async () => {} },
   runtime: { id: 'ward-test', onMessage: { addListener: (fn) => runtimeListeners.push(fn) }, sendMessage: async (m) => (offscreenMessages.push(m), { ok: true }),
-    getManifest: () => manifestJson },
+    getManifest: () => manifestJson, onInstalled: { addListener: (fn) => installedListeners.push(fn) } },
   scripting: { executeScript: async () => [],
     registerContentScripts: async (list) => list.forEach((x) => { if (registered.has(x.id)) throw new Error(`Duplicate script ID '${x.id}'`); registered.set(x.id, x); }),
     getRegisteredContentScripts: async ({ ids } = {}) => [...registered.values()].filter((x) => !ids || ids.includes(x.id)),
@@ -567,6 +567,25 @@ globalThis.chrome = {
   alarms: { create: (name, o) => alarmsCreated.push([name, o]) },
 };
 await import(`./background.js?offline=${Date.now()}`);
+// After Update now the reload's onInstalled ('update') opens Ward again where the click was; a stale, automatic or
+// other-version marker, or an install, opens nothing.
+{
+  const v = manifestJson.version, fire = async (reason) => { for (const fn of installedListeners) await fn({ reason }); };
+  const windowsBefore = createdWindows.length;
+  for (const [u, reason] of [[{ to: v, at: Date.now() - 3 * 60e3, from: 'popup' }, 'update'], [{ to: v, at: Date.now(), auto: true }, 'update'],
+    [{ to: '0.0.1', at: Date.now(), from: 'popup' }, 'update'], [{ to: v, at: Date.now(), from: 'popup' }, 'install']]) {
+    await localStore.set({ wardUpdated: u });
+    await fire(reason);
+  }
+  assert.equal(openedPopups.length + createdWindows.length - windowsBefore, 0, 'only a fresh Update now marker reopens Ward');
+  await localStore.set({ wardUpdated: { to: v, at: Date.now(), from: 'popup' } });
+  await fire('update');
+  assert.equal(openedPopups.length, 1, 'Update now from the toolbar popup opens the popup again');
+  await localStore.set({ wardUpdated: { to: v, at: Date.now(), from: 'popout' } });
+  await fire('update');
+  assert.match(createdWindows.at(-1)?.url || '', /^popup\.html#popout=/, 'Update now from the pop-out opens a pop-out again');
+  await localStore.remove('wardUpdated');
+}
 const sendRuntime = (message, sender = { tab: { id: 1 }, url: 'https://one.example/' }) => new Promise((resolve) => {
   for (const listener of runtimeListeners) {
     let answered = false;
@@ -1335,6 +1354,7 @@ function makePopup(hash, initial = {}, options = {}) {
       get: async (id) => ({ id, windowId: 1 }),
     },
     runtime: {
+      getManifest: () => ({ version: options.version || '0.0.0' }), reload: () => { state.reloaded = true; },
       sendMessage: async (message) => {
         runtimeMessages.push(message);
         return options.onRuntime ? options.onRuntime(message) : {};
@@ -1353,7 +1373,7 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   vm.runInNewContext(popupProgram, context, { filename: 'popup-harness-popup.js' });
   return { local, session, sent, runtimeMessages, parentMessages, windowsCreated, app, context, api: context.__popup,
-    get closed() { return state.closed; } };
+    get closed() { return state.closed; }, get reloaded() { return !!state.reloaded; } };
 }
 
 const pkRequest = { id: 'request', kind: 'get', options: { challenge: 'c', rpId: 'example.com' },
@@ -1406,11 +1426,49 @@ assert.ok(!excludePk.closed && findButton(excludePk.app, 'Use device or security
 assert.equal(findButton(excludePk.app, 'Save as new login'), null, 'an excluded create offers no save');
 assert.ok(findButton(excludePk.app, '1 locked'), 'a locked vault can be unlocked from the passkey window');
 
-// Opening the popup syncs a vault last synced over 5 minutes ago in the background; a recent one is left alone.
 const textOf = (node) => `${node?.textContent || ''} ${(node?.children || []).map(textOf).join(' ')}`;
 const findById = (node, id) => node?.id === id ? node : (node?.children || []).reduce((f, c) => f || findById(c, id), null);
 // The first form in a view (the gates wrap their form in a section, so it is not always a direct child of the view).
 const formIn = (node) => (node?.tagName === 'FORM' ? node : (node?.children || []).reduce((f, c) => f || formIn(c), null));
+// Update now: the button says "Updating…" at once, leaves the marker, then reloads. The next open (the reload loaded
+// the marker's version) says "Updated to Ward x" once, with "Unlock to continue." on the unlock gate; a stale marker
+// from a click says nothing, the quiet reload's (auto) says it whenever the next open is. Ward's windows for a page leave it.
+{
+  const open = { 'acct:key': popupKey, 'acct:list': JSON.stringify(popupList('acct')) };
+  const ready = makePopup('', { local: { accounts: [popupAccount('acct', 'Vault')] }, session: { ...open, updateReady: '9.9.9' } });
+  await ready.api.start();
+  assert.match(textOf(ready.app), /Ward 9\.9\.9 is ready\./);
+  const btn = findButton(ready.app, 'Update now');
+  const clicked = btn.onclick();
+  assert.ok(btn.disabled && btn.textContent === 'Updating…', 'the click shows at once');
+  await clicked;
+  assert.ok(ready.reloaded, 'then Ward reloads');
+  const mark = (await ready.local.get('wardUpdated')).wardUpdated;
+  assert.equal(mark.to, '9.9.9');
+  assert.equal(mark.from, 'popup');
+  assert.ok(Date.now() - mark.at < 5e3);
+  const cases = [
+    [{ ...mark }, open, 'Updated to Ward 9.9.9. '],
+    [{ ...mark }, {}, 'Updated to Ward 9.9.9. Unlock to continue.'],
+    [{ ...mark, at: Date.now() - 3 * 60e3 }, open, null],
+    [{ to: '9.9.9', at: Date.now() - 864e5, auto: true }, open, 'Updated to Ward 9.9.9. '],
+    [{ ...mark, to: '9.9.8' }, open, null],
+  ];
+  for (const [wardUpdated, session, line] of cases) {
+    const next = makePopup('', { local: { accounts: [popupAccount('acct', 'Vault')], wardUpdated }, session: { ...session } }, { version: '9.9.9' });
+    await next.api.start();
+    const text = textOf(next.app);
+    if (line) assert.ok(text.includes(line), `says ${line}`);
+    else assert.ok(!text.includes('Updated to'), 'a stale or other-version marker says nothing');
+    if (line?.endsWith(' ')) assert.ok(!text.includes('Unlock to continue'), 'an open vault is not asked to unlock');
+    assert.equal((await next.local.get('wardUpdated')).wardUpdated, undefined, 'the marker is used once');
+  }
+  const pkWin = makePopup('#pk=gone', { local: { accounts: [popupAccount('acct', 'Vault')], wardUpdated: { ...mark } }, session: { ...open } }, { version: '9.9.9' });
+  await pkWin.api.start();
+  assert.ok((await pkWin.local.get('wardUpdated')).wardUpdated, 'a window for a page leaves the marker for the popup');
+}
+
+// Opening the popup syncs a vault last synced over 5 minutes ago in the background; a recent one is left alone.
 for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now() - 60e3, false]]) {
   let syncCalls = 0;
   const fresh = [{ id: 'fresh-item', name: 'Login', username: 'fresh-user', password: 'p', uris: ['https://example.com'] }];

@@ -16,7 +16,7 @@ const list = [
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
 ].map((i) => ({ rev: '2026-11-08T00:00:00Z', ...i, ...(['gh', 'wf'].includes(i.id) && { note: true }) })); // the details pane's "Last edited"; items with notes
 // The unlock screen's views: every vault is locked (no keys in session storage). 'locked-several' adds a second vault.
-const LOCKED = ['locked', 'locked-touch', 'locked-several', 'locked-error', 'locked-busy'];
+const LOCKED = ['locked', 'locked-touch', 'locked-several', 'locked-error', 'locked-busy', 'updated-locked'];
 const locked = LOCKED.includes(view);
 // Every vault has its KDF (the unlock needs it); the busy view's is slow enough to see the wait.
 const kdf = view === 'locked-busy' ? { kdf: 0, kdfIterations: 2000000 } : { kdf: 0, kdfIterations: 600000 };
@@ -41,6 +41,9 @@ const handoffs = {
   'save-update': { 'save:demo': { kind: 'update', tabId: 1, origin: 'https://amazon.com', a: 'v', id: 'am', username: 'ann@example.com', password: 'pw8', expires: later } },
   'save-card': { 'save:demo': { kind: 'form', tabId: 1, origin: 'https://shop.example', expires: later,
     card: { brand: 'Mastercard', number: '5555555555554444', expMonth: '7', expYear: '2030', code: '321', cardholderName: 'Ann Lee' } } },
+  // a pulled version waiting to load: the banner's Update now (update-busy clicks it: "Updating…", the reload never comes)
+  'update': { updateReady: '0.23.2' },
+  'update-busy': { updateReady: '0.23.2' },
   // a login waiting for its second step (popup.js twoStepView); the key is the sample all-zero one
   'twostep': { twostep: { server: 'https://bw.example', email: 'me@example.com', label: 'Personal', kdf: { kdf: 0, kdfIterations: 600000 },
     hash: 'aGFzaA==', key, need: '2fa', provider: 7, expires: later,
@@ -54,6 +57,7 @@ const handoffs = {
 const touchOn = ['locked-touch', 'locked-several', 'touch'].includes(view);
 const localData = { accounts,
   ...(touchOn && { touchUnlock: { createdAt: Date.now() - 20 * 864e5, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) } }),
+  ...(view.startsWith('updated') && { wardUpdated: { to: '0.23.2', at: Date.now() } }), // Update now's marker: the next open says so
   used: { 'v:am': Date.now() - 1000, 'v:vi': Date.now() - 2000, 'v:ho': Date.now() - 3000 } };
 // Reads of local storage wait for the sample ciphers below (the item window opens one at once).
 let seeded;
@@ -91,6 +95,10 @@ window.wardPreviewSeed = async (bw) => {
     if (pw) (pw.value = 'not-the-password', pw.form.requestSubmit());
     return;
   }
+  if (view === 'update-busy') {
+    for (let n = 0; n < 50 && !document.querySelector('.update button'); n++) await new Promise((r) => setTimeout(r, 50));
+    return document.querySelector('.update button')?.click();
+  }
   if (view === 'generator') { // the split view's generator panel, over GitHub's details
     for (let n = 0; n < 50 && !document.querySelector('button[title="Generator"]'); n++) await new Promise((r) => setTimeout(r, 50));
     return document.querySelector('button[title="Generator"]')?.click();
@@ -109,7 +117,7 @@ window.chrome = {
     session: area({ ...(!locked && view !== 'touch' && { 'v:key': key, 'v:list': JSON.stringify(list) }), ...handoffs }), onChanged: { addListener() {} } },
   tabs: { query: async () => [{ id: 1, url: 'https://github.com/login', windowId: 1 }], get: async () => ({ id: 1, url: 'https://github.com/login', windowId: 1 }),
     sendMessage: async () => null, create: async () => ({}), captureVisibleTab: async () => blankShot },
-  runtime: { sendMessage: async () => null, getManifest: () => ({ version: 'preview' }) },
+  runtime: { sendMessage: async () => null, getManifest: () => ({ version: view.startsWith('updated') ? '0.23.2' : 'preview' }), reload() {} },
   scripting: { executeScript: async (o) => (o.func?.name === 'passwordFields' ? [{ result: 2 }] : []) }, // the sample page has a sign-up form action: { openPopup: async () => {} },
   windows: { create: async () => {}, update: async () => {}, getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }) },
 };

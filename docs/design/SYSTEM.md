@@ -164,6 +164,10 @@ copies drift ("design tokens in step").
   slides over the detail pane instead of replacing the popup, and closes back to it. Work follows the selection, not
   the keystroke: the pane is rebuilt only when the selected item changes.
 - Feedback goes on the control that caused it (a copied button turns `--ok`), not in toasts.
+- The update banner (`.update`, over the list; `updateBanner()` in popup.js): "Ward x is ready." with a `.link`
+  "Update now", which turns into a disabled "Updating…" at full strength (a state, not a faded button) until the reload.
+  The next open says "Updated to Ward x." in the same slot (`.update.done`, an `--ok` border, `role="status"`), over the
+  unlock gate too, ending "Unlock to continue." there. Once per update.
 
 ## Motion
 

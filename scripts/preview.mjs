@@ -44,6 +44,10 @@ const VIEWS = [
   ['ward-item.html', 'Ward: item details', 'item', ''], // the popup, opened on GitHub's details
   ['ward-item-window.html', 'Ward: item details in a window', 'item-window', '#item=demo'], // its New window button
   ['ward-qr.html', 'Ward: scan a one-time code QR', 'qr', '#qr=demo'], // the right-click menu's Scan QR code for one-time code
+  ['ward-update.html', 'Ward: update ready', 'update', ''], // a pulled version waiting: the banner's Update now
+  ['ward-update-busy.html', 'Ward: updating', 'update-busy', ''], // Update now clicked, just before the reload
+  ['ward-updated.html', 'Ward: updated', 'updated', ''], // the next open after the reload
+  ['ward-updated-locked.html', 'Ward: updated, locked', 'updated-locked', ''], // the same with the vaults locked by the reload
   ['ward-generator.html', 'Ward: generator panel', 'generator', ''], // the split view's generator, over the details
 ];
 mkdirSync(join(root, 'preview'), { recursive: true });

@@ -249,12 +249,22 @@ async function reloadIfUpdated() {
     if (Object.entries(s).some(([k, o]) => /^(pending|draft|save):|^pasteNext$/.test(k) && (o?.expires > now || now - o?.at < 15 * 60e3))) return;
     if (await chrome.alarms.get('ward-clipboard')) return;
     if ((await openAccounts()).length && (await chrome.idle?.queryState(300)) === 'active') return;
-    await local.set({ selfReload: disk });
+    await local.set({ selfReload: disk, wardUpdated: { to: disk, at: Date.now(), auto: true } }); // the next open says so
     chrome.runtime.reload();
   } catch (e) { console.warn('Ward self-update', e?.message); }
 }
 chrome.alarms?.onAlarm?.addListener((x) => x.name === 'ward-sync' && reloadIfUpdated());
 chrome.runtime.onStartup?.addListener(reloadIfUpdated);
+// After Update now, Ward opens again where the click was (the reload closed it), saying the update landed. Chrome may
+// refuse a popup without a focused window: then the next open says it.
+chrome.runtime.onInstalled?.addListener(async ({ reason }) => {
+  const u = reason === 'update' && (await local.get('wardUpdated')).wardUpdated;
+  if (!u || u.auto || !(Date.now() - u.at < 120e3) || u.to !== chrome.runtime.getManifest().version) return;
+  try {
+    if (u.from === 'popout') await wardWindow({ url: `popup.html#popout=${crypto.randomUUID()}`, type: 'popup', width: 680, height: 580, focused: true });
+    else await chrome.action.openPopup();
+  } catch {}
+});
 
 // --- autofill shortcut (Ctrl/Cmd+Shift+L): the top login, as the popup's highlighted Fill -------------
 

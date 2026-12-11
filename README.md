@@ -70,7 +70,8 @@ for the security reviews.
 The unpacked extension ID is always `nnejaecbmnadljdpinaljbdpfcoocain` (pinned by `key` in `manifest.json`).
 Loading from a specific commit means nothing changes until you pull. After a pull that brings a newer version, Ward
 reloads itself within about 5 minutes once no Ward window, save offer or recent input is in the way; an unlocked vault
-locks on that reload (0.15.1).
+locks on that reload (0.15.1). The popup's **Update now** loads it at once and the next open says "Updated to Ward x"
+(0.23.2).
 
 ## Features
 

@@ -140,6 +140,11 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Update now says what it did (0.23.2): the banner's **Update now** turns into a disabled "Updating…" at once, Ward
+  reloads a moment later and opens again where the click was (the toolbar popup, or the pop-out window; Chrome may
+  refuse to open the popup, then the next open says it). That open, within 2 minutes, shows "Updated to Ward x."
+  in the banner's place, with "Unlock to continue." on the unlock screen the reload left. The quiet automatic reload
+  leaves the same line for whenever Ward is next opened. Once each; popup.js and background.js only, pages unchanged.
 - Per-page diet (0.23.1): the code every page loads is back from 39.9 KB to 35.1 KB. The sign-in-after-fill submit
   rules (signin.js) go into a frame only after a fill that asks for them, and the save bar (savebar.js) only when Ward
   offers a save; background.js injects both. No behaviour change: the tests and the fill, sign-in, one-time code, QR

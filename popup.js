@@ -172,6 +172,7 @@ async function run(btn, err, fn, busy) {
 }
 
 let updateReady = null; // a newer version in the folder, waiting to load (session updateReady, set by background.js)
+let updated = null; // the version a reload just loaded (local wardUpdated, left by Update now or background.js): said this open
 let asked0 = false; // start() asked for Touch ID (or chose not to) for this window
 // A page with no hash and no tab of its own is the toolbar popup, whatever theme.js could tell before the first paint
 // (Vivaldi can miss it there). Without the mark the popup lays out as a window: its list gets no height and shows empty.
@@ -188,10 +189,16 @@ async function start() {
   await markToolbar();
   [st, s, [tab]] = await Promise.all([
     local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
-      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'fillTotpNext', 'signInAfterFill', 'noSignInSites', 'generator', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
+      'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'fillTotpNext', 'signInAfterFill', 'noSignInSites', 'generator', 'wardUpdated', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   bw.setDefaultMatch(st.defaultMatch);
   if (typeof s.updateReady === 'string' && s.updateReady !== chrome.runtime.getManifest().version) updateReady = s.updateReady;
+  // Update now (within 2 min) or the quiet reload left a marker: this open says the update landed, then it is gone.
+  const u = st.wardUpdated;
+  if (u && (!mode || mode === 'popout')) {
+    local.remove('wardUpdated');
+    if (u.to === chrome.runtime.getManifest().version && (u.auto || Date.now() - u.at < 120e3)) updated = u.to;
+  }
   if (mode === 'pk') {
     if (!(pk = s[`pk:${modeKey}`])) return window.close();
     if (!['create', 'get'].includes(pk.kind) || typeof pk.id !== 'string' || !Number.isInteger(pk.tabId)
@@ -596,6 +603,24 @@ function twoStepView(p) {
 // The unlock screen (SYSTEM.md "Gate"): who is locked, then the way in. With Touch ID set up it is the primary action and
 // the master password the secondary route, under "or use master password". Enter submits the password, which opens every
 // locked vault it fits (one password can open several). A wrong password keeps the field, marks it and selects it.
+// The banner over the list: a pulled version waiting for a quiet moment to load (background.js reloadIfUpdated) with
+// Update now, or the version a reload just loaded (also over the unlock gate, since the reload locked the vaults).
+function updateBanner(gated) {
+  if (updated) return h('p', { className: 'update done', role: 'status' }, `Updated to Ward ${updated}.${gated ? ' Unlock to continue.' : ''}`);
+  if (gated || !updateReady) return null;
+  const btn = h('button', { className: 'link', title: 'Reloads Ward with the new version; open vaults lock', onclick: () => updateNow(btn) }, 'Update now');
+  return h('p', { className: 'update' }, `Ward ${updateReady} is ready.`, btn);
+}
+// The reload closes every Ward page at once: the button says so first, and a marker tells the next open (and
+// background.js, which opens Ward again where the click was) that the update landed.
+async function updateNow(btn) {
+  btn.disabled = true;
+  btn.textContent = 'Updating…';
+  await local.set({ wardUpdated: { to: updateReady, at: Date.now(), from: mode === 'popout' ? 'popout' : 'popup' } }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 150));
+  chrome.runtime.reload();
+}
+
 function unlockView() {
   if (mode === 'save') return closeSave();
   const todo = locked();
@@ -644,7 +669,7 @@ function unlockView() {
       await entered();
     }, 'Waiting for Touch ID…')),
   }, 'Unlock with Touch ID');
-  render(gate('Ward is locked', 'Unlock to fill your logins.',
+  render(updateBanner(true), gate('Ward is locked', 'Unlock to fill your logins.',
     todo.length > 1 && h('h2', {}, 'Locked vaults · one password for all'),
     todo.map((a) => whoRow(vaultAvatar(a), a.label, a.email)),
     touchBtn, touchBtn && terr, touchBtn && h('p', { className: 'or' }, 'or use master password'),
@@ -1249,9 +1274,7 @@ function vaultView() {
   const btns = [barBtn('plus', 'New item', () => editView(null)), genBtn, syncBtn, barBtn('lock', 'Lock all vaults', lockAll),
     barBtn('gear', 'Settings', settingsView), toolbar && barBtn('launch', 'Open in a new window', () => popOutApp().catch((e) => status(e.message)))].filter(Boolean);
   const search = h('header', {}, icon('search'), q), statusLine = h('p', { id: 'status', className: 'err' });
-  // A pulled version waits for a quiet moment to load (background.js reloadIfUpdated); this loads it now.
-  const update = updateReady && h('p', { className: 'update' }, `Ward ${updateReady} is ready.`,
-    h('button', { className: 'link', title: 'Reloads Ward with the new version; open vaults lock', onclick: () => chrome.runtime.reload() }, 'Update now'));
+  const update = updateBanner();
   const foot = (stillLocked > 0 || multi) && h('footer', {},
     h('span', {}, stillLocked > 0 && h('button', { className: 'link', onclick: unlockView }, `${stillLocked} locked`)),
     h('button', { className: 'link', onclick: accountsView }, `Vaults (${accounts.length})`));

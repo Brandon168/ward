@@ -185,6 +185,12 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     folder's `manifest.json` (or pull a newer commit). Nothing reloads while the popup is open. Close it and leave the
     vault locked (or stop typing for 5 minutes): within about 5 minutes the extensions page shows the new version, and
     the vault is locked. Put the version back afterwards.
+    **Update now (0.23.2)**: raise the version again and open the popup: a banner says "Ward x is ready." Click **Update
+    now**: it turns into "Updating…" (disabled), the popup closes, and Ward's popup opens again by itself (if Chrome
+    doesn't, click the icon) saying "Updated to Ward x. Unlock to continue." above the unlock screen; with a vault that
+    stays open (Never lock) just "Updated to Ward x." Close and reopen: the line is gone. Do the same from the
+    pop-out window (Open in a new window): the pop-out comes back. After the automatic reload above, the next open says
+    "Updated to Ward x." too.
 28. **One-time code from a setup QR code (0.19.0)**: open a page showing a TOTP setup QR code (a site's "set up
     authenticator app" step, or any page with an `otpauth://totp/` QR code). Toolbar popup → the site's login → Edit →
     **Scan** beside TOTP: the field fills with the `otpauth://` link and Scan flashes green; Save, and the login shows a
