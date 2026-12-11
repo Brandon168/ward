@@ -82,7 +82,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // close motion on the in-page menu, save bar and pill, hover/press states, view-enter motion in the popup (~2 KB).
 // pageScriptsBytes 40,500 -> 35,500 (2026-12-10): the per-page diet (0.23.1): the sign-in rules (signin.js) and the save
 // bar (savebar.js) are injected by background.js only when used; pages carry 35,077 bytes.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 376_500 };
+// first-party 376,500 -> 379,000 (2026-12-10): Update now says "Updating…", reopens Ward after the reload and the next
+// open says "Updated to Ward x" (0.23.2; popup.js and background.js only, ~2.1 KB); pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 379_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
