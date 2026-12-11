@@ -4,13 +4,11 @@ if (globalThis.wardSignInStep && globalThis.wardPage) {
   globalThis.wardSignInStep = null;
   const SIGN_IN = /^\W*(log ?in|log ?on|sign ?in|sign ?on|continue|next|submit|verify|go|anmelden|weiter|connexion|se connecter|suivant|entrar|iniciar sesi[oó]n|siguiente|accedi|avanti)\W*$/i;
   const shown = (b) => b && !b.disabled && b.getAttribute?.('aria-disabled') !== 'true' && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden';
-  const NOT_SIGN_IN = /sign ?up|register|create|join|forgot|reset/i;
   const label = (b) => (b.value && b.tagName === 'INPUT' ? b.value : b.textContent || b.getAttribute?.('aria-label') || '').trim();
   const submitter = (form, field) => {
     if (form) {
       const own = [...form.elements].filter((e) => (e.type === 'submit' || e.type === 'image') && shown(e));
-      const b = own.find((x) => SIGN_IN.test(label(x))) || (own.length === 1 ? own[0] : null);
-      return b && !NOT_SIGN_IN.test(label(b)) ? b : null;
+      return own.find((x) => SIGN_IN.test(label(x))) || null;
     }
     for (let el = field.getRootNode?.()?.host || field, n = 0; (el = el.parentElement || el.getRootNode?.()?.host) && n++ < 8;) {
       const hit = [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b)));

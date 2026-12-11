@@ -140,6 +140,7 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Sign-in-after-fill fix (0.23.3): signin.js only clicks a form's submit button when its label matches SIGN_IN, dropping the sole-button fallback so password-gated confirmation forms (Delete account, Disable 2FA, Confirm transfer) fill without auto-submitting (#1904).
 - Update now says what it did (0.23.2): the banner's **Update now** turns into a disabled "Updating…" at once, Ward
   reloads a moment later and opens again where the click was (the toolbar popup, or the pop-out window; Chrome may
   refuse to open the popup, then the next open says it). That open, within 2 minutes, shows "Updated to Ward x."
