@@ -8,12 +8,16 @@ on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**']
   workflow_call:
+  # Weekly drift check: the speed gate against the pinned baseline (perf-thresholds.json), not the previous push.
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 # Actions are pinned to full commit SHAs (a tag can be moved; a compromised Action is how the
@@ -117,12 +121,13 @@ jobs:
           echo "no Chromium on this runner" >&2; exit 1
       - name: Wait for Vaultwarden
         run: timeout 60 sh -c 'until curl -sf localhost:8099/alive; do sleep 1; done'
-      - name: Speed gate against the previous build (the commit before this push; else HEAD^)
+      - name: Speed gate against the previous build (the commit before this push; else HEAD^; scheduled/manual runs, the pinned baseline)
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then node scripts/perf-gate.mjs --base "$BEFORE" --json gate.json
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then node scripts/perf-gate.mjs --base baseline --json gate.json
+          elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then node scripts/perf-gate.mjs --base "$BEFORE" --json gate.json
           else node scripts/perf-gate.mjs --json gate.json; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -7,7 +7,7 @@
 //   - a timing is over its hard ceiling (slow drift that no single commit shows).
 // Before failing it runs one more round on each side and judges again on the median over all rounds, to absorb noise.
 // Thresholds: scripts/perf-thresholds.json. Needs Vaultwarden on :8099 and Chromium (CHROMIUM=path), like perf.mjs.
-//   node scripts/perf-gate.mjs [--base <rev>] (default HEAD^)
+//   node scripts/perf-gate.mjs [--base <rev>|baseline] (default HEAD^; baseline = the pinned build in perf-thresholds.json)
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const T = JSON.parse(readFileSync(join(root, 'scripts/perf-thresholds.json'), 'utf8'));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
-const base = git('rev-parse', arg('base', 'HEAD^')), head = git('rev-parse', 'HEAD');
+const baseArg = arg('base', 'HEAD^'), base = git('rev-parse', baseArg === 'baseline' ? T.baseline : baseArg), head = git('rev-parse', 'HEAD');
 const work = mkdtempSync(join(tmpdir(), 'ward-gate-')), baseTree = join(work, 'base');
 git('worktree', 'add', '--detach', baseTree, base);
 process.on('exit', () => { try { git('worktree', 'remove', '--force', baseTree); } catch {} });

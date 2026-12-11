@@ -40,9 +40,18 @@ Ward must feel instant. Changes to the popup's start, the list, matching in `bw.
 are measured with `node scripts/perf.mjs` before and after (docs/performance.md has the method and budgets). Prefer
 work done once (at sync, per view) over work per keystroke or per item, and build UI only when it shows.
 
+- **Price the speed before building, not after the gate trips.** A feature's plan names which hot paths it touches
+  (every page load, a keystroke, the popup's start, the menu, Fill) and what it adds there, and keeps itself off them by
+  default: code that only some pages or some fills need loads when used (the 0.23.1 sign-in rules and save bar), work
+  runs once at sync or per view, not per keystroke or per item. Before pushing, run `node scripts/perf-gate.mjs`
+  (throwaway Vaultwarden on :8099) and put the before/after numbers and the per-page KB in the report. If the plan can't
+  stay off a hot path, say what it costs before building it.
 - **The speed gate fails CI** when a commit makes a timing clearly worse than the commit before it (over 25% and over
   3 ms), drops a frame or shifts layout, or crosses a hard ceiling (`scripts/perf-thresholds.json`). When it trips,
   fix the cost first. If the cost is accepted, the commit says why and updates the thresholds in the same commit.
+- **Weekly drift check**: scheduled CI (Mondays, or run it by hand) runs the same gate against a pinned baseline build
+  (`baseline` in `scripts/perf-thresholds.json`), so small slowdowns that each pass on their own still add up to a
+  failure. Move the baseline forward only in its own commit with the reason (a deliberate speed-up, an accepted cost).
 - **Size budgets don't ratchet**: `scripts/guard.mjs` fails when one commit both raises `pageScriptsBytes` or
   `firstPartyJsBytes` and changes shipped code. Shrink the change first; a raise that is really needed is its own
   commit (only `scripts/guard.mjs`, its reason in the log above `BUDGET`), made before the feature commit.

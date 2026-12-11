@@ -116,6 +116,11 @@ Over a threshold, it runs one more round on each side and judges again on all ro
 a push. The job summary shows the table; `gate.json` (artifact) has every round. 2,000-item runs stay manual
 (`node scripts/perf.mjs`).
 
+**Weekly drift check.** Each push is only compared with the push before it, so ten pushes that each add 10% pass one
+by one. A scheduled CI run (Mondays 09:17 UTC, or `gh workflow run ci.yml`) runs the same gate with `--base baseline`:
+main against the build pinned as `baseline` in `scripts/perf-thresholds.json` (0.23.1, `ba77f9a`), with the same 25% and
+3 ms rule. Move the baseline forward only in its own commit, with the reason.
+
 When the gate trips, fix the cost first. If it is accepted (a feature worth the milliseconds), the commit says why and
 updates `scripts/perf-thresholds.json` in the same commit.
 
