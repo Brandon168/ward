@@ -276,7 +276,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (!item) return v.open < v.accounts.length ? openUnlock({ tab }) : chrome.action.openPopup().catch(() => {}); // locked or nothing saved: show why
   if (version !== stateVersion) return;
   const code = await fillCode(v, item);
-  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), signInAt(v, tab.url)) && version === stateVersion) {
+  if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), (href) => signInAt(v, tab.url, href)) && version === stateVersion) {
     await markUsed(item, version);
     if (code) scheduleClipboardClear(); // the page put the one-time code on the clipboard
   }
@@ -431,7 +431,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   }
   if (what === 'fill') {
     const code = await fillCode(v, item);
-    if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), signInAt(v, tab.url)) && version === stateVersion) {
+    if (await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), (href) => signInAt(v, tab.url, href)) && version === stateVersion) {
       await markUsed(item, version);
       if (code) scheduleClipboardClear();
     }

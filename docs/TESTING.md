@@ -197,6 +197,8 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     running code that matches another authenticator app's. Right-click a field on that page → Ward → the login → **Scan
     QR code for one-time code…**: a Ward window opens on the login's edit form with the field already filled. A page with
     no QR code says "No QR code found"; a plain link QR code says it isn't a one-time code setup. Nothing is saved until Save.
+    From the right-click window, switch the browser to another tab and press Scan: it says to switch back and reads
+    nothing (0.23.4). A read-only (shared, no-edit) login has no Scan.
     Automated: `xvfb-run -a node scripts/e2e-qr.mjs` captures a real tab and decodes it in Chromium.
 29. **One-time code on the next page (0.20.0)**: with a login that has a TOTP secret for a site with two-step sign-in
     (e.g. a GitHub test account), fill it from the toolbar, the shortcut or Ward's menu and sign in: on the two-step page

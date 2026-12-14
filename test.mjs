@@ -244,6 +244,9 @@ for (const [f, why] of [[{ frameId: 0, result: ['https://evil.example/', 'https:
   assert.equal(await goes(login, true), true, 'asked: the page may sign in');
   assert.equal(await goes(login), false, 'by default: fill only');
   assert.equal(await goes({ ...login, reprompt: 1 }, true), false, 'never for a login that asks for the master password');
+  // #1906: a per-frame rule: a frame on a "not here" site fills but never signs in
+  assert.equal(await goes(login, (href) => !href.startsWith('https://example.com/')), false, 'the frame\'s own URL decides');
+  assert.equal(await goes(login, () => true), true);
 }
 if (oldChrome) globalThis.chrome = oldChrome;
 else delete globalThis.chrome;
@@ -1582,7 +1585,7 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
   // The toolbar popup's edit form scans the window of the tab it was opened on.
   const tbScans = [];
   const tb = makePopup('', { local: await stored(), session: { 'acct:key': popupKey, 'acct:list': listed } },
-    { tabs: [{ id: 9, windowId: 7, url: 'https://bank.example/login' }], qr: { scanTab: async (w) => (tbScans.push(w), uri) } });
+    { tabs: [{ id: 9, windowId: 7, url: 'https://bank.example/login' }], qr: { scanTab: async (w, page) => (tbScans.push(w, page), uri) } });
   await tb.api.start();
   findTitle(tb.app, /^Open · Bank/).onclick({ stopPropagation() {} });
   await settle(() => findTitle(tb.app, /^Edit · Bank/));
@@ -1592,7 +1595,19 @@ for (const [lastSync, expectSync] of [[Date.now() - 6 * 60e3, true], [Date.now()
   assert.ok(scanBtn, 'the edit form has Scan, naming the page\'s site');
   await scanBtn.onclick({});
   await settle(() => findPh(tb.app, 'Secret or otpauth:// URI')?.value === uri);
-  assert.deepEqual(tbScans, [7], 'Scan captures the browser window the popup was opened on');
+  assert.deepEqual(JSON.parse(JSON.stringify(tbScans)), [7, { tabId: 9, url: 'https://bank.example/login' }], 'Scan captures the browser window the popup was opened on, that tab only (#1916)');
+  // #1918: a read-only login's form has no Scan and the #qr= window doesn't capture the tab for it
+  const roScans = [];
+  const roLocal = await stored();
+  roLocal['acct:c:cipher'] = { ...roLocal['acct:c:cipher'], edit: false };
+  const ro = makePopup('#qr=q5', { local: roLocal, session: { 'acct:key': popupKey, 'acct:list': listed,
+    'qr:q5': { ...handoff, tabId: 9, windowId: 4, url: 'https://bank.example/settings/2fa' } } },
+  { qr: { scanTab: async (w) => (roScans.push(w), uri) } });
+  await ro.api.start();
+  await settle(() => findButton(ro.app, 'Read-only'));
+  assert.ok(findButton(ro.app, 'Read-only'), 'the read-only form opens');
+  assert.equal(findTitle(ro.app, /setup QR code/), null, 'no Scan on a read-only login');
+  assert.deepEqual(roScans, [], 'and no capture');
   assert.equal(findPh(tb.app, 'Secret or otpauth:// URI').value, uri);
 }
 
@@ -2376,6 +2391,21 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   await assert.rejects(qr.otpUri('otpauth://totp/x?secret=1!'), /no usable secret/);
   const blank = new Uint8ClampedArray(64 * 64 * 4).fill(255);
   assert.equal(qr.decode(blank, 64, 64), null, 'no QR code: null');
+  // #1916: Scan captures only the page's own tab; #1917: an empty capture is a plain error, not a TypeError
+  const was = globalThis.chrome;
+  let captured = 0, front = { id: 9, url: 'https://bank.example/2fa' }, shot = '';
+  globalThis.chrome = { tabs: { query: async () => [front], captureVisibleTab: async () => (captured++, shot) } };
+  try {
+    const page = { tabId: 9, url: 'https://bank.example/settings' };
+    front = { id: 8, url: 'https://bank.example/2fa' };
+    await assert.rejects(qr.scanTab(4, page), /Switch back/);
+    front = { id: 9, url: 'https://evil.example/' };
+    await assert.rejects(qr.scanTab(4, page), /Switch back/);
+    assert.equal(captured, 0, 'another tab or site in front is never captured');
+    front = { id: 9, url: 'https://bank.example/2fa' };
+    await assert.rejects(qr.scanTab(4, page), /can't see this page/);
+    assert.equal(captured, 1);
+  } finally { globalThis.chrome = was; }
   console.log('QR code scan for one-time codes ok');
 }
 

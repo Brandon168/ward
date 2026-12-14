@@ -58,10 +58,15 @@
       "pageScripts": 2
     },
     "bw.js": {
-      "fetch": 2
+      "fetch": 2,
+      "scriptElement": 1
     },
     "popup.js": {
       "openWindow": 3
+    },
+    "qr.js": {
+      "scriptElement": 1,
+      "tabCapture": 1
     },
     "qrspot.js": {
       "imageLoad": 2

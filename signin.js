@@ -10,18 +10,21 @@ if (globalThis.wardSignInStep && globalThis.wardPage) {
       const own = [...form.elements].filter((e) => (e.type === 'submit' || e.type === 'image') && shown(e));
       return own.find((x) => SIGN_IN.test(label(x))) || null;
     }
-    for (let el = field.getRootNode?.()?.host || field, n = 0; (el = el.parentElement || el.getRootNode?.()?.host) && n++ < 8;) {
-      const hit = [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b)));
-      if (hit) return hit;
-    }
-    return null;
+    // its shadow root, then 8 ancestors; a button after the field only
+    const root = field.getRootNode(), at = root.host || field;
+    const pick = (el) => [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b))
+      && (b.getRootNode() === root ? field : at).compareDocumentPosition(b) & 4);
+    let hit = root.host && pick(root);
+    for (let el = at, n = 0; !hit && (el = el.parentElement || el.getRootNode().host) && n++ < 8;) hit = pick(el);
+    return hit || null;
   };
   const signIn = (fields, values, tries = 0) => {
     const [field] = fields, form = deepClosest(field, 'form');
-    if (fields.some((f, i) => !f.isConnected || f.value !== values[i])) return; // the page cleared or changed them: stop
+    if (fields.some((f, i) => !f.isConnected || !f.value || f.value !== values[i])) return; // the page cleared or changed them: stop
     const scope = form ? [...form.elements] : deepInputs(document);
     if (scope.filter((i) => i.type === 'password' && visible(i)).length > 1) return; // sign-up or password change
-    const empty = (i) => (i.type === 'checkbox' || i.type === 'radio' ? !i.checked : !i.value);
+    const empty = (i) => (i.type === 'radio' ? !scope.some((r) => (r === i || i.name && r.type === 'radio' && r.name === i.name) && r.checked)
+      : i.type === 'checkbox' ? !i.checked : !i.value);
     if (scope.some((i) => !fields.includes(i) && (i.required || i.getAttribute?.('aria-required') === 'true') && i.type !== 'hidden' && visible(i) && empty(i))) return;
     const b = submitter(form, field);
     if (b) b.click();

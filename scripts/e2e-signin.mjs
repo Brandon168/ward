@@ -29,6 +29,14 @@ const PAGES = {
   formless: [`<div><div>${UP}</div><div role="button" onclick="window.sent = 1">Sign in</div></div>`, true, 1],
   formlessOther: [`<div>${UP}<button onclick="window.sent = 1">Show password</button></div>`, true, 0],
   lateEnable: [`${F}${UP}<button id="b" disabled>Log in</button></form><script>p.addEventListener('input', () => setTimeout(() => (b.disabled = false), 300))</script>`, true, 1],
+  // the page clears the password in its own input handler, before the fill's snapshot (#1905)
+  clearedAtOnce: [`${F}${UP}<button>Sign in</button></form><script>p.addEventListener('input', () => (p.value = ''))</script>`, true, 0],
+  // a required radio group with one option checked is answered (#1908)
+  radioAnswered: [`${F}${UP}<input type="radio" name="r" value="a" required checked><input type="radio" name="r" value="b" required><button>Sign in</button></form>`, true, 1],
+  // a formless page's header "Sign in" link before the fields is not its button (#1907)
+  formlessHeader: [`<div><div><div><button onclick="window.sent = 9">Sign in</button></div><div><div>${UP}</div></div></div></div>`, true, 0],
+  // a formless field in a shadow root: its own root's button (#1907)
+  formlessShadow: [`<div><x-login id="x"></x-login></div><button onclick="window.sent = 9">Sign in</button><script>const r = x.attachShadow({ mode: 'open' }); r.innerHTML = '<input name="user"><input type="password" id="p"><div role="button">Sign in</div>'; r.querySelector('[role=button]').onclick = () => (window.sent = 1);</script>`, true, 1],
   cleared: [`${F}${UP}<button>Sign in</button></form><script>p.addEventListener('change', () => setTimeout(() => (p.value = ''), 20))</script>`, true, 0],
 };
 const html = (body) => `<!doctype html><body><script>window.chrome = { runtime: { id: 'x', sendMessage: async (m) => (m.wardSignIn && setTimeout(window.wardSignInJs, 20), null), onMessage: { addListener() {} } } };
@@ -42,7 +50,7 @@ try {
   for (const [name, [, submit, want]] of Object.entries(PAGES)) {
     const p = await b.newPage(`http://127.0.0.1:${server.address().port}/${name}`);
     await sleep(150);
-    await p.eval(`document.querySelector('input').focus(); bwliteFill('alice@example.com', 's3cret', null, null, ${submit})`);
+    await p.eval(`(document.querySelector('input') || document.querySelector('x-login').shadowRoot.querySelector('input')).focus(); bwliteFill('alice@example.com', 's3cret', null, null, ${submit})`);
     await sleep(1600);
     const got = await p.eval('window.sent || 0');
     console.log(got === want ? `${name} ok` : (failed = true, `FAIL ${name}: ${got} sign-ins, want ${want}`));

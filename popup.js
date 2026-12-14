@@ -19,7 +19,7 @@ const collator = { compare: (a, b) => (collatorObj ||= new Intl.Collator()).comp
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
 let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false;
-let pageWindow = null; // the browser window of the page Ward is for: Scan captures its visible tab
+let pageWindow = null, pageTab = null; // the browser window and tab of the page Ward is for: Scan captures it, only it
 // A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
 let onApp = false, signin = null, matchUrl = null, siteHost = null;
@@ -245,6 +245,7 @@ async function start() {
   pageUrl = popCtx ? (/^https?:\/\//i.test(popCtx.url) ? popCtx.url : null) : (/^https?:\/\//i.test(tab?.url) ? tab.url : null);
   host = pageUrl && new URL(pageUrl).hostname;
   pageWindow = pageUrl ? (popCtx ? popCtx.windowId : tab?.windowId) ?? null : null;
+  pageTab = popCtx ? popCtx.tabId ?? null : tab?.id ?? null;
   st.cardApps = bw.cardApps(st.cardApps);
   onApp = popCtx ? !!popCtx.onApp : (!mode && !!pageUrl && st.cardApps.includes(new URL(pageUrl).origin));
   matchUrl = popCtx?.matchUrl || pageUrl;
@@ -926,7 +927,8 @@ async function fill(item, confirmed) {
     const current = await session.get(`${item.a}:key`);
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
-  const submit = st.signInAfterFill !== false && !item.reprompt && !bw.siteBlocked(bw.blockedSites(st.noSignInSites), pageUrl || ''); // never a re-prompt login
+  const no = bw.blockedSites(st.noSignInSites); // never a re-prompt login; checked per frame too
+  const submit = st.signInAfterFill !== false && !item.reprompt && !bw.siteBlocked(no, pageUrl || '') && ((u) => !bw.siteBlocked(no, u));
   const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin, st.fillTotpNext !== false, submit).catch((e) => status(e.message));
   if (!ok) return ok === false && status('No login form for this login on the page');
   if (!await guard()) return status('Vault locked before filling finished');
@@ -1044,7 +1046,7 @@ async function popOutApp(defaultW = 680, defaultH = 580, before = null) {
   if (![at?.left, at?.top, at?.width].every(Number.isFinite)) at = null;
   const w = at ? Math.min(Math.max(at.width, 380), 1040) : defaultW;
   const ht = at && Number.isFinite(at.height) ? Math.min(Math.max(at.height, 420), 900) : defaultH;
-  await session.set({ [`popout:${key}`]: { url: pageUrl, host, matchUrl, siteHost, onApp, signin, windowId: pageWindow } });
+  await session.set({ [`popout:${key}`]: { url: pageUrl, host, matchUrl, siteHost, onApp, signin, windowId: pageWindow, tabId: pageTab } });
   await openWindow(`popout=${key}`, w, ht, at && { left: at.left, top: at.top });
 }
 async function trackPopoutBounds() {
@@ -1882,9 +1884,11 @@ function editView(item, back = vaultView, draft = null, scanNow = false) {
   const pass = h('input', { type: 'password', value: draft ? draft.password || '' : hidden ? '' : item?.password || '', placeholder: hidden ? 'Hidden by your organization' : null });
   const totp = h('input', { value: draft ? draft.totp || '' : item?.totp || '', placeholder: 'Secret or otpauth:// URI' });
   // Scan: the two-step setup QR code on the page in front, decoded on this device; the code shows here until Save.
-  const scan = pageWindow != null && h('button', { type: 'button', title: `Read the two-step setup QR code on ${host}`,
+  // Not on a read-only login (nothing it reads could be saved).
+  const readOnly = item?.raw.edit === false;
+  const scan = pageWindow != null && !readOnly && h('button', { type: 'button', title: `Read the two-step setup QR code on ${host}`,
     onclick: () => run(scan, err, async () => {
-      totp.value = await qr.scanTab(pageWindow);
+      totp.value = await qr.scanTab(pageWindow, { tabId: pageTab, url: pageUrl });
       persist();
       scan.classList.add('done');
       setTimeout(() => scan.classList.remove('done'), 1100);
@@ -1893,7 +1897,6 @@ function editView(item, back = vaultView, draft = null, scanNow = false) {
   const notes = h('textarea', { rows: 3, value: draft ? draft.notes || '' : item?.notes || '' });
   const custom = fieldsEditor(draft && Array.isArray(draft.fields) ? draft.fields : item?.fields, hidden, 1, () => persist());
   const target = !item && unlocked().length > 1 && h('select', {}, unlocked().map((a) => h('option', { value: a.id, selected: draft?.a === a.id }, a.label)));
-  const readOnly = item?.raw.edit === false;
   const btn = h('button', { className: 'primary', disabled: readOnly }, readOnly ? 'Read-only' : 'Save');
   const err = h('p', { className: 'err' });
   persist = () => saveDraft({
