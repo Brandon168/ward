@@ -84,7 +84,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // bar (savebar.js) are injected by background.js only when used; pages carry 35,077 bytes.
 // first-party 376,500 -> 379,000 (2026-12-10): Update now says "Updating…", reopens Ward after the reload and the next
 // open says "Updated to Ward x" (0.23.2; popup.js and background.js only, ~2.1 KB); pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 379_000 };
+// first-party 379,000 -> 380,500 (2026-12-13): review fixes (0.23.4): Scan checks the page's own tab is in front and
+// rejects an empty capture, the QR reader load retries, frame-aware no-sign-in sites, sign-in submitter scoping
+// (popup.js, qr.js, signin.js, autofill.js, background.js; ~0.9 KB); pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 380_500 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
