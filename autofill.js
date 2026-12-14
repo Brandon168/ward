@@ -7,7 +7,7 @@ import { matches, baseDomain, siteUrl } from './bw.js';
 // one of those, matches as the card's site and fills that card's form only.
 // otpNext: Settings > Autofill "Fill the one-time code on the next page" (armOtp below, for a login with a TOTP).
 // submit: sign in after the fill (Settings > Autofill, not on the sites listed there); inpage.js decides if the form allows it.
-// Or a function of each frame's URL.
+// Or a function of each frame's URL (a sign-in card's claimed site).
 export async function fillTab(tabId, item, equiv, code = null, guard = async () => true, claim = null, otpNext = false, submit = false) {
   const all = { tabId, allFrames: true };
   if (!await guard()) return false;
@@ -24,7 +24,7 @@ export async function fillTab(tabId, item, equiv, code = null, guard = async () 
     if (!await guard()) return [];
     return chrome.scripting.executeScript({
       target: frameDocumentId ? { tabId, documentIds: [frameDocumentId] } : { tabId, frameIds: [frameId] },
-      args: [href, item.username, item.password, code, site, (typeof submit === 'function' ? submit(href) === true : submit === true) && !item.reprompt],
+      args: [href, item.username, item.password, code, site, (typeof submit === 'function' ? submit(site ? claimed : href) === true : submit === true) && !item.reprompt],
       func: (expected, u, p, c, s, go) => location.href === expected && bwliteFill(u, p, c, s, go), // the frame may have navigated meanwhile
     }).catch(() => []); // a frame that went away must not hide the fill that worked in another
   }));

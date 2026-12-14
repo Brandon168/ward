@@ -111,7 +111,7 @@ const NETWORK = {
   nativeMessaging: /\bconnectNative\b|\bsendNativeMessage\b/g,
   externalMessaging: /\bonMessageExternal\b|\bonConnectExternal\b/g,
   pageScripts: /\b(register|update)ContentScripts\b/g, // scripts registered on web pages outside the manifest
-  scriptElement: /\bcreateElement\s*\(\s*['"`]script['"`]/g, // a script element, however its src is set (#1915)
+  scriptElement: /\bcreateElement(?:NS\s*\([^,)]*,|\s*\()\s*['"`]script['"`]/gi, // a script element, however its src is set (#1915)
   tabCapture: /\bcaptureVisibleTab\b|\btabCapture\b/g, // a screenshot of a page (#1915)
 };
 // Never allowed in first-party code.

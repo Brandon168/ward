@@ -81,7 +81,7 @@ const whoRow = (avatarEl, name, detail) => h('div', { className: 'who' }, avatar
 // A vault's avatar: its initial on its colour (the same colour as its dot on the items).
 const vaultAvatar = (a) => h('span', { className: 'av', style: `background:${COLORS[rank(a.id) % COLORS.length]}` }, (a.label || a.email || '?').trim()[0]?.toUpperCase() || '?');
 const newId = () => crypto.randomUUID().slice(0, 8);
-const strip = ({ raw, key, notes, fields, history, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
+const strip = ({ raw, key, notes, fields, history, ...listFields }) => ({ ...listFields, ...(notes ? { note: true } : {}), ...(raw?.edit === false ? { ro: true } : {}) });
 const validList = (items) => Array.isArray(items) && items.every((i) => i && typeof i.id === 'string' && Array.isArray(i.uris)
   && i.uris.every((u) => typeof u === 'string') && (!i.passkeys || Array.isArray(i.passkeys)));
 const keyBytes = (encoded) => {

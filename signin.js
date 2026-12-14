@@ -10,12 +10,14 @@ if (globalThis.wardSignInStep && globalThis.wardPage) {
       const own = [...form.elements].filter((e) => (e.type === 'submit' || e.type === 'image') && shown(e));
       return own.find((x) => SIGN_IN.test(label(x))) || null;
     }
-    // its shadow root, then 8 ancestors; a button after the field only
-    const root = field.getRootNode(), at = root.host || field;
-    const pick = (el) => [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b))
-      && (b.getRootNode() === root ? field : at).compareDocumentPosition(b) & 4);
-    let hit = root.host && pick(root);
-    for (let el = at, n = 0; !hit && (el = el.parentElement || el.getRootNode().host) && n++ < 8;) hit = pick(el);
+    // up the field's ancestors through every shadow root (8 elements at most); a button after the field only, compared
+    // against the field's own ancestor in that button's tree
+    const up = [];
+    for (let n = field.parentNode || field.host; n && n.nodeType !== 9; n = n.parentNode || n.host) up.push(n);
+    const after = (b) => { const r = b.getRootNode(), a = [field, ...up].find((n) => n !== r && n.getRootNode() === r); return a && a.compareDocumentPosition(b) & 4; };
+    const pick = (el) => [...el.querySelectorAll('button, input[type=submit], [role=button]')].find((b) => shown(b) && SIGN_IN.test(label(b)) && after(b));
+    let hit = null;
+    for (let i = 0, n = 0; !hit && i < up.length && n < 8; i++) { if (up[i].nodeType === 1) n++; hit = pick(up[i]); }
     return hit || null;
   };
   const signIn = (fields, values, tries = 0) => {

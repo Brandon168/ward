@@ -247,6 +247,11 @@ for (const [f, why] of [[{ frameId: 0, result: ['https://evil.example/', 'https:
   // #1906: a per-frame rule: a frame on a "not here" site fills but never signs in
   assert.equal(await goes(login, (href) => !href.startsWith('https://example.com/')), false, 'the frame\'s own URL decides');
   assert.equal(await goes(login, () => true), true);
+  // review: on a trusted app's sign-in card the rule sees the claimed site, not the app's own URL
+  const seen = [];
+  await fillTab(5, { ...login, uris: ['https://site.example'] }, null, null, async () => true, { origins: ['https://example.com'], site: 'site.example' },
+    false, (u) => (seen.push(u), true));
+  assert.match(seen[0] || '', /^https:\/\/site\.example/, 'the claimed site decides');
 }
 if (oldChrome) globalThis.chrome = oldChrome;
 else delete globalThis.chrome;
@@ -810,7 +815,8 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     { id: 'l1', name: 'Menu site', username: 'mia', password: 'pw-m', uris: ['https://menu.example'], totp: 'JBSWY3DPEHPK3PXP' },
     { id: 'l2', name: 'Guarded', username: 'g', password: 'pw-g', uris: ['https://menu.example'], reprompt: true },
     { id: 'l3', name: 'Elsewhere', username: 'e', password: 'pw-e', uris: ['https://other.example'] },
-    { id: 'l4', name: 'No site', username: 'n', password: 'pw-n', uris: [] }]) });
+    { id: 'l4', name: 'No site', username: 'n', password: 'pw-n', uris: [] },
+    { id: 'l5', name: 'Shared', username: 's', password: 'pw-s', uris: ['https://menu.example'], ro: true }]) });
   const realQuery = chrome.tabs.query;
   chrome.tabs.query = async () => [{ id: 21, url: 'https://menu.example/login', active: true }];
   await localStore.set({ used: {} }); // any change rebuilds the menu
@@ -821,6 +827,8 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   assert.ok(menuItems.every((m) => m.contexts?.includes('editable')), 'the menu appears on page fields');
   { // 0.19.0: Scan QR code for one-time code: a hand-off naming the login, the tab and its window, then Ward's #qr= window
     assert.ok(menuItems.some((m) => m.id === 'ward|qr|m:l1' && m.parentId === 'ward|item|m:l1' && m.title === 'Scan QR code for one-time code…'));
+    // review: a read-only login (ro, kept by the list) is in the menu without Scan
+    assert.ok(menuItems.some((m) => m.id === 'ward|item|m:l5') && !menuItems.some((m) => m.id === 'ward|qr|m:l5'));
     const opened = createdWindows.length;
     await Promise.all(menuClicks.map((fn) => fn({ menuItemId: 'ward|qr|m:l1' }, { id: 21, windowId: 3, url: 'https://menu.example/settings/2fa' })));
     assert.equal(createdWindows.length, opened + 1, 'one window opens');

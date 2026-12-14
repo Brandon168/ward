@@ -387,7 +387,7 @@ async function buildMenu() {
     if (i.username) chrome.contextMenus.create({ id: `ward|user|${k}`, parentId, title: 'Copy username', contexts });
     if (i.password && i.viewPassword !== false) chrome.contextMenus.create({ id: `ward|pass|${k}`, parentId, title: 'Copy password', contexts });
     if (i.totp) chrome.contextMenus.create({ id: `ward|code|${k}`, parentId, title: 'Copy one-time code', contexts });
-    chrome.contextMenus.create({ id: `ward|qr|${k}`, parentId, title: 'Scan QR code for one-time code…', contexts });
+    if (!i.ro) chrome.contextMenus.create({ id: `ward|qr|${k}`, parentId, title: 'Scan QR code for one-time code…', contexts }); // ro: read-only
   }
   const forms = [...ids.map((i) => [i, {}]), ...cards.map((i) => [i, only])];
   forms.forEach(([i, o], n) => {
@@ -621,7 +621,7 @@ async function qrSpot(sender) {
   const url = sender.url, tabId = sender.tab.id;
   if (sender.frameId !== 0 || !https(url) || !https(sender.tab.url)) return true;
   let v = await vault();
-  const logins = () => forSite(v, url).filter((i) => !i.reprompt && i.raw?.edit !== false);
+  const logins = () => forSite(v, url).filter((i) => !i.reprompt && !i.ro);
   if (!v.open || !v.offerLogins || v.neverSave.includes(new URL(url).hostname) || blockedAt(v, url) || !logins().length) return true;
   const doc = sender.documentId || `${tabId}:${url}`, looks = (qrLooks.get(doc) || 0) + 1;
   if (qrLooks.size > 200) qrLooks.clear();

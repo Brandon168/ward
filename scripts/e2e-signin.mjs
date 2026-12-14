@@ -37,6 +37,8 @@ const PAGES = {
   formlessHeader: [`<div><div><div><button onclick="window.sent = 9">Sign in</button></div><div><div>${UP}</div></div></div></div>`, true, 0],
   // a formless field in a shadow root: its own root's button (#1907)
   formlessShadow: [`<div><x-login id="x"></x-login></div><button onclick="window.sent = 9">Sign in</button><script>const r = x.attachShadow({ mode: 'open' }); r.innerHTML = '<input name="user"><input type="password" id="p"><div role="button">Sign in</div>'; r.querySelector('[role=button]').onclick = () => (window.sent = 1);</script>`, true, 1],
+  // nested shadow roots: the outer root's button after the inner host, not one before it (review of #1907)
+  formlessNested: [`<x-outer id="o"></x-outer><script>const o2 = o.attachShadow({ mode: 'open' }); o2.innerHTML = '<div><button>Sign in</button></div><x-login></x-login><div role="button">Sign in</div>'; o2.querySelector('button').onclick = () => (window.sent = 9); o2.querySelector('[role=button]').onclick = () => (window.sent = 1); o2.querySelector('x-login').attachShadow({ mode: 'open' }).innerHTML = '<input name="user"><input type="password" id="p">';</script>`, true, 1],
   cleared: [`${F}${UP}<button>Sign in</button></form><script>p.addEventListener('change', () => setTimeout(() => (p.value = ''), 20))</script>`, true, 0],
 };
 const html = (body) => `<!doctype html><body><script>window.chrome = { runtime: { id: 'x', sendMessage: async (m) => (m.wardSignIn && setTimeout(window.wardSignInJs, 20), null), onMessage: { addListener() {} } } };
@@ -50,7 +52,7 @@ try {
   for (const [name, [, submit, want]] of Object.entries(PAGES)) {
     const p = await b.newPage(`http://127.0.0.1:${server.address().port}/${name}`);
     await sleep(150);
-    await p.eval(`(document.querySelector('input') || document.querySelector('x-login').shadowRoot.querySelector('input')).focus(); bwliteFill('alice@example.com', 's3cret', null, null, ${submit})`);
+    await p.eval(`(function deep(r) { const i = r.querySelector('input'); if (i) return i; for (const e of r.querySelectorAll('*')) if (e.shadowRoot) { const x = deep(e.shadowRoot); if (x) return x; } })(document).focus(); bwliteFill('alice@example.com', 's3cret', null, null, ${submit})`);
     await sleep(1600);
     const got = await p.eval('window.sent || 0');
     console.log(got === want ? `${name} ok` : (failed = true, `FAIL ${name}: ${got} sign-ins, want ${want}`));
