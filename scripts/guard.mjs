@@ -91,7 +91,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // into open non-blocked tabs on install/update/settings change, notify active tabs on unlock so menu.js reopens on a
 // user-focused locked field, preserve originating tab in unlock fallback and Touch ID -> Use password, and hand Touch ID
 // toolbar popup reopening to background.js (background.js, menu.js, popup.js; ~2.9 KB); pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 384_000 };
+// first-party 384,000 -> 400,000 (2026-12-17): PIN unlock (0.24.0): pin.js (~6 KB, PBKDF2-SHA256 600k session PIN and
+// Argon2id local PIN with AES-256-GCM key wrapping and 5-attempt wipe), lock session preservation in coord.js, and the
+// unlock gate + Settings > Locking UI in popup.js (~7.5 KB); pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 400_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
