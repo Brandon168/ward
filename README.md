@@ -4,7 +4,7 @@
 browsers**, for your self-hosted [Vaultwarden](https://github.com/dani-garcia/vaultwarden) or any Bitwarden-compatible
 server. It searches and autofills logins, one-time codes (TOTP), passkeys, cards and identities, offers to save new
 logins, generates passwords and passphrases, and handles two-step login, with 1Password-style speed: instant search
-and fill, offline use, Touch ID unlock and live sync.
+and fill, offline use, PIN and Touch ID unlock and live sync.
 
 Ward is plain JavaScript with no framework, no bundler and no npm dependencies. The files in this repository
 are exactly what the browser runs, so a release can be reviewed line by line. No analytics, no tracking, no telemetry.
@@ -119,12 +119,16 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   still fill. What is off costs a page nothing: Ward registers its page scripts from these settings and leaves blocked
   sites out. There is no autofill on page load: Ward fills only when you ask, as Bitwarden does by default (it warns
   that the option lets a compromised page take the password).
-- Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up and the master password
-  under it; in a window wider than the popup it is centred in the window. With Touch ID set up, opening Ward on a
-  locked vault asks for Touch ID at once (not when the master password is due, every 14 days): the toolbar popup, and the
-  window Ward opens when you pick "Ward is locked" in a page's menu or a page asks for a passkey, which asks in the window
-  itself. Settings > Touch ID > "Ask for Touch ID when Ward opens" turns that off. The master password is always there:
-  cancelling the prompt shows it.
+- Unlock: one screen for every locked vault, with Touch ID as the main action when it is set up, PIN unlock (0.24.0)
+  when enabled in Settings > Locking, and the master password under it; in a window wider than the popup it is centred
+  in the window. PIN unlock wraps the vault keys with AES-256-GCM (AAD = account ID) and defaults to memory-only session
+  storage (PBKDF2-SHA256 600,000 iterations, cleared on browser restart); turning off "Require master password on browser
+  restart" stores the wrapped key on disk with Argon2id (64 MiB, 3 passes, 4 lanes) and enforces the same 14-day master
+  password cadence as Touch ID. Both modes wipe the PIN after 5 wrong attempts and fall back to the master password.
+  With Touch ID set up, opening Ward on a locked vault asks for Touch ID at once (not when the master password is due,
+  every 14 days): the toolbar popup, and the window Ward opens when you pick "Ward is locked" in a page's menu or a
+  page asks for a passkey, which asks in the window itself. Settings > Touch ID > "Ask for Touch ID when Ward opens"
+  turns that off. The master password is always there: cancelling the prompt shows it.
 
 - Popup (0.14.0): the list on the left (this site's logins first) and the selected item's details on the right: Fill,
   Edit, the fields in one card (username, password, one-time code, passkey with its creation date, websites, notes)

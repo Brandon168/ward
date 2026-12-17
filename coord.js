@@ -39,13 +39,24 @@ export const autoLockMinutes = (v) => (AUTO_LOCK_CHOICES.includes(v) ? v : AUTO_
 export const shouldAutoLock = (state, { neverLock, autoLock } = {}) =>
   !neverLock && autoLockMinutes(autoLock) > 0 && (state === 'locked' || state === 'idle');
 
-// Locks every vault: drops persisted keys first (so nothing can reopen one in between), then all session data,
-// which also discards pending save offers and passkey hand-offs. Same order as the popup's lockAll.
+// Keys in chrome.storage.session that survive locking vaults (session PIN unlock and its failed-attempt counter).
+// Removed on sign-out, removing all accounts, turning PIN off, or after 5 wrong PIN attempts.
+export const LOCK_KEEP_SESSION = new Set(['pinUnlock', 'pinFails']);
+
+// Clears every vault key, cached list, draft, save offer and hand-off from session storage while keeping session PIN.
+export async function clearSessionForLock(session) {
+  const all = await session.get(null);
+  const drop = Object.keys(all || {}).filter((k) => !LOCK_KEEP_SESSION.has(k));
+  if (drop.length) await session.remove(drop);
+}
+
+// Locks every vault: drops persisted keys first (so nothing can reopen one in between), then all session data except
+// session PIN unlock, discarding pending save offers, drafts and passkey hand-offs. Same order as the popup's lockAll.
 export function lockEverything(local, session) {
   return withStateLock(async () => {
     const { accounts } = await local.get('accounts');
     if (Array.isArray(accounts) && accounts.some((a) => a && a.persistKey))
       await local.set({ accounts: accounts.map((a) => { if (!a || typeof a !== 'object') return a; const c = { ...a }; delete c.persistKey; return c; }) });
-    await session.clear();
+    await clearSessionForLock(session);
   });
 }

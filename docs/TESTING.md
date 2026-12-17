@@ -41,6 +41,12 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
    Within a few seconds the popup (reopened) shows the new password, without pressing sync.
 7. **Auto-lock**: Settings (popup footer) → Locking, try "5 min idle", then lock the screen (macOS: Ctrl+Cmd+Q; Windows: Win+L): Ward
    should be locked when you come back.
+7a. **PIN unlock (0.24.0)**: Settings → Locking → Unlock with PIN → **Set up PIN**, enter a PIN twice and Save. Lock
+    Ward (toolbar lock button): the unlock screen focuses the PIN field directly (with **Use master password** in the
+    footer). Enter the PIN: Ward unlocks and open-tab menus work at once. Lock again and enter 5 wrong PINs: on the 5th
+    try, PIN unlock wipes itself and switches to the master password form with a clear message. Test both modes: default
+    ("Require master password on browser restart" ON: cleared after restarting the browser) and OFF (kept across browser
+    restarts, Argon2id, master password still required every 14 days).
 8. **Touch ID (experimental)**: Settings → Touch ID… → Set up Touch ID. A small window opens and asks for Touch ID
    (maybe twice; on Windows, Windows Hello). Then lock and use **Unlock with Touch ID**.
    - If it fails, press **Copy report** and include it in an issue: it says whether the browser and authenticator

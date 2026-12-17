@@ -7,9 +7,10 @@ import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as bw from './bw.js';
-import { mutateAccounts, withStateLock, AUTO_LOCK_CHOICES, autoLockMinutes, shouldAutoLock, lockEverything } from './coord.js';
+import { mutateAccounts, withStateLock, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes, shouldAutoLock, lockEverything } from './coord.js';
 import { fillTab, formFrameAllowed } from './autofill.js';
 import * as touch from './touch.js';
+import * as pin from './pin.js';
 import { storeSync, hasInvocation, SIGNALR_PING, syncOpenVault } from './sync.js';
 import * as gen from './gen.js';
 import { securityKeyPrompt } from './twostep.js';
@@ -302,12 +303,18 @@ assert.ok(!shouldAutoLock('locked', { neverLock: true }), 'Never lock overrides 
 assert.ok(!shouldAutoLock('locked', { autoLock: 0 }), '"when the browser quits" ignores screen lock');
 {
   const mem = (init) => { const d = new Map(Object.entries(init)); return { d,
-    get: async (k) => Object.fromEntries((Array.isArray(k) ? k : [k]).filter((x) => d.has(x)).map((x) => [x, structuredClone(d.get(x))])),
-    set: async (o) => { for (const [x, v] of Object.entries(o)) d.set(x, structuredClone(v)); }, clear: async () => d.clear() }; };
-  const l = mem({ accounts: [{ id: 'a', persistKey: 'k' }, { id: 'b' }] }), s = mem({ 'a:key': 'k', 'a:list': '[]', 'pending:3': { password: 'x' } });
+    get: async (k) => { const ks = k == null ? [...d.keys()] : Array.isArray(k) ? k : [k]; return Object.fromEntries(ks.filter((x) => d.has(x)).map((x) => [x, structuredClone(d.get(x))])); },
+    set: async (o) => { for (const [x, v] of Object.entries(o)) d.set(x, structuredClone(v)); },
+    remove: async (k) => { for (const x of [].concat(k)) d.delete(x); },
+    clear: async () => d.clear() }; };
+  const pinStub = { v: 1, kdf: 'pbkdf2', iterations: 600000, salt: 'AA==', wrapped: { a: { iv: 'AA==', ct: 'AA==' } }, persist: false };
+  const l = mem({ accounts: [{ id: 'a', persistKey: 'k' }, { id: 'b' }] });
+  const s = mem({ 'a:key': 'k', 'a:list': '[]', 'pending:3': { password: 'x' }, 'draft:popup': { view: 'edit' }, 'save:1': {}, 'pk:1': {}, pinUnlock: pinStub, pinFails: 2 });
   await lockEverything(l, s);
   assert.deepEqual(l.d.get('accounts'), [{ id: 'a' }, { id: 'b' }], 'auto-lock drops persisted keys');
-  assert.equal(s.d.size, 0, 'auto-lock clears keys, lists and pending save offers');
+  assert.deepEqual([...s.d.keys()].sort(), ['pinFails', 'pinUnlock'], 'auto-lock clears keys, lists, drafts and hand-offs while preserving session PIN');
+  assert.deepEqual(s.d.get('pinUnlock'), pinStub);
+  assert.equal(s.d.get('pinFails'), 2);
 }
 console.log('ward hardening checks ok');
 
@@ -351,6 +358,71 @@ console.log('ward hardening checks ok');
   delete globalThis.navigator.credentials;
 }
 console.log('touch id checks ok');
+
+{ // PIN unlock: session PBKDF2-SHA256 600k and local Argon2id 64 MiB, AAD-bound AES-256-GCM, 5-strike wipe, 14-day expiry.
+  const mem = (init = {}) => { const d = new Map(Object.entries(init)); return { d,
+    get: async (k) => { const ks = k == null ? [...d.keys()] : Array.isArray(k) ? k : [k]; return Object.fromEntries(ks.filter((x) => d.has(x)).map((x) => [x, structuredClone(d.get(x))])); },
+    set: async (o) => { for (const [x, v] of Object.entries(o)) d.set(x, structuredClone(v)); },
+    remove: async (k) => { for (const x of [].concat(k)) d.delete(x); },
+    clear: async () => d.clear() }; };
+  const k1 = crypto.getRandomValues(new Uint8Array(64)), k2 = crypto.getRandomValues(new Uint8Array(64));
+  // Session PIN (default): PBKDF2-SHA256 600k, any non-empty PIN accepted
+  const sRec = await pin.createRecord('1234', [['a', k1], ['b', k2]], { persist: false });
+  assert.equal(sRec.kdf, 'pbkdf2');
+  assert.equal(sRec.iterations, 600_000);
+  assert.equal(sRec.persist, false);
+  assert.ok(!JSON.stringify(sRec).includes(Buffer.from(k1).toString('base64')), 'raw vault key is never stored');
+  const sGot = new Map(await pin.unlockKeys(sRec, '1234', 0)); // session PIN does not expire on passwordAt=0
+  assert.deepEqual(sGot.get('a'), k1);
+  assert.deepEqual(sGot.get('b'), k2);
+  // Single-char PIN works (no arbitrary length rules)
+  const shortRec = await pin.createRecord('7', [['a', k1]], { persist: false, kdfOpts: { iterations: 1000 } });
+  assert.deepEqual((await pin.unlockKeys(shortRec, '7'))[0][1], k1);
+  await assert.rejects(pin.createRecord('', [['a', k1]]), /Enter a PIN/);
+  // Wrong PIN and AAD mismatch
+  await assert.rejects(pin.unlockKeys(sRec, '9999'), (e) => e.wrongPin === true);
+  const swapped = { ...sRec, wrapped: { a: sRec.wrapped.b, b: sRec.wrapped.a } };
+  await assert.rejects(pin.unlockKeys(swapped, '1234'), (e) => e.wrongPin === true, 'wrapped key is AAD-bound to accountId');
+  // Local PIN: Argon2id 64 MiB / 3 / 4 + 14-day passwordAt cadence
+  const lRec = await pin.createRecord('my-passphrase', [['a', k1]], { persist: true });
+  assert.equal(lRec.kdf, 'argon2id');
+  assert.equal(lRec.memory, 64);
+  assert.equal(lRec.iterations, 3);
+  assert.equal(lRec.parallelism, 4);
+  assert.equal(lRec.persist, true);
+  const now = Date.now();
+  assert.deepEqual((await pin.unlockKeys(lRec, 'my-passphrase', now))[0][1], k1);
+  await assert.rejects(pin.unlockKeys(lRec, 'my-passphrase', now - 15 * 864e5, now), (e) => e.needPassword === true, 'local PIN enforces 14-day master password cadence');
+  await assert.rejects(pin.unlockKeys(lRec, 'my-passphrase', 0, now), (e) => e.needPassword === true);
+  await assert.rejects(pin.unlockKeys(lRec, 'wrong', now, now), (e) => e.wrongPin === true);
+  // Storage placement, cross-store cleanup, 5-strike wipe, and account pruning
+  const local = mem(), session = mem();
+  await pin.savePin(local, session, sRec);
+  assert.ok(session.d.has('pinUnlock') && !local.d.has('pinUnlock'));
+  for (let i = 1; i <= 4; i++) {
+    const r = await pin.recordPinFail(local, session, false);
+    assert.deepEqual(r, { fails: i, remaining: 5 - i, wiped: false });
+  }
+  const fifth = await pin.recordPinFail(local, session, false);
+  assert.deepEqual(fifth, { fails: 5, remaining: 0, wiped: true }, '5th wrong session PIN wipes pinUnlock');
+  assert.ok(!session.d.has('pinUnlock') && !session.d.has('pinFails'));
+  // Local PIN 5-strike wipe (pinFails in local, survives session clear)
+  await pin.savePin(local, session, lRec);
+  assert.ok(local.d.has('pinUnlock') && !session.d.has('pinUnlock'));
+  for (let i = 1; i <= 4; i++) await pin.recordPinFail(local, session, true);
+  assert.equal(local.d.get('pinFails'), 4);
+  const fifthLocal = await pin.recordPinFail(local, session, true);
+  assert.equal(fifthLocal.wiped, true, '5th wrong local PIN wipes pinUnlock');
+  assert.ok(!local.d.has('pinUnlock') && !local.d.has('pinFails'));
+  // prunePinAccount
+  await pin.savePin(local, session, sRec);
+  const afterA = await pin.prunePinAccount(local, session, 'a');
+  assert.deepEqual(Object.keys(afterA.wrapped), ['b']);
+  const afterB = await pin.prunePinAccount(local, session, 'b');
+  assert.equal(afterB, null);
+  assert.ok(!session.d.has('pinUnlock'));
+}
+console.log('pin unlock checks ok');
 
 { // Cards and identities: field recognition (formfill.js), values, frames, brands
   const ctx = {}; ctx.globalThis = ctx;
@@ -1318,7 +1390,7 @@ const popupSource = await readFile('./popup.js', 'utf8');
 const popupProgram = popupSource
   .replace(/^import[^\n]*\n/gm, '')
   .replace(/\nstart\(\)\.catch\([\s\S]*\);\s*$/, '\n')
-  + `\nthis.__popup = { start, move, adoptAccounts, closeSave, loginView, settingsView, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
+  + `\nthis.__popup = { start, move, adoptAccounts, closeSave, loginView, settingsView, lockAll, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
 
 function popupStorage(name, initial, notify) {
   const data = new Map(Object.entries(initial || {}));
@@ -1441,7 +1513,7 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
-    bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, AUTO_LOCK_CHOICES, autoLockMinutes, touch, storeSync, fillFormTab: async () => 0, formFrameAllowed,
+    bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes, touch, pin, storeSync, fillFormTab: async () => 0, formFrameAllowed,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
     crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
@@ -2090,6 +2162,61 @@ for (const pw of ['wrong', 'right']) {
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(buttonsOf(equivPop.app, 'Fill').length > 0, 'entered() awaits loadEquiv() so equivalent domains match and Fill appears immediately');
     assert.equal(equivPop.session.data.get('unlockTab'), undefined, 'entered() clears unlockTab');
+
+    // 0.24.0: PIN unlock gate, 5-strike wipe, lockAll preserving session PIN, and local PIN 14-day expiry.
+    const pinKey = new Uint8Array(64).fill(9);
+    const pinEnc = await bw.encrypt(JSON.stringify(allyItems.map((i) => ({ ...i, a: 'p1' }))), pinKey);
+    const fastSessionPin = await pin.createRecord('4242', [['p1', pinKey]], { persist: false, kdfOpts: { iterations: 1000 } });
+    const oldPwAt = Date.now() - 20 * 864e5;
+    const pinPop = makePopup('', {
+      local: { accounts: [{ ...popupAccount('p1'), lastSync: Date.now(), protectedKey: 'enc' }], 'p1:index4': pinEnc, passwordAt: oldPwAt },
+      session: { pinUnlock: fastSessionPin, pinFails: 2, unlockTab: { id: 55, url: 'https://ally.example/login', windowId: 7, at: Date.now() } },
+    }, { tabs: [{ id: 99, url: 'chrome-extension://id/popup.html' }] });
+    await pinPop.api.start();
+    const pForm = findTag(pinPop.app, 'FORM');
+    assert.ok(pForm && textOf(pForm).includes('PIN'), 'locked popup with PIN shows PIN form first');
+    assert.ok(buttonsOf(pinPop.app, 'Use master password').length > 0, 'Use master password toggle is shown');
+    // Wrong PIN increments pinFails and shows attempts left
+    inputs(pForm)[0].value = '0000';
+    await pForm.listeners.submit({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(pinPop.session.data.get('pinFails'), 3, 'wrong PIN increments pinFails');
+    assert.ok(textOf(pinPop.app).includes('2 attempts left'), 'shows remaining attempts');
+    // Correct PIN unlocks vault, resets pinFails, does NOT reset passwordAt, and renders vaultView with Fill
+    inputs(pForm)[0].value = '4242';
+    await pForm.listeners.submit({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(pinPop.session.data.get('p1:key'), bw.b64(pinKey), 'PIN unlock publishes vault key to session');
+    assert.equal(pinPop.session.data.get('pinFails'), undefined, 'successful PIN unlock resets pinFails');
+    assert.equal(pinPop.local.data.get('passwordAt'), oldPwAt, 'PIN unlock never resets passwordAt');
+    assert.ok(buttonsOf(pinPop.app, 'Fill').length > 0, 'PIN unlock runs entered() and shows Fill');
+    // lockAll preserves session pinUnlock while clearing vault key and drafts
+    await pinPop.session.set({ 'draft:popup': { view: 'edit', at: Date.now() } });
+    await pinPop.api.lockAll();
+    assert.equal(pinPop.session.data.get('p1:key'), undefined, 'lockAll clears vault key');
+    assert.equal(pinPop.session.data.get('draft:popup'), undefined, 'lockAll clears drafts');
+    assert.ok(pinPop.session.data.get('pinUnlock'), 'lockAll preserves session pinUnlock');
+    // 5-strike wipe falls back to master password form
+    const wipePop = makePopup('', {
+      local: { accounts: [{ ...popupAccount('p1'), lastSync: Date.now(), protectedKey: 'enc' }], 'p1:index4': pinEnc },
+      session: { pinUnlock: fastSessionPin, pinFails: 4 },
+    });
+    await wipePop.api.start();
+    const wForm = findTag(wipePop.app, 'FORM');
+    inputs(wForm)[0].value = 'wrong';
+    await wForm.listeners.submit({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(wipePop.session.data.get('pinUnlock'), undefined, '5th wrong PIN wipes session pinUnlock');
+    assert.equal(wipePop.session.data.get('pinFails'), undefined, '5th wrong PIN wipes pinFails');
+    assert.ok(textOf(wipePop.app).includes('Master password'), 'falls back to master password form');
+    assert.ok(textOf(wipePop.app).includes('Too many wrong PINs'), 'shows clear wipe message');
+    // Local PIN past 14-day passwordAt falls back directly to master password form
+    const expiredLocalPin = { ...fastSessionPin, persist: true };
+    const expPop = makePopup('', {
+      local: { accounts: [{ ...popupAccount('p1'), lastSync: Date.now(), protectedKey: 'enc' }], pinUnlock: expiredLocalPin, passwordAt: Date.now() - 15 * 864e5 },
+    });
+    await expPop.api.start();
+    assert.ok(textOf(expPop.app).includes('Master password') && textOf(expPop.app).includes('every 14 days'), 'expired local PIN shows master password form');
   }
   // Settings: clearing off means no clear request
   up.api.settingsView();

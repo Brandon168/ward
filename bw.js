@@ -55,6 +55,17 @@ export function kdfWeaker(next, prev) {
   return next.kdf === 0 && next.kdfIterations < prev.kdfIterations;
 }
 
+export async function argon2id(password, salt, { iterations, memory, parallelism }) {
+  if (!globalThis.hashwasm) { // loaded on demand so PBKDF2 accounts never pay for it
+    await new Promise((resolve, reject) =>
+      document.head.append(Object.assign(document.createElement('script'), { src: 'vendor/argon2.umd.min.js', onload: resolve, onerror: reject })));
+  }
+  return globalThis.hashwasm.argon2id({
+    password, salt, iterations, memorySize: memory * 1024,
+    parallelism, hashLength: 32, outputType: 'binary',
+  });
+}
+
 export async function makeMasterKey(password, email, kdf) {
   checkKdf(kdf);
   const salt = te.encode(email.trim().toLowerCase());
@@ -63,14 +74,7 @@ export async function makeMasterKey(password, email, kdf) {
     return new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: kdf.kdfIterations }, k, 256));
   }
   if (kdf.kdf === 1) {
-    if (!globalThis.hashwasm) { // loaded on demand so PBKDF2 accounts never pay for it
-      await new Promise((resolve, reject) =>
-        document.head.append(Object.assign(document.createElement('script'), { src: 'vendor/argon2.umd.min.js', onload: resolve, onerror: reject })));
-    }
-    return globalThis.hashwasm.argon2id({
-      password, salt: await sha256(salt), iterations: kdf.kdfIterations, memorySize: kdf.kdfMemory * 1024,
-      parallelism: kdf.kdfParallelism, hashLength: 32, outputType: 'binary',
-    });
+    return argon2id(password, await sha256(salt), { iterations: kdf.kdfIterations, memory: kdf.kdfMemory, parallelism: kdf.kdfParallelism });
   }
   throw new Error(`Unsupported KDF ${kdf.kdf}`);
 }

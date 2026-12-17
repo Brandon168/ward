@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => readFileSync(join(root, f), 'utf8');
 // Dependency order: each module's imports are created first, so their blob URLs exist when it is rewritten.
-const MODULES = ['vendor/public_suffix_list.js', 'bw.js', 'qr.js', 'coord.js', 'autofill.js', 'touch.js', 'sync.js', 'vendor/eff_large_wordlist.js', 'gen.js', 'popup.js'];
+const MODULES = ['vendor/public_suffix_list.js', 'bw.js', 'qr.js', 'coord.js', 'autofill.js', 'touch.js', 'pin.js', 'sync.js', 'vendor/eff_large_wordlist.js', 'gen.js', 'popup.js'];
 // The popup refuses to run framed (window !== top), and a preview panel is a frame: in these sample-data copies only,
 // shadow `top` so the popup takes itself for the top window, and `location` so a copy opens as one of the windows
 // background.js opens (#pk=, #save=). The extension itself is unchanged.
@@ -30,6 +30,8 @@ const VIEWS = [
   ['ward-login.html', 'Ward: first sign-in', 'login', ''], // no vault yet (loginView)
   ['ward-locked.html', 'Ward: locked', 'locked', ''], // the unlock screen: one vault
   ['ward-locked-touch.html', 'Ward: locked, Touch ID', 'locked-touch', ''],
+  ['ward-locked-pin.html', 'Ward: locked, PIN', 'locked-pin', ''],
+  ['ward-locked-touch-pin.html', 'Ward: locked, Touch ID + PIN', 'locked-touch-pin', ''],
   ['ward-locked-several.html', 'Ward: locked, two vaults', 'locked-several', ''], // Vaults: click the footer link
   ['ward-locked-error.html', 'Ward: wrong master password', 'locked-error', ''], // submits a wrong password
   ['ward-locked-busy.html', 'Ward: unlocking', 'locked-busy', ''], // submits; a slow KDF keeps it busy

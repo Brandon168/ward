@@ -140,6 +140,14 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- PIN unlock (0.24.0): Settings > Locking > Unlock with PIN wraps each open vault's 64-byte user key with AES-256-GCM
+  (AAD = account ID) under a key derived from any non-empty PIN + random 32-byte salt (`pin.js`). Default mode
+  ("Require master password on browser restart" ON) uses PBKDF2-SHA256 (600,000 iterations) in memory-only session
+  storage (`pinUnlock`), preserved across manual and idle locks while vault keys, cached lists, drafts and hand-offs
+  clear (`coord.js` `clearSessionForLock`). Optional persistent mode (switch OFF) stores the wrapped record in
+  `chrome.storage.local` with Argon2id (64 MiB, 3 passes, 4 lanes) and enforces the 14-day master password cadence
+  (`passwordAt`, never reset by PIN unlock). Both modes wipe PIN unlock after 5 wrong attempts and fall back to the
+  master password; zero new permissions and zero bytes added to page scripts.
 - Unlocking Ward never leaves an already-open form unfillable until page refresh (0.23.5): `onInstalled` and Autofill
   settings changes re-inject `inpage.js`/`menu.js` into open non-blocked http(s) tabs so reload/update never strands
   content scripts; unlocking notifies active tabs, `menu.js` closes on window blur and reopens with real logins when

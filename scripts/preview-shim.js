@@ -16,7 +16,7 @@ const list = [
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
 ].map((i) => ({ rev: '2026-11-08T00:00:00Z', ...i, ...(['gh', 'wf'].includes(i.id) && { note: true }) })); // the details pane's "Last edited"; items with notes
 // The unlock screen's views: every vault is locked (no keys in session storage). 'locked-several' adds a second vault.
-const LOCKED = ['locked', 'locked-touch', 'locked-several', 'locked-error', 'locked-busy', 'updated-locked'];
+const LOCKED = ['locked', 'locked-touch', 'locked-pin', 'locked-touch-pin', 'locked-several', 'locked-error', 'locked-busy', 'updated-locked'];
 const locked = LOCKED.includes(view);
 // Every vault has its KDF (the unlock needs it); the busy view's is slow enough to see the wait.
 const kdf = view === 'locked-busy' ? { kdf: 0, kdfIterations: 2000000 } : { kdf: 0, kdfIterations: 600000 };
@@ -54,7 +54,9 @@ const handoffs = {
     providers: [{ id: 1, data: { Email: 'm*@example.com' } }, { id: 7, data: { challenge: 'Y2g' } }, { id: 0, data: null }] } },
 }[view] || {};
 // Locked views: the vaults are in local storage with their (wrapped) keys, but no key is in session storage.
-const touchOn = ['locked-touch', 'locked-several', 'touch'].includes(view);
+const touchOn = ['locked-touch', 'locked-touch-pin', 'locked-several', 'touch'].includes(view);
+const pinOn = ['locked-pin', 'locked-touch-pin'].includes(view);
+const pinStub = pinOn && { v: 1, kdf: 'pbkdf2', iterations: 600000, salt: 'AA==', createdAt: Date.now(), persist: false, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) };
 const localData = { accounts,
   ...(touchOn && { touchUnlock: { createdAt: Date.now() - 20 * 864e5, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) } }),
   ...(view.startsWith('updated') && { wardUpdated: { to: '0.23.2', at: Date.now() } }), // Update now's marker: the next open says so
@@ -114,7 +116,7 @@ const blankShot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA
 if (view === 'touch') Object.defineProperty(navigator, 'credentials', { value: { get: () => new Promise(() => {}), create: () => new Promise(() => {}) } });
 window.chrome = {
   storage:{ local: { ...area(localData), get: async (k) => (await ready, area(localData).get(k)) },
-    session: area({ ...(!locked && view !== 'touch' && { 'v:key': key, 'v:list': JSON.stringify(list) }), ...handoffs }), onChanged: { addListener() {} } },
+    session: area({ ...(!locked && view !== 'touch' && { 'v:key': key, 'v:list': JSON.stringify(list) }), ...(pinStub && { pinUnlock: pinStub }), ...handoffs }), onChanged: { addListener() {} } },
   tabs: { query: async () => [{ id: 1, url: 'https://github.com/login', windowId: 1 }], get: async () => ({ id: 1, url: 'https://github.com/login', windowId: 1 }),
     sendMessage: async () => null, create: async () => ({}), captureVisibleTab: async () => blankShot },
   runtime: { sendMessage: async () => null, getManifest: () => ({ version: view.startsWith('updated') ? '0.23.2' : 'preview' }), reload() {} },
