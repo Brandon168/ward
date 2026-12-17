@@ -170,21 +170,32 @@ chrome.action.setBadgeBackgroundColor({ color: '#555' });
 // registered, the popup's Fill, the shortcut and the right-click menu inject inpage.js to fill (fillTab).
 const PAGE_SCRIPTS = 'ward-page';
 let registering = Promise.resolve();
-const registerPageScripts = () => (registering = registering.then(async () => {
+async function injectOpenTabs(js, blocked) {
+  if (!js.length || !chrome.tabs?.query || !chrome.scripting?.executeScript) return;
+  const tabs = await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions }).catch(() => []);
+  await Promise.all(tabs.filter((t) => Number.isInteger(t.id) && http(t.url) && !bw.siteBlocked(blocked, t.url))
+    .map((t) => chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: js }).catch(() => {})));
+}
+const registerPageScripts = (reinject = false) => (registering = registering.then(async () => {
   if (!chrome.scripting?.registerContentScripts) return;
   const s = await local.get(['offerLogins', 'offerForms', 'menuLogins', 'menuForms', 'blockedSites']);
   const menus = s.menuLogins !== false || s.menuForms !== false, offers = s.offerLogins !== false || s.offerForms !== false;
   const js = menus ? ['inpage.js', 'menu.js'] : offers ? ['inpage.js'] : [];
+  const blocked = bw.blockedSites(s.blockedSites);
   // `*://*.host/*` (the host and its subdomains), with the stars escaped so the guard doesn't read a comment
-  const excludeMatches = bw.blockedSites(s.blockedSites).map((h) => `*://\x2a.${h}/\x2a`);
+  const excludeMatches = blocked.map((h) => `*://\x2a.${h}/\x2a`);
   const [have] = await chrome.scripting.getRegisteredContentScripts({ ids: [PAGE_SCRIPTS] });
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
-  if (have && js.length && same(have.js, js) && same(have.excludeMatches, excludeMatches)) return;
-  if (have) await chrome.scripting.unregisterContentScripts({ ids: [PAGE_SCRIPTS] });
-  if (js.length) {
-    await chrome.scripting.registerContentScripts([{ id: PAGE_SCRIPTS, js, matches: chrome.runtime.getManifest().host_permissions, excludeMatches,
-      allFrames: true, runAt: 'document_start', persistAcrossSessions: true }]);
+  const unchanged = have && js.length && same(have.js, js) && same(have.excludeMatches, excludeMatches);
+  if (unchanged && !reinject) return;
+  if (!unchanged) {
+    if (have) await chrome.scripting.unregisterContentScripts({ ids: [PAGE_SCRIPTS] });
+    if (js.length) {
+      await chrome.scripting.registerContentScripts([{ id: PAGE_SCRIPTS, js, matches: chrome.runtime.getManifest().host_permissions, excludeMatches,
+        allFrames: true, runAt: 'document_start', persistAcrossSessions: true }]);
+    }
   }
+  if (js.length) await injectOpenTabs(js, blocked);
 }).catch((e) => console.warn('Ward could not register its page scripts', e)));
 const PAGE_SETTINGS = ['offerLogins', 'offerForms', 'menuLogins', 'menuForms', 'blockedSites'];
 chrome.storage.onChanged.addListener((changes, area) => area === 'local' && PAGE_SETTINGS.some((k) => k in changes) && registerPageScripts());
@@ -218,7 +229,17 @@ const hub = typeof WebSocket === 'function' && chrome.alarms?.onAlarm // the tes
   : null;
 let hubTimer;
 const refreshHub = () => { clearTimeout(hubTimer); hubTimer = setTimeout(() => hub?.refresh().catch(() => {}), 1000); };
-chrome.storage.onChanged.addListener((changes, area) => { if (area === 'session' && Object.keys(changes).some((k) => /:key$/.test(k))) refreshHub(); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'session') return;
+  const keys = Object.entries(changes).filter(([k]) => /:key$/.test(k));
+  if (!keys.length) return;
+  refreshHub();
+  if (keys.some(([, c]) => c.newValue && !c.oldValue) && chrome.tabs?.query && chrome.tabs?.sendMessage) {
+    chrome.tabs.query({ active: true }).then((tabs) => {
+      for (const t of tabs) if (Number.isInteger(t.id) && http(t.url)) chrome.tabs.sendMessage(t.id, { wardUnlocked: true }).catch(() => {});
+    }, () => {});
+  }
+});
 chrome.alarms?.get?.('ward-sync').then((x) => x || chrome.alarms.create('ward-sync', { periodInMinutes: SYNC_EVERY_MIN }));
 chrome.alarms?.onAlarm?.addListener(async (x) => {
   if (x.name !== 'ward-sync') return;
@@ -258,6 +279,7 @@ chrome.runtime.onStartup?.addListener(reloadIfUpdated);
 // After Update now, Ward opens again where the click was (the reload closed it), saying the update landed. Chrome may
 // refuse a popup without a focused window: then the next open says it.
 chrome.runtime.onInstalled?.addListener(async ({ reason }) => {
+  if (reason === 'install' || reason === 'update') await registerPageScripts(true);
   const u = reason === 'update' && (await local.get('wardUpdated')).wardUpdated;
   if (!u || u.auto || !(Date.now() - u.at < 120e3) || u.to !== chrome.runtime.getManifest().version) return;
   try {
@@ -732,6 +754,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : requestId(m?.wardPill) && typeof m.pick === 'string' && m.pick.length < 300 && senderOrigin ? pickPill(m.wardPill, m.pick, sender)
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
+    : Number.isInteger(m?.wardReopenPopup) && sender.id === chrome.runtime.id && !sender.tab ? reopenPopup(m.wardReopenPopup)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender, m.site)
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
     : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
@@ -791,8 +814,18 @@ async function openUnlock(sender) {
   try {
     await chrome.action.openPopup({ windowId: sender.tab.windowId });
   } catch {
+    if (Number.isInteger(sender.tab?.id) && http(sender.tab.url)) {
+      await session.set({ unlockTab: { id: sender.tab.id, url: sender.tab.url, windowId: sender.tab.windowId, at: Date.now() } });
+    }
     await wardWindow({ url: 'popup.html', type: 'popup', width: 380, height: 560, focused: true }, sender.tab.windowId);
   }
+  return null;
+}
+async function reopenPopup(windowId) {
+  setTimeout(async () => {
+    try { await chrome.windows.update(windowId, { focused: true }); } catch {}
+    await chrome.action.openPopup({ windowId }).catch(() => {});
+  }, 80);
   return null;
 }
 

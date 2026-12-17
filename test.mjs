@@ -1032,6 +1032,71 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     chrome.scripting.executeScript = realExec;
     assert.deepEqual(execs.map((x) => [x.target, x.files]), [[{ tabId: 21, documentIds: ['d7'] }, ['signin.js']]]);
   }
+  { // 0.23.5: onInstalled & settings changes inject page scripts into open non-blocked http(s) tabs; unlock notifies active tabs;
+    // openUnlock fallback stores unlockTab; wardReopenPopup focuses the browser window and reopens the toolbar popup.
+    const realExec = chrome.scripting.executeScript, realOpen = chrome.action.openPopup, realWinUpd = chrome.windows.update;
+    const execs = [], winUpdates = [], popupsOpened = [];
+    chrome.scripting.executeScript = async (x) => (execs.push(x), []);
+    chrome.tabs.query = async (q) => (q?.active
+      ? [{ id: 41, url: 'https://bank.example/login', active: true }, { id: 42, url: 'chrome://settings', active: true }]
+      : [{ id: 41, url: 'https://bank.example/login' }, { id: 43, url: 'https://okta.com/login' }, { id: 44, url: 'chrome://extensions' }]);
+    await localStore.set({ blockedSites: ['okta.com'] });
+    execs.length = 0;
+    for (const fn of installedListeners) await fn({ reason: 'update' });
+    assert.deepEqual(execs.map((x) => [x.target, x.files]), [[{ tabId: 41, allFrames: true }, ['inpage.js', 'menu.js']]],
+      'onInstalled (update) injects into open non-blocked http(s) tabs only');
+    execs.length = 0;
+    for (const fn of installedListeners) await fn({ reason: 'install' });
+    assert.deepEqual(execs.map((x) => [x.target, x.files]), [[{ tabId: 41, allFrames: true }, ['inpage.js', 'menu.js']]],
+      'onInstalled (install) injects into open non-blocked http(s) tabs only');
+    execs.length = 0;
+    await localStore.set({ menuLogins: false, menuForms: false });
+    assert.deepEqual(execs.map((x) => [x.target, x.files]), [[{ tabId: 41, allFrames: true }, ['inpage.js']]],
+      'changing Autofill settings re-injects updated page scripts into open tabs');
+    await localStore.remove(['menuLogins', 'menuForms', 'blockedSites']);
+    chrome.scripting.executeScript = realExec;
+
+    // Unlocking (:key added) notifies active http(s) tabs; unchanged key or lock does not
+    sentTabs.length = 0;
+    await sessionStore.set({ 'u1:key': testSessionKey });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(sentTabs, [[41, { wardUnlocked: true }]], 'unlock notifies active http(s) tabs only');
+    sentTabs.length = 0;
+    await sessionStore.set({ 'u1:key': testSessionKey });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(sentTabs, [], 'rewriting an existing session key does not re-notify');
+    await sessionStore.remove('u1:key');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(sentTabs, [], 'locking does not send wardUnlocked');
+
+    // openUnlock fallback saves unlockTab so popup.html keeps the originating site
+    const savedMList = sessionStore.data.get('m:list');
+    await sessionStore.remove(['m:key', 'unlockTab']);
+    const winsBefore = createdWindows.length;
+    chrome.action.openPopup = async (o) => { popupsOpened.push(o); throw new Error('no gesture'); };
+    await sendRuntime({ wardUnlock: true }, { tab: { id: 55, url: 'https://ally.example/login', windowId: 7 }, url: 'https://ally.example/login' });
+    const ut = (await sessionStore.get('unlockTab')).unlockTab;
+    assert.equal(ut?.id, 55, 'openUnlock fallback stores originating tab id');
+    assert.equal(ut?.url, 'https://ally.example/login', 'openUnlock fallback stores originating tab url');
+    assert.equal(ut?.windowId, 7, 'openUnlock fallback stores originating windowId');
+    assert.equal(createdWindows.length, winsBefore + 1);
+    assert.equal(createdWindows.at(-1).url, 'popup.html');
+    await sessionStore.remove('unlockTab');
+    await sessionStore.set({ 'm:key': testSessionKey, 'm:list': savedMList });
+
+    // wardReopenPopup: extension-only, focuses windowId and opens the toolbar popup
+    popupsOpened.length = 0;
+    chrome.action.openPopup = async (o) => { popupsOpened.push(o); };
+    chrome.windows.update = async (id, o) => { winUpdates.push([id, o]); };
+    assert.equal(await sendRuntime({ wardReopenPopup: 7 }, { id: 'ward-test', tab: { id: 41 } }), undefined, 'content scripts cannot reopen the popup');
+    await sendRuntime({ wardReopenPopup: 7 }, { id: 'ward-test' });
+    await new Promise((r) => setTimeout(r, 110));
+    assert.deepEqual(winUpdates, [[7, { focused: true }]], 'wardReopenPopup focuses the browser window');
+    assert.deepEqual(popupsOpened, [{ windowId: 7 }], 'wardReopenPopup reopens the toolbar popup');
+    chrome.action.openPopup = realOpen;
+    chrome.windows.update = realWinUpd;
+    chrome.tabs.query = async () => [{ id: 21, url: page, active: true }];
+  }
   await localStore.remove(['badgeCount', 'contextMenu', 'copyTotp']);
   await new Promise((r) => setTimeout(r, 320));
   assert.ok(menuItems.length > 0, 'right-click menu back on');
@@ -1982,6 +2047,49 @@ for (const pw of ['wrong', 'right']) {
     assert.ok(findById(mini.app, 'search'), 'Cancel in mini window returns to the vault view');
     assert.equal(byTitle(mini.app, 'Open in a new window').length, 0, 'mini window vault bar has no Open in a new window button');
     assert.equal(buttonsOf(mini.app, 'Fill').length, 0, 'mini window hides Fill (the active tab may be another site)');
+
+    // 0.23.5: unlockTab hand-off in fallback unlock window and #touch=password; entered() loads equivalent domains before vaultView.
+    const allyItems = [{ id: 'a1', type: 1, name: 'Ally', username: 'brandon', password: 'pw', uris: ['https://ally.example/'] }];
+    const fallbackPop = makePopup('', {
+      local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] },
+      session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(allyItems),
+        unlockTab: { id: 55, url: 'https://ally.example/login', windowId: 7, at: Date.now() } },
+    }, { tabs: [{ id: 99, url: 'chrome-extension://id/popup.html' }] });
+    await fallbackPop.api.start();
+    assert.ok(buttonsOf(fallbackPop.app, 'Fill').length > 0, 'fallback unlock window adopts unlockTab and shows Fill');
+    assert.equal(fallbackPop.session.data.get('unlockTab'), undefined, 'unlockTab is cleared once unlocked');
+
+    const touchPwPop = makePopup('#touch=password', {
+      local: { accounts: [{ ...popupAccount('ui'), lastSync: Date.now() }] },
+      session: { 'ui:key': popupKey, 'ui:list': JSON.stringify(allyItems),
+        unlockTab: { id: 55, url: 'https://ally.example/login', windowId: 7, at: Date.now() } },
+    }, { tabs: [{ id: 99, url: 'chrome-extension://id/popup.html#touch=password' }] });
+    await touchPwPop.api.start();
+    assert.ok(buttonsOf(touchPwPop.app, 'Fill').length > 0, '#touch=password adopts unlockTab and shows Fill');
+
+    // Unlocking from locked state awaits loadEquiv() so equivalent domains match immediately
+    const equivKey = new Uint8Array(64).fill(7);
+    const equivEnc = await bw.encrypt(JSON.stringify(allyItems.map((i) => ({ ...i, a: 'eq' }))), equivKey);
+    const equivPop = makePopup('', {
+      local: {
+        accounts: [{ ...popupAccount('eq'), lastSync: Date.now(), protectedKey: 'enc' }],
+        'eq:index4': equivEnc,
+        'eq:eq': [['ally.example', 'ally-mobile.example']],
+      },
+      session: { unlockTab: { id: 55, url: 'https://ally-mobile.example/login', windowId: 7, at: Date.now() } },
+    }, {
+      tabs: [{ id: 99, url: 'chrome-extension://id/popup.html' }],
+      bw: { unlock: async () => equivKey },
+    });
+    await equivPop.api.start();
+    const findTag = (n, t) => (n?.tagName === t ? n : (n?.children || []).reduce((r, c) => r || findTag(c, t), null));
+    const uForm = findTag(equivPop.app, 'FORM');
+    assert.ok(uForm, 'locked popup shows unlock form');
+    inputs(uForm)[0].value = 'master-pw';
+    await uForm.listeners.submit({ preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(buttonsOf(equivPop.app, 'Fill').length > 0, 'entered() awaits loadEquiv() so equivalent domains match and Fill appears immediately');
+    assert.equal(equivPop.session.data.get('unlockTab'), undefined, 'entered() clears unlockTab');
   }
   // Settings: clearing off means no clear request
   up.api.settingsView();
@@ -2282,6 +2390,111 @@ assert.match(menuSource, /const genuine = \(e, x = e\.clientX, y = e\.clientY\) 
 assert.match(menuSource, /trackVisibility: true/, 'genuine: IntersectionObserver v2 occlusion check');
 assert.match(menuSource, /!userFocused\(f\)\) return;/, 'the menu opens only after real user focus');
 assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActive\) return;/, 'save capture needs user activation');
+
+{ // 0.23.5: menu.js closes on window blur and reopens with real logins on wardUnlocked + focus (preserving M1)
+  const docOn = {}, winOn = {}, msgOn = [];
+  let hasFocus = true, activeEl = null, menuReply = [{ k: 'locked', locked: true }];
+  class Node {}
+  class El extends Node {
+    constructor(tag = 'div') {
+      super(); this.tagName = tag.toUpperCase(); this.dataset = {}; this.style = {}; this.children = [];
+      this.classList = { toggle() {} };
+    }
+    append(...xs) { this.children.push(...xs); }
+    appendChild(x) { this.children.push(x); return x; }
+    setAttribute() {}
+    addEventListener() {}
+    remove() { this._removed = true; }
+    get firstChild() { return this.children[0]; }
+    getBoundingClientRect() { return { left: 10, top: 20, width: 200, height: 30, bottom: 50 }; }
+    attachShadow() { const r = new El('shadow'); r.elementFromPoint = () => null; return r; }
+  }
+  class HTMLInput extends El { constructor() { super('input'); this.type = 'text'; this.value = ''; this.labels = []; this.autocomplete = ''; } }
+  const field = new HTMLInput(), pw = Object.assign(new HTMLInput(), { type: 'password' });
+  const docEl = new El('html');
+  let fadeCount = 0;
+  const ctx = {
+    Node, HTMLInputElement: HTMLInput, HTMLTextAreaElement: class extends El {}, performance,
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+    IntersectionObserverEntry: { prototype: {} },
+    getComputedStyle: () => ({ opacity: '1', visibility: 'visible', filter: 'none', clipPath: 'none', mixBlendMode: 'normal', transform: 'none' }),
+    location: { protocol: 'https:' }, innerHeight: 800,
+    addEventListener: (t, f) => (winOn[t] ||= []).push(f),
+    document: {
+      documentElement: docEl, hasFocus: () => hasFocus,
+      createElement: (t) => new El(t), createElementNS: (_ns, t) => new El(t),
+      addEventListener: (t, f) => (docOn[t] ||= []).push(f),
+    },
+    chrome: { runtime: { onMessage: { addListener: (f) => msgOn.push(f) } } },
+    wardPage: {
+      ask: async (m) => (m.bwliteMenu ? menuReply : null),
+      loginFields: () => ({ user: field, pw }),
+      THEME: '', filling: () => false, deepActive: () => activeEl, deepClosest: () => null,
+      realTarget: (e) => e.target, hostHints: () => '',
+      fadeOut: (el) => { if (el) { fadeCount++; docEl.children = docEl.children.filter((c) => c !== el); } },
+    },
+  };
+  ctx.globalThis = ctx; ctx.window = ctx; ctx.top = ctx;
+  vm.runInNewContext(menuSource, ctx);
+  const fire = (map, t, e = {}) => (map[t] || []).forEach((f) => f(e));
+  const wait = () => new Promise((r) => setTimeout(r, 10));
+
+  // 1. Untrusted/script focus never opens menu or sets lockedFor; wardUnlocked does not open menu
+  activeEl = field;
+  fire(docOn, 'focusin', { target: field });
+  await wait();
+  assert.equal(docEl.children.length, 0, 'script focus does not open menu');
+  menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
+  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  await wait();
+  assert.equal(docEl.children.length, 0, 'wardUnlocked never opens menu on a field that was not user-focused');
+
+  // 2. User clicks field while locked -> locked menu opens -> window blur closes it -> wardUnlocked + focus reopens with real logins
+  menuReply = [{ k: 'locked', locked: true }];
+  fire(docOn, 'pointerdown', { isTrusted: true, target: field, composedPath: () => [field] });
+  fire(docOn, 'focusin', { target: field });
+  await wait();
+  assert.equal(docEl.children.length, 1, 'user focus opens locked menu');
+  hasFocus = false;
+  fire(winOn, 'blur');
+  assert.equal(docEl.children.length, 0, 'window blur closes locked menu');
+  menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
+  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  await wait();
+  assert.equal(docEl.children.length, 0, 'does not reopen while page lacks focus');
+  hasFocus = true;
+  fire(winOn, 'focus');
+  await wait();
+  assert.equal(docEl.children.length, 1, 'reopens with real logins when returning to the focused field after unlock');
+
+  // 3. Does not reopen if field value changed (e.g., filled from popup) or after focusout
+  fire(winOn, 'blur');
+  menuReply = [{ k: 'locked', locked: true }];
+  fire(docOn, 'pointerdown', { isTrusted: true, target: field, composedPath: () => [field] });
+  fire(docOn, 'click', { isTrusted: true, target: field });
+  await wait();
+  assert.equal(docEl.children.length, 1);
+  fire(winOn, 'blur');
+  field.value = 'already-filled';
+  menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
+  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  await wait();
+  assert.equal(docEl.children.length, 0, 'does not reopen over a field whose value already changed');
+
+  field.value = '';
+  menuReply = [{ k: 'locked', locked: true }];
+  fire(docOn, 'pointerdown', { isTrusted: true, target: field, composedPath: () => [field] });
+  fire(docOn, 'click', { isTrusted: true, target: field });
+  await wait();
+  assert.equal(docEl.children.length, 1);
+  fire(docOn, 'focusout', { target: field });
+  activeEl = field;
+  menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
+  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  await wait();
+  assert.equal(docEl.children.length, 0, 'focusout clears lockedFor so wardUnlocked does not reopen');
+}
 
 { // Generator: sets, lengths, uniform picks, passphrases from the EFF list, usernames
   const eff = (await readFile(new URL('./vendor/eff_large_wordlist.txt', import.meta.url), 'utf8')).trim().split('\n').map((l) => l.split('\t')[1]);

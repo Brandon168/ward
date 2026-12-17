@@ -22,7 +22,7 @@ let st, accounts = [], keys = Object.create(null), lists = Object.create(null), 
 let pageWindow = null, pageTab = null; // the browser window and tab of the page Ward is for: Scan captures it, only it
 // A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
-let onApp = false, signin = null, matchUrl = null, siteHost = null;
+let onApp = false, signin = null, matchUrl = null, siteHost = null, asked = null;
 // Ward: which item type the vault view shows. Types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity.
 let kind = 0, kindPicked = false; // 0 = all types
 const typeOf = (i) => i?.type || 1;
@@ -36,6 +36,7 @@ const guarded = (i, fn) => (i.reprompt ? repromptView(i, fn) : fn());
 // #popout=<key>: full Ward in a mini window of its own, keeping the toolbar popup's site context and open draft.
 // #qr=<key>: a login's edit form in a window of its own that scans the page's two-step setup QR code (right-click menu).
 const [mode, modeKey] = location.hash.slice(1).split('=');
+const unlockMode = !mode || (mode === 'touch' && modeKey === 'password');
 let pk, sv, popped;
 if (mode && mode !== 'popout') document.body.classList.add('window'); // a prompt/item window of its own, not the toolbar popup
 // The toolbar popup (theme.js marks it before the first paint) and tabs/popout windows at least 600 px wide show the
@@ -242,17 +243,23 @@ async function start() {
     document.title = 'Ward';
     trackPopoutBounds();
   }
+  if (!toolbar && unlockMode && !/^https?:\/\//i.test(tab?.url || '')) {
+    const ut = s.unlockTab;
+    if (ut && Number.isInteger(ut.id) && /^https?:\/\//i.test(ut.url || '') && Date.now() - ut.at < 120e3) {
+      tab = { id: ut.id, url: ut.url, windowId: ut.windowId };
+    }
+  }
   pageUrl = popCtx ? (/^https?:\/\//i.test(popCtx.url) ? popCtx.url : null) : (/^https?:\/\//i.test(tab?.url) ? tab.url : null);
   host = pageUrl && new URL(pageUrl).hostname;
   pageWindow = pageUrl ? (popCtx ? popCtx.windowId : tab?.windowId) ?? null : null;
   pageTab = popCtx ? popCtx.tabId ?? null : tab?.id ?? null;
   st.cardApps = bw.cardApps(st.cardApps);
-  onApp = popCtx ? !!popCtx.onApp : (!mode && !!pageUrl && st.cardApps.includes(new URL(pageUrl).origin));
+  onApp = popCtx ? !!popCtx.onApp : (unlockMode && !!pageUrl && st.cardApps.includes(new URL(pageUrl).origin));
   matchUrl = popCtx?.matchUrl || pageUrl;
   siteHost = popCtx?.siteHost || host;
   if (popCtx?.signin) signin = popCtx.signin;
   // The card: the focused one, else the newest; the top frame's own origin must still be a trusted one.
-  const asked = !mode && onApp && chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: () => {
+  asked = unlockMode && onApp && chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: () => {
     const all = document.querySelectorAll('[data-ward-site]');
     return [(document.activeElement?.closest?.('[data-ward-site]') || all[all.length - 1])?.dataset.wardSite, self.origin];
   } }).then(([r]) => {
@@ -303,6 +310,7 @@ async function start() {
     if (ask) document.querySelector('button.touch')?.click();
     return;
   }
+  if (unlockMode && s.unlockTab) session.remove('unlockTab');
   const problems = await loadVaults(s);
   await loadEquiv();
   await asked;
@@ -648,7 +656,10 @@ function unlockView() {
     oninput: () => pw.removeAttribute('aria-invalid'),
   }, field('Master password', pw), err, btn);
   const entered = async () => {
+    session.remove('unlockTab');
     const problems = await loadVaults();
+    await loadEquiv();
+    await asked;
     vaultView();
     if (problems) status(problems);
     refreshStale();
@@ -1082,7 +1093,7 @@ function vaultView() {
   });
   const kinds = h('nav', { className: 'kinds' });
   const list = h('div', { className: 'list' });
-  const canFill = !mode && !!pageUrl;
+  const canFill = unlockMode && !!pageUrl;
   const fillable = (i) => canFill && (typeOf(i) === 1 ? here.includes(i) : (typeOf(i) === 3 || typeOf(i) === 4) && formPage);
   const open = (i) => openItem(i, fillable(i) ? { fill: () => fill(i, true) } : {}).catch((e) => status(e.message));
   const primary = (i) => (fillable(i) ? fill(i) : open(i));
@@ -2072,7 +2083,12 @@ async function openWindow(hash, width, height, at) {
 
 // --- Touch ID unlock (Ward, experimental) -------------------------------------------------------------------
 // WebAuthn runs in its own small window: the toolbar popup closes as soon as the system prompt takes focus.
-const openTouch = (kind) => openWindow(`touch=${kind}`, 420, 330);
+const openTouch = async (kind) => {
+  if (kind === 'unlock' && Number.isInteger(tab?.id) && pageUrl) {
+    await session.set({ unlockTab: { id: tab.id, url: pageUrl, windowId: tab.windowId, at: Date.now() } });
+  }
+  return openWindow(`touch=${kind}`, 420, 330);
+};
 
 // Does this key open the vault? The profile's private key and the cached list are both MAC-checked EncStrings.
 async function keyFits(a, key) {
@@ -2153,9 +2169,10 @@ async function touchView(kind) {
         return;
       }
       say(`unlocked ${await touchKeys(say)} vault(s)`);
+      await session.remove('unlockTab');
       try {
         const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-        await chrome.action.openPopup({ windowId: w.id });
+        if (Number.isInteger(w?.id)) await chrome.runtime.sendMessage({ wardReopenPopup: w.id });
       } catch {}
       window.close();
     } catch (e) {

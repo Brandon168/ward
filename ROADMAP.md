@@ -140,6 +140,12 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Unlocking Ward never leaves an already-open form unfillable until page refresh (0.23.5): `onInstalled` and Autofill
+  settings changes re-inject `inpage.js`/`menu.js` into open non-blocked http(s) tabs so reload/update never strands
+  content scripts; unlocking notifies active tabs, `menu.js` closes on window blur and reopens with real logins when
+  returning to a user-focused locked field (never if filled or unfocused); fallback unlock windows and Touch ID's
+  "Use password" keep the originating tab via session `unlockTab` so `For <site>` and Fill work immediately, `entered()`
+  loads equivalent domains before rendering the vault, and Touch ID hands toolbar-popup reopening to `background.js`.
 - Sign-in-after-fill fix (0.23.3): signin.js only clicks a form's submit button when its label matches SIGN_IN, dropping the sole-button fallback so password-gated confirmation forms (Delete account, Disable 2FA, Confirm transfer) fill without auto-submitting (#1904).
 - Review fixes (0.23.4): sign-in stops when a field it filled is cleared at once (#1905), a site on the no-sign-in list is honoured in every frame of the page, not just the top one (#1906), a formless field's submit button is looked up in its own shadow root and only after the field (#1907), a radio group counts as answered when any of its buttons is checked (#1908); Scan reads only the page's own tab, rejects an empty capture and retries a failed QR reader load, and a read-only login has no Scan (#1916-#1918); the network lock now counts script elements (any case, createElementNS too) and tab captures (#1915). After review: the submit-button search climbs through nested shadow roots and compares order within each tree, a read-only login's right-click menu has no Scan (the list keeps a read-only flag), and a sign-in card's no-sign-in check uses its claimed site.
 - Update now says what it did (0.23.2): the banner's **Update now** turns into a disabled "Updating…" at once, Ward

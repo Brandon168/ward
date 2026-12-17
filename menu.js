@@ -6,7 +6,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   // --- menu under a login field: logins for this frame's site. A closed shadow root on a plain div (never a custom tag
   // the page could define) keeps the usernames from the page; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
-  let menuGuard, menuSite; // the site the field's sign-in card names (data-ward-site); background.js decides
+  let menuGuard, menuSite, lockedFor, lockedVal, reopenAt = 0;
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), fadeOut(menu), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
   // Ward: the menu opens only right after a real pointer press on the field or a Tab/arrow key press, never on a
   // focus the page made with field.focus(), so a page can't pop it open under a decoy.
@@ -121,12 +121,12 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       icon.appendChild(svg('path')).setAttribute('d', path);
       return b;
     };
-    // Ward: locked (or no vault): one row that opens Ward to unlock, so the field doesn't just stay silent
     const locked = logins.find((x) => x.locked);
     if (locked) {
+      lockedFor = field; lockedVal = field.value;
       pick(iconRow(ICON.lock, '#6b7280', locked.signin ? 'Sign in to Ward' : 'Ward is locked',
         `${locked.signin ? 'Sign in' : 'Unlock'} to fill your ${locked.what || 'logins'}`), { wardUnlock: true });
-    }
+    } else lockedFor = null, reopenAt = 0;
     // Ward: cards or identities under a card or address field; a pick fills the whole form (background.js)
     for (const l of logins.filter((x) => x.form)) {
       const card = l.form === 'card';
@@ -161,25 +161,34 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   const formish = (f) => location.protocol === 'https:' && (window === top || innerHeight > 150) && (f instanceof HTMLInputElement ? /^(text|email|tel|number)$/.test(f.type) : f instanceof HTMLTextAreaElement)
     && FIELDISH.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder} ${f.getAttribute('aria-label') || ''} ${hostHints(f)} ${
       [...(f.labels || [])].map((l) => l.textContent).join(' ')} ${(f.parentElement?.textContent || '').slice(0, 80)}`);
-  async function maybeShow(f) {
+  async function maybeShow(f, unlocked) {
     if (filling() || f === menuFor) return;
     closeMenu();
-    if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) || !userFocused(f)) return;
+    if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement)) return;
+    if (!unlocked && !userFocused(f)) return;
     const card = deepClosest(f, '[data-ward-site]'), site = menuSite = card?.dataset.wardSite;
     const { user, pw } = loginFields(false, card);
     let rows;
-    // wardHeld (bridge.js): Ward holds this page's passkey autofill request, so ask for its passkeys too
     if ((f === user || f === pw) && f.autocomplete !== 'new-password') rows = await ask({ bwliteMenu: true, site, ...(globalThis.wardHeld && { pk: true }) });
-    // else, or nothing to fill (a checkout's email field): cards or identities
     if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
-    if (rows?.length && deepActive() === f && !menu) showMenu(f, rows);
+    if (rows?.length && (!unlocked || !rows.every((r) => r.locked)) && deepActive() === f && !menu) showMenu(f, rows);
   }
-  // click too: a field the page focused before this script ran (autofocus) gets no focusin when clicked
+  const tryReopen = () => {
+    if (!lockedFor || performance.now() - reopenAt > 30e3 || deepActive() !== lockedFor || !document.hasFocus() || lockedFor.value !== lockedVal) return;
+    const f = lockedFor; lockedFor = null; reopenAt = 0;
+    maybeShow(f, true);
+  };
+  chrome.runtime?.onMessage?.addListener((m) => { if (m?.wardUnlocked && lockedFor) { reopenAt = performance.now(); tryReopen(); } });
+  addEventListener('focus', () => reopenAt && tryReopen());
+  addEventListener('blur', closeMenu);
   document.addEventListener('focusin', (e) => maybeShow(realTarget(e)), true);
-  document.addEventListener('click', (e) => { const t = realTarget(e); if (e.isTrusted && t === deepActive()) maybeShow(t); }, true);
+  document.addEventListener('click', (e) => {
+    const a = deepActive(), t = realTarget(e);
+    if (e.isTrusted && a && (t === a || t?.control === a || t?.closest?.('label')?.control === a || e.composedPath?.().includes(a))) maybeShow(a);
+  }, true);
   const active = deepActive();
   if (active instanceof HTMLInputElement) maybeShow(active);
-  document.addEventListener('focusout', (e) => realTarget(e) === menuFor && closeMenu(), true);
+  document.addEventListener('focusout', (e) => { const t = realTarget(e); if (t === menuFor) closeMenu(); if (t === lockedFor) lockedFor = null, reopenAt = 0; }, true);
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
   addEventListener('scroll', closeMenu, true);
   addEventListener('resize', closeMenu);
