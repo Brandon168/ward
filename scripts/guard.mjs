@@ -87,7 +87,11 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 379,000 -> 380,500 (2026-12-13): review fixes (0.23.4): Scan checks the page's own tab is in front and
 // rejects an empty capture, the QR reader load retries, frame-aware no-sign-in sites, sign-in submitter scoping
 // (popup.js, qr.js, signin.js, autofill.js, background.js; ~0.9 KB); pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 380_500 };
+// first-party 380,500 -> 384,000 (2026-12-17): keep open forms fillable after unlock (0.23.5): re-inject page scripts
+// into open non-blocked tabs on install/update/settings change, notify active tabs on unlock so menu.js reopens on a
+// user-focused locked field, preserve originating tab in unlock fallback and Touch ID -> Use password, and hand Touch ID
+// toolbar popup reopening to background.js (background.js, menu.js, popup.js; ~2.9 KB); pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 384_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
