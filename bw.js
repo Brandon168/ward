@@ -167,7 +167,7 @@ export async function loginWith(server, email, keys, deviceId, code, remember) {
   if (code?.kind === '2fa') body.append('twoFactorToken', code.value), body.append('twoFactorProvider', String(code.provider ?? 0)), body.append('twoFactorRemember', '1');
   else if (remember) body.append('twoFactorToken', remember), body.append('twoFactorProvider', '5'); // 5 = remember; a stale one gets the 2FA prompt again
   if (code?.kind === 'device') body.append('newDeviceOtp', code.value);
-  const authEmail = btoa(email).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const authEmail = b64u(te.encode(email));
   const r = await post(`${urls(server).identity}/connect/token`, body, { 'Content-Type': 'application/x-www-form-urlencoded', 'Auth-Email': authEmail });
   const j = r.json;
   if (!r.ok) {
@@ -324,7 +324,7 @@ async function saveOther(s, userKey, item, v, type) {
 async function send(s, item, c) {
   if (c.attachments) c.attachments2 = Object.fromEntries(c.attachments.map((a) => [a.id, { fileName: a.fileName, key: a.key }]));
   delete c.attachments;
-  c.encryptedFor = JSON.parse(atob(s.tokens.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; // user id from the JWT
+  c.encryptedFor = JSON.parse(td.decode(unb64u(s.tokens.access.split('.')[1]))).sub; // user id from the JWT
   if (!item) return api(s, '/ciphers', 'POST', c);
   c.lastKnownRevisionDate = c.revisionDate;
   return api(s, `/ciphers/${item.id}`, 'PUT', c);
@@ -679,5 +679,5 @@ export async function totp(secret, now = Date.now()) {
   const h = await hmac(key, counter, algo);
   const o = h[h.length - 1] & 0xf;
   const n = (((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 10 ** digits;
-  return { code: String(n).padStart(digits, '0'), remaining: period - (Math.floor(now / 1000) % period) };
+  return { code: String(n).padStart(digits, '0'), remaining: period - (Math.floor(now / 1000) % period), period };
 }

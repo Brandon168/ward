@@ -7,7 +7,8 @@ import * as bw from './bw.js';
 import { withStateLock } from './coord.js';
 
 export const SYNC_EVERY_MIN = 5;
-export const strip = ({ raw, key, notes, fields, ...listFields }) => (notes ? { ...listFields, note: true } : listFields);
+export const strip = ({ raw, key, notes, fields, history, ...listFields }) =>
+  ({ ...listFields, ...(notes ? { note: true } : {}), ...(raw?.edit === false ? { ro: true } : {}) });
 
 // The account's on-disk sync data (raw encrypted ciphers, profile keys, equivalent domains). Shared with popup.js.
 export async function storeSync(local, accountId, sync) {
@@ -120,6 +121,7 @@ export function liveHub({ open, onChange, log = () => {} }) {
       ws = new WebSocket(`${bw.urls(a.server).notifications}/hub?access_token=${encodeURIComponent(tokens.access)}`);
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
+        if (closed) return ws.close();
         ws.send(SIGNALR_HANDSHAKE);
         failures.delete(a.id);
         ping = setInterval(() => ws.readyState === 1 && ws.send(SIGNALR_PING), 20e3);

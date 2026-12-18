@@ -359,8 +359,8 @@ const pasted = (tabUrl) => (pasteJob = pasteJob.catch(() => {}).then(async () =>
 // --- right-click menu (Ward): Ward > a login for this site > Fill / Copy username / password / one-time code, then
 // identities (any https page) and cards (on a tab where a card field was clicked, or inside a payment provider's
 // frame) > Fill / Copy ... Rebuilt for the active tab; every click re-checks the item before using it.
-let menuTimer;
-const refreshMenu = () => { clearTimeout(menuTimer); menuTimer = setTimeout(() => buildMenu().catch(() => {}), 250); };
+let menuTimer, menuJob = Promise.resolve();
+const refreshMenu = () => { clearTimeout(menuTimer); menuTimer = setTimeout(() => { menuJob = menuJob.catch(() => {}).then(() => buildMenu().catch(() => {})); }, 250); };
 // Cards and identities that can fill, most recently used first (then by name). Reprompt items need the popup.
 const formItems = (v, type) => v.items.filter((i) => i.type === type && !i.reprompt && (type === 3 ? i.card : i.identity))
   .sort((x, y) => (v.used[`${y.a}:${y.id}`] || 0) - (v.used[`${x.a}:${x.id}`] || 0) || String(x.name).localeCompare(String(y.name)));
@@ -447,6 +447,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const item = forSite(v, tab.url).find((i) => `${i.a}:${i.id}` === k && !i.reprompt); // still this site's login?
   if (!item) return refreshMenu();
   if (what === 'qr') { // the login's edit form in a window, which captures this tab (activeTab, granted by this click)
+    if (item.ro) return refreshMenu();
     const key = crypto.randomUUID();
     await session.set({ [`qr:${key}`]: { a: item.a, id: item.id, tabId: tab.id, windowId: tab.windowId, url: tab.url } });
     return wardWindow({ url: `popup.html#qr=${key}`, type: 'popup', width: 420, height: 580, focused: true }, tab.windowId);
@@ -460,7 +461,7 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
     return;
   }
   if (what === 'user' && item.username) armPaste(k, tab.url).catch(() => {});
-  const value = what === 'user' ? item.username : what === 'pass' ? item.password : what === 'code' ? (await bw.totp(item.totp).catch(() => null))?.code : null;
+  const value = what === 'user' ? item.username : what === 'pass' ? (item.viewPassword !== false ? item.password : null) : what === 'code' ? (await bw.totp(item.totp).catch(() => null))?.code : null;
   if (!value || version !== stateVersion) return;
   if (await clipboardWrite(value) && what !== 'user') scheduleClipboardClear();
 });
@@ -512,7 +513,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (version !== stateVersion) return session.remove(`save:${key}`);
   await offerBar(tabId, key);
 });
-chrome.tabs.onRemoved.addListener((tabId) => session.remove([`pending:${tabId}`, `draft:${tabId}`, `otpNext:${tabId}`]));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  session.remove([`pending:${tabId}`, `draft:${tabId}`, `otpNext:${tabId}`]);
+  for (const k of watched) if (k.startsWith(`${tabId}:`)) watched.delete(k);
+});
 // The next page after a fill of a login with a TOTP: otp.js watches its frames of the login's site for the code field.
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete') return;
@@ -540,6 +544,7 @@ async function watchFrame(sender) {
   if (!formFrameAllowed('card', sender.tab.url, sender.url) && !formFrameAllowed('identity', sender.tab.url, sender.url)) return null;
   const v = await vault();
   if (!v.open || !v.offerForms || blockedAt(v, sender.url, sender.tab.url)) return null; // nothing to save into, offers off, or blocked: don't watch
+  if (watched.size > 200) watched.clear();
   watched.add(key);
   const target = sender.documentId ? { tabId: sender.tab.id, documentIds: [sender.documentId] } : { tabId: sender.tab.id, frameIds: [sender.frameId] };
   await chrome.scripting.executeScript({ target, files: ['formfill.js'] }).catch(() => {});
@@ -591,6 +596,7 @@ async function offerDraft(tabId, tab) {
   await offerBar(tabId, save, what);
 }
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === 'loading') for (const k of watched) if (k.startsWith(`${tabId}:`)) watched.delete(k);
   if (info.status === 'complete' || (info.url && tab.status === 'complete')) offerDraft(tabId, tab).catch(() => {});
 });
 
@@ -771,7 +777,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.wardOtpCode === true && sender.tab && Number.isInteger(sender.tab.id) && typeof sender.url === 'string' ? otpCode(sender)
     : m?.wardDraft && sender.tab ? draftFrom(sender, m.wardDraft).then(() => null)
     : typeof m?.bwliteSaveOpen === 'string' ? openSave(m.bwliteSaveOpen, sender)
-    : m?.bwliteUsed && typeof m.bwliteUsed.a === 'string' && m.bwliteUsed.a.length < 65
+    : m?.bwliteUsed && sender.id === chrome.runtime.id && !sender.tab && accountId(m.bwliteUsed.a)
       && typeof m.bwliteUsed.id === 'string' && m.bwliteUsed.id.length < 200 ? markUsed(m.bwliteUsed)
     : null;
   if (!job) return;
@@ -844,13 +850,14 @@ async function fillFromMenu(k, sender, site) {
   const v = await vault();
   const version = stateVersion, card = cardUrl(v, sender, site);
   const item = v.items.find((i) => `${i.a}:${i.id}` === k);
-  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || !bw.matches(item, card || sender.url, v.equiv.get(item.a))) return null;
+  if (!item || item.reprompt || version !== stateVersion || !http(sender.url) || blockedAt(v, sender.url, sender.tab.url) || !bw.matches(item, card || sender.url, v.equiv.get(item.a))) return null;
   if (!await markUsed(item, version)) return null;
   const beforeCode = await session.get(`${item.a}:key`);
   if (!beforeCode[`${item.a}:key`]) return null;
   const code = await fillCode(v, item);
   const afterCode = await session.get(`${item.a}:key`);
   if (afterCode[`${item.a}:key`] !== beforeCode[`${item.a}:key`]) return null;
+  if (code) await scheduleClipboardClear(); // the page puts the one-time code on the clipboard
   if (!card && item.totp && otpNextAt(v, sender.tab.url, sender.url)) armOtp(sender.tab.id, item, v.equiv.get(item.a)).catch(() => {}); // the page fills next
   return { username: item.username, password: item.password, code, submit: signInAt(v, sender.tab.url, sender.url), ...(card && { site }) };
 }
@@ -918,7 +925,7 @@ async function fillFormFromMenu(k, sender) {
   const v = await vault();
   const version = stateVersion;
   const item = v.items.find((i) => `${i.a}:${i.id}` === k && (i.type === 3 || i.type === 4) && !i.reprompt);
-  if (!item || !formFrameAllowed(item.type === 3 ? 'card' : 'identity', sender.tab.url, sender.url)) return 0;
+  if (!item || blockedAt(v, sender.url, sender.tab.url) || !formFrameAllowed(item.type === 3 ? 'card' : 'identity', sender.tab.url, sender.url)) return 0;
   const keyName = `${item.a}:key`, before = (await session.get(keyName))[keyName];
   if (!before) return 0;
   const guard = async () => version === stateVersion && (await session.get(keyName))[keyName] === before;

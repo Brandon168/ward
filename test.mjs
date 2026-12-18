@@ -11,7 +11,7 @@ import { mutateAccounts, withStateLock, clearSessionForLock, AUTO_LOCK_CHOICES, 
 import { fillTab, formFrameAllowed } from './autofill.js';
 import * as touch from './touch.js';
 import * as pin from './pin.js';
-import { storeSync, hasInvocation, SIGNALR_PING, syncOpenVault } from './sync.js';
+import { storeSync, strip, hasInvocation, SIGNALR_PING, syncOpenVault } from './sync.js';
 import * as gen from './gen.js';
 import { securityKeyPrompt } from './twostep.js';
 
@@ -21,7 +21,10 @@ const PASSWORD = 'correct horse battery staple';
 
 // Offline checks
 assert.equal((await bw.totp('otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8', 59e3)).code, '94287082'); // RFC 6238
+assert.equal((await bw.totp('otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=60', 59e3)).period, 60);
 assert.equal((await bw.totp('GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ', 1111111109e3)).code, '081804');
+assert.deepEqual(strip({ id: '1', name: 'Org', raw: { edit: false }, key: 'k', notes: 'n', fields: [], history: ['old'] }),
+  { id: '1', name: 'Org', note: true, ro: true }, 'sync.js strip preserves ro and drops history');
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7'), /digits/i);
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=100000'), /digits/i);
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=-1'), /period/i);
@@ -738,8 +741,9 @@ assert.equal(badTotpFill.code, null, 'bad TOTP is omitted from the clipboard pay
   assert.ok(!(await sendRuntime({ bwliteMenu: true, site: 'two.example' }, sev)).some((i) => i.username === 'b'), 'with no setting nothing is trusted');
 }
 await Promise.all([
-  sendRuntime({ bwliteUsed: { a: 'b', id: 'b1' } }, {}),
-  sendRuntime({ bwliteUsed: { a: 'b', id: 'b2' } }, {}),
+  sendRuntime({ bwliteUsed: { a: 'b', id: 'b1' } }, { id: 'ward-test' }),
+  sendRuntime({ bwliteUsed: { a: 'b', id: 'b2' } }, { id: 'ward-test' }),
+  sendRuntime({ bwliteUsed: { a: 'b', id: 'evil' } }, { id: 'ward-test', tab: { id: 1 }, url: 'https://evil.example/' }),
 ]);
 assert.deepEqual(Object.keys((await localStore.get('used')).used).sort(), ['b:b1', 'b:b2']);
 const fallback = await sendRuntime({ bwliteReq: 'rp-1', kind: 'create', options: {
@@ -1082,7 +1086,12 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   await localStore.set({ contextMenu: false });
   await new Promise((r) => setTimeout(r, 320));
   assert.equal(menuItems.length, 0, 'right-click menu off');
+  const beforeClear = alarmsCreated.length;
   assert.match((await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21))).code, /^\d{6}$/, 'a fill copies the one-time code');
+  assert.ok(alarmsCreated.slice(beforeClear).some(([name]) => name === 'ward-clipboard'), 'a menu fill with a one-time code schedules clipboard clear');
+  await localStore.set({ blockedSites: ['menu.example'] });
+  assert.equal(await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21)), null, 'fillFromMenu refuses a blocked site');
+  await localStore.remove('blockedSites');
   await localStore.set({ copyTotp: false });
   assert.equal((await sendRuntime({ bwliteFillKey: 'm:l1' }, at(21))).code, null, 'unless that is turned off');
   { // 0.22.0: sign in after a fill from the in-page menu, unless off or the site is listed (inpage.js decides the form)
@@ -1306,6 +1315,16 @@ console.log('autofill settings ok');
   await click('ward|form|f:i3');
   await click('ward|cnum|f:c1', 'http://plain.example/');
   assert.equal(fills.length + offscreenMessages.length, n, 're-prompt items and http pages: nothing');
+  { // right-click click-time enforcement: hidden password and read-only QR scan
+    await sessionStore.set({ 'f:list': JSON.stringify([
+      { id: 'ro1', name: 'Org', username: 'u', password: 'secret', uris: ['https://shop.example/'], viewPassword: false, ro: true },
+    ]) });
+    const msgs = offscreenMessages.length, wins = createdWindows.length;
+    await click('ward|pass|f:ro1', 'https://shop.example/');
+    await click('ward|qr|f:ro1', 'https://shop.example/');
+    assert.equal(offscreenMessages.length, msgs, 'viewPassword: false blocks right-click Copy password');
+    assert.equal(createdWindows.length, wins, 'ro: true blocks right-click Scan QR');
+  }
   chrome.scripting.executeScript = realExec;
   chrome.tabs.query = realQuery;
   await sessionStore.remove(['f:key', 'f:list']);
@@ -1513,7 +1532,7 @@ function makePopup(hash, initial = {}, options = {}) {
   };
   const context = {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
-    bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes, touch, pin, storeSync, fillFormTab: async () => 0, formFrameAllowed,
+    bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes, touch, pin, storeSync, strip, fillFormTab: async () => 0, formFrameAllowed,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
     crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},

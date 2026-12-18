@@ -4,7 +4,7 @@ import * as touch from './touch.js';
 import * as pin from './pin.js';
 import * as gen from './gen.js';
 import * as qr from './qr.js';
-import { storeSync } from './sync.js';
+import { storeSync, strip } from './sync.js';
 import { withStateLock, mutateAccounts, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes } from './coord.js';
 
 const app = document.getElementById('app');
@@ -83,7 +83,6 @@ const whoRow = (avatarEl, name, detail) => h('div', { className: 'who' }, avatar
 // A vault's avatar: its initial on its colour (the same colour as its dot on the items).
 const vaultAvatar = (a) => h('span', { className: 'av', style: `background:${COLORS[rank(a.id) % COLORS.length]}` }, (a.label || a.email || '?').trim()[0]?.toUpperCase() || '?');
 const newId = () => crypto.randomUUID().slice(0, 8);
-const strip = ({ raw, key, notes, fields, history, ...listFields }) => ({ ...listFields, ...(notes ? { note: true } : {}), ...(raw?.edit === false ? { ro: true } : {}) });
 const validList = (items) => Array.isArray(items) && items.every((i) => i && typeof i.id === 'string' && Array.isArray(i.uris)
   && i.uris.every((u) => typeof u === 'string') && (!i.passkeys || Array.isArray(i.passkeys)));
 const keyBytes = (encoded) => {
