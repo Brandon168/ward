@@ -94,7 +94,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 384,000 -> 400,000 (2026-12-17): PIN unlock (0.24.0): pin.js (~6 KB, PBKDF2-SHA256 600k session PIN and
 // Argon2id local PIN with AES-256-GCM key wrapping and 5-attempt wipe), lock session preservation in coord.js, and the
 // unlock gate + Settings > Locking UI in popup.js (~7.5 KB); pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 400_000 };
+// first-party 400,000 -> 413,000 (2026-12-22): fewer windows (0.25.0): Touch ID in the toolbar popup with its fallback to a
+// window (popup.js, background.js), going back to the page after an unlock, and saving a new login from the save bar in
+// one click (savebar.js, injected only to offer a save; background.js). pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 413_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
