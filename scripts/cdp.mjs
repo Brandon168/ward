@@ -50,6 +50,24 @@ export async function launch({ chromium = process.env.CHROMIUM || '/usr/bin/chro
   return browser;
 }
 
+// The buttons in one of Ward's in-page boxes (the host carries attr: menu, pill, save bar), with their text and middle.
+// They sit in a closed shadow root; DevTools can still see it (pierce), and clicks go in as real input.
+export async function shadowButtons(pg, attr = 'data-ward-menu') {
+  const { root: doc } = await pg.send('DOM.getDocument', { depth: -1, pierce: true });
+  const found = [];
+  const text = (n) => (n.nodeType === 3 ? n.nodeValue : (n.children || []).map(text).join(' '));
+  const walk = (n, inMenu) => {
+    inMenu ||= !!n.attributes?.includes(attr);
+    if (inMenu && n.nodeName === 'BUTTON') found.push(n);
+    for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, inMenu);
+  };
+  walk(doc, false);
+  return Promise.all(found.map(async (n) => {
+    const q = (await pg.send('DOM.getBoxModel', { nodeId: n.nodeId })).model.border;
+    return { text: text(n).replace(/\s+/g, ' ').trim(), x: (q[0] + q[2]) / 2, y: (q[1] + q[5]) / 2 };
+  }));
+}
+
 class Browser {
   static async connect(url) {
     const b = new Browser();

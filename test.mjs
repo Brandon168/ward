@@ -1174,6 +1174,29 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     await new Promise((r) => setTimeout(r, 110));
     assert.deepEqual(winUpdates, [[7, { focused: true }]], 'wardReopenPopup focuses the browser window');
     assert.deepEqual(popupsOpened, [{ windowId: 7 }], 'wardReopenPopup reopens the toolbar popup');
+    // 0.25.0: wardReturn (an unlock done for a page): back to its tab when its menu will have logins, else null and the window stays
+    winUpdates.length = 0;
+    chrome.runtime.getURL ||= (f) => `chrome-extension://ward-test/${f}`;
+    const fromWard = { id: 'ward-test', url: chrome.runtime.getURL('popup.html'), tab: { id: 77 } };
+    const realGet = chrome.tabs.get, realSend = chrome.tabs.sendMessage;
+    let answer = ['logins'], at = page;
+    chrome.tabs.get = async (id) => { if (id !== 21) throw new Error('No tab'); return { id, url: at, windowId: 3, active: true }; };
+    chrome.tabs.sendMessage = async (id, m) => (m.wardUnlocked ? answer : undefined);
+    const goBack = (id = 21) => sendRuntime({ wardReturn: { id, url: page } }, fromWard);
+    assert.deepEqual(await goBack(), { back: true });
+    assert.deepEqual(winUpdates, [[3, { focused: true }]], 'the page gets the focus back');
+    assert.equal(await goBack(22), null, 'the tab closed');
+    at = `${page}?elsewhere`;
+    assert.equal(await goBack(), null, 'the tab navigated');
+    at = page;
+    answer = undefined;
+    assert.equal(await goBack(), null, 'no locked row was showing there');
+    answer = ['cards'];
+    assert.equal(await goBack(), null, 'nothing to list under that field');
+    assert.equal(await sendRuntime({ wardReturn: { id: 21, url: page } }, { ...fromWard, url: page }), undefined, 'a page cannot ask');
+    assert.equal(winUpdates.length, 1);
+    chrome.tabs.get = realGet;
+    chrome.tabs.sendMessage = realSend;
     chrome.action.openPopup = realOpen;
     chrome.windows.update = realWinUpd;
     chrome.tabs.query = async () => [{ id: 21, url: page, active: true }];
@@ -2182,6 +2205,22 @@ for (const pw of ['wrong', 'right']) {
     assert.ok(buttonsOf(equivPop.app, 'Fill').length > 0, 'entered() awaits loadEquiv() so equivalent domains match and Fill appears immediately');
     assert.equal(equivPop.session.data.get('unlockTab'), undefined, 'entered() clears unlockTab');
 
+    // 0.25.0: a window opened from a page (unlockTab.page) closes once open when background.js took the page back; else it stays.
+    for (const back of [true, false]) {
+      const forPage = makePopup('', {
+        local: { accounts: [{ ...popupAccount('eq'), lastSync: Date.now(), protectedKey: 'enc' }], 'eq:index4': equivEnc },
+        session: { unlockTab: { id: 55, url: 'https://ally.example/login', windowId: 7, at: Date.now(), page: true } },
+      }, { tabs: [{ id: 99, url: 'chrome-extension://id/popup.html' }], bw: { unlock: async () => equivKey }, onRuntime: (m) => (m.wardReturn ? back && { back } : {}) });
+      await forPage.api.start();
+      const f = findTag(forPage.app, 'FORM');
+      inputs(f)[0].value = 'master-pw';
+      await f.listeners.submit({ preventDefault() {} });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(forPage.runtimeMessages.filter((m) => m.wardReturn?.id === 55).length, 1);
+      assert.equal(forPage.closed, back);
+      assert.equal(!!findById(forPage.app, 'search'), !back, 'the list shows only when Ward stays');
+    }
+
     // 0.24.0: PIN unlock gate, 5-strike wipe, lockAll preserving session PIN, and local PIN 14-day expiry.
     const pinKey = new Uint8Array(64).fill(9);
     const pinEnc = await bw.encrypt(JSON.stringify(allyItems.map((i) => ({ ...i, a: 'p1' }))), pinKey);
@@ -2585,6 +2624,8 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   vm.runInNewContext(menuSource, ctx);
   const fire = (map, t, e = {}) => (map[t] || []).forEach((f) => f(e));
   const wait = () => new Promise((r) => setTimeout(r, 10));
+  let answer; // what the page tells background.js returnToPage: what the locked row was for
+  const unlockedMsg = () => { answer = undefined; msgOn.forEach((f) => f({ wardUnlocked: true }, {}, (a) => { answer = a; })); };
 
   // 1. Untrusted/script focus never opens menu or sets lockedFor; wardUnlocked does not open menu
   activeEl = field;
@@ -2592,7 +2633,8 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   await wait();
   assert.equal(docEl.children.length, 0, 'script focus does not open menu');
   menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
-  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  unlockedMsg();
+  assert.equal(answer, undefined, 'no answer from a page whose menu showed no locked row');
   await wait();
   assert.equal(docEl.children.length, 0, 'wardUnlocked never opens menu on a field that was not user-focused');
 
@@ -2603,10 +2645,12 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   await wait();
   assert.equal(docEl.children.length, 1, 'user focus opens locked menu');
   hasFocus = false;
+  fire(docOn, 'focusout', { target: field }); // as Chromium does when another window takes the focus: the field is still the active one
   fire(winOn, 'blur');
   assert.equal(docEl.children.length, 0, 'window blur closes locked menu');
   menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
-  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  unlockedMsg();
+  assert.deepEqual([...answer], ['logins', undefined], 'the page answers what its locked row was for');
   await wait();
   assert.equal(docEl.children.length, 0, 'does not reopen while page lacks focus');
   hasFocus = true;
@@ -2624,7 +2668,7 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   fire(winOn, 'blur');
   field.value = 'already-filled';
   menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
-  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  unlockedMsg();
   await wait();
   assert.equal(docEl.children.length, 0, 'does not reopen over a field whose value already changed');
 
@@ -2637,7 +2681,7 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   fire(docOn, 'focusout', { target: field });
   activeEl = field;
   menuReply = [{ k: 'a:1', name: 'Ally', username: 'u' }];
-  msgOn.forEach((f) => f({ wardUnlocked: true }));
+  unlockedMsg();
   await wait();
   assert.equal(docEl.children.length, 0, 'focusout clears lockedFor so wardUnlocked does not reopen');
 }

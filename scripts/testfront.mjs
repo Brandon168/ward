@@ -3,6 +3,7 @@
 //   https://login.test serves a plain sign-in page (and /passkey, one with passkey autofill; /popover, one that closes on a press outside;
 //   /checkout, a billing and card form). Chromium reaches them through the returned flags; every other
 //   host is blocked. Vaultwarden needs DOMAIN=https://vault.test for security keys (WebAuthn checks the origin).
+//   FRONT_PORT: another local port, so several of these scripts can run side by side.
 // - register(): a new Vaultwarden account with Ward's own crypto (registration is not part of the extension).
 import { createServer as https } from 'node:https';
 import { request } from 'node:http';
@@ -113,7 +114,7 @@ const SHADOW = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow s
   });
 </script></body></html>`;
 
-export async function startFront({ upstream = 'http://localhost:8099', port = 8443 } = {}) {
+export async function startFront({ upstream = 'http://localhost:8099', port = +(process.env.FRONT_PORT || 8443) } = {}) {
   mkdirSync(join(homedir(), '.cache'), { recursive: true }); // a fresh machine (CI runner) has none
   const work = mkdtempSync(join(homedir(), '.cache', 'ward-front-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=vault.test',

@@ -1,12 +1,12 @@
-// Content script: Ward's menu under login, card and address fields. background.js registers it after inpage.js (whose
-// ask, loginFields and fill it uses) only while Settings > Autofill shows the menu, and never on blocked sites.
+// Content script: Ward's menu under login, card and address fields. background.js registers it after inpage.js (which it
+// builds on) only while Settings > Autofill shows the menu, never on blocked sites.
 if (globalThis.wardPage && !globalThis.wardMenu) {
   globalThis.wardMenu = true;
   const { ask, loginFields, THEME, filling, deepActive, deepClosest, realTarget, hostHints, fadeOut } = globalThis.wardPage;
   // --- menu under a login field: logins for this frame's site. A closed shadow root on a plain div (never a custom tag
-  // the page could define) keeps the usernames from the page; only a real click fills.
+  // the page could define) hides the usernames; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
-  let menuGuard, menuSite, lockedFor, lockedVal, reopenAt = 0;
+  let menuGuard, menuSite, lockedFor, lockedVal, lockedWhat, reopenAt = 0;
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), fadeOut(menu), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
   // Ward: the menu opens only right after a real pointer press on the field or a Tab/arrow key press, never on a
   // focus the page made with field.focus(), so a page can't pop it open under a decoy.
@@ -52,9 +52,9 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     }, true);
   }
   // Ward: keyboard-first. While the menu is open under the focused field, ArrowDown/ArrowUp move the highlighted row
-  // (the first from the start) and Enter picks it; focus stays in the field, so typing goes on into the page. Only real
-  // key presses in that field count. Typing drops the highlight, so Enter submits the page again (arrows bring it back).
-  // Enter on a menu that is too new, covered or restyled goes to the page as usual (a covered or restyled menu closes).
+  // (the first from the start) and Enter picks it; focus stays in the field. Only real key presses there count. Typing
+  // drops the highlight, so Enter submits the page again.
+  // Enter on a menu too new, covered or restyled goes to the page as usual.
   addEventListener('keydown', (e) => {
     if (!menu || !e.isTrusted || realTarget(e) !== menuFor || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
     const n = menuRows.length, down = e.key === 'ArrowDown';
@@ -123,7 +123,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     };
     const locked = logins.find((x) => x.locked);
     if (locked) {
-      lockedFor = field; lockedVal = field.value;
+      lockedFor = field; lockedVal = field.value; lockedWhat = locked.what || 'logins';
       pick(iconRow(ICON.lock, '#6b7280', locked.signin ? 'Sign in to Ward' : 'Ward is locked',
         `${locked.signin ? 'Sign in' : 'Unlock'} to fill your ${locked.what || 'logins'}`), { wardUnlock: true });
     } else lockedFor = null, reopenAt = 0;
@@ -178,7 +178,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     const f = lockedFor; lockedFor = null; reopenAt = 0;
     maybeShow(f, true);
   };
-  chrome.runtime?.onMessage?.addListener((m) => { if (m?.wardUnlocked && lockedFor) { reopenAt = performance.now(); tryReopen(); } });
+  chrome.runtime?.onMessage?.addListener((m, _, reply) => { if (m?.wardUnlocked && lockedFor) { reply([lockedWhat, menuSite]); reopenAt = performance.now(); tryReopen(); } });
   addEventListener('focus', () => reopenAt && tryReopen());
   addEventListener('blur', closeMenu);
   document.addEventListener('focusin', (e) => maybeShow(realTarget(e)), true);
@@ -188,7 +188,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   }, true);
   const active = deepActive();
   if (active instanceof HTMLInputElement) maybeShow(active);
-  document.addEventListener('focusout', (e) => { const t = realTarget(e); if (t === menuFor) closeMenu(); if (t === lockedFor) lockedFor = null, reopenAt = 0; }, true);
+  document.addEventListener('focusout', (e) => { const t = realTarget(e); if (t === menuFor) closeMenu(); if (t === lockedFor && document.hasFocus()) lockedFor = null, reopenAt = 0; }, true); // not when another window takes it
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
   addEventListener('scroll', closeMenu, true);
   addEventListener('resize', closeMenu);

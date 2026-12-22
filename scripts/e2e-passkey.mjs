@@ -17,7 +17,7 @@ import nodeCrypto from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as bw from '../bw.js';
-import { launch, sleep } from './cdp.mjs';
+import { launch, sleep, shadowButtons as menuButtons } from './cdp.mjs';
 import { startFront, register, VAULT } from './testfront.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,22 +27,6 @@ const front = await startFront({ upstream: UPSTREAM });
 const b = await launch({ extensions: [root], args: front.args });
 const b64 = (s) => Buffer.from(s, 'base64');
 
-// Ward's menu sits in a closed shadow root; DevTools can still see it (pierce), and clicks go in as real input.
-async function menuButtons(pg, attr = 'data-ward-menu') {
-  const { root: doc } = await pg.send('DOM.getDocument', { depth: -1, pierce: true });
-  const found = [];
-  const text = (n) => (n.nodeType === 3 ? n.nodeValue : (n.children || []).map(text).join(' '));
-  const walk = (n, inMenu) => {
-    inMenu ||= !!n.attributes?.includes(attr);
-    if (inMenu && n.nodeName === 'BUTTON') found.push(n);
-    for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, inMenu);
-  };
-  walk(doc, false);
-  return Promise.all(found.map(async (n) => {
-    const q = (await pg.send('DOM.getBoxModel', { nodeId: n.nodeId })).model.border;
-    return { text: text(n).replace(/\s+/g, ' ').trim(), x: (q[0] + q[2]) / 2, y: (q[1] + q[5]) / 2 };
-  }));
-}
 async function openMenu(pg, sel = '#u') {
   await pg.eval(`document.activeElement?.blur(), document.querySelector('[data-ward-menu]')?.remove(), 0`);
   await pg.clickSel(sel);

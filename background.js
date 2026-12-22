@@ -760,6 +760,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : requestId(m?.wardPill) && typeof m.pick === 'string' && m.pick.length < 300 && senderOrigin ? pickPill(m.wardPill, m.pick, sender)
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
+    : m?.wardReturn && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) ? returnToPage(m.wardReturn)
     : Number.isInteger(m?.wardReopenPopup) && sender.id === chrome.runtime.id && !sender.tab ? reopenPopup(m.wardReopenPopup)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender, m.site)
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
@@ -817,15 +818,29 @@ async function menu(sender, pk, site) {
 async function openUnlock(sender) {
   const v = await vault();
   if (v.accounts.length && v.open === v.accounts.length) return null;
+  const { id, url, windowId } = sender.tab;
+  if (Number.isInteger(id) && http(url)) await session.set({ unlockTab: { id, url, windowId, at: Date.now(), page: true } }); // where to go back to
   try {
-    await chrome.action.openPopup({ windowId: sender.tab.windowId });
+    await chrome.action.openPopup({ windowId });
   } catch {
-    if (Number.isInteger(sender.tab?.id) && http(sender.tab.url)) {
-      await session.set({ unlockTab: { id: sender.tab.id, url: sender.tab.url, windowId: sender.tab.windowId, at: Date.now() } });
-    }
-    await wardWindow({ url: 'popup.html', type: 'popup', width: 380, height: 560, focused: true }, sender.tab.windowId);
+    await wardWindow({ url: 'popup.html', type: 'popup', width: 380, height: 560, focused: true }, windowId);
   }
   return null;
+}
+// The unlock was for a page (popup.js backToPage): back to its tab, where menu.js shows the logins under the field that had
+// the locked row. menu.js answers what that row was for and its sign-in card's site; nothing is filled. Null (the window
+// stays, with the list) when the tab closed or went elsewhere, or that menu would be empty.
+async function returnToPage({ id, url }) {
+  const tab = Number.isInteger(id) && await chrome.tabs.get(id).catch(() => null);
+  if (!tab || tab.url !== url || !http(url)) return null;
+  const v = await vault(), [what, site] = await chrome.tabs.sendMessage(id, { wardUnlocked: true }).catch(() => null) || [];
+  const at = cardUrl(v, { url, origin: originOf(url), frameId: 0 }, site) || url;
+  const rows = what === 'cards' ? formItems(v, 3) : what === 'addresses' ? formItems(v, 4) : what ? forSite(v, at).filter((i) => !i.reprompt) : [];
+  if (!rows.length) return null;
+  openAccounts().then((as) => as.forEach((a) => syncQuietly(a.id))); // as the list does when it opens: only a stale vault
+  if (!tab.active) await chrome.tabs.update(id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  return { back: true };
 }
 // Touch ID in the toolbar popup (popup.js touchHere): the port drops with its prompt pending when the popup closed under
 // it. Then the prompt moves to a window, and `touchPopup` sends this browser version straight there from now on. Not when

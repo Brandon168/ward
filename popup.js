@@ -23,6 +23,7 @@ let st, accounts = [], keys = Object.create(null), lists = Object.create(null), 
 let pageWindow = null, pageTab = null; // the browser window and tab of the page Ward is for: Scan captures it, only it
 // A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
+let unlockFor = null; // the page this unlock is for (session unlockTab, set by openUnlock): Ward goes back there once open
 let onApp = false, signin = null, matchUrl = null, siteHost = null, asked = null;
 // Ward: which item type the vault view shows. Types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity.
 let kind = 0, kindPicked = false; // 0 = all types
@@ -244,12 +245,12 @@ async function start() {
     document.title = 'Ward';
     trackPopoutBounds();
   }
-  if (!toolbar && unlockMode && !/^https?:\/\//i.test(tab?.url || '')) {
-    const ut = s.unlockTab;
-    if (ut && Number.isInteger(ut.id) && /^https?:\/\//i.test(ut.url || '') && Date.now() - ut.at < 120e3) {
-      tab = { id: ut.id, url: ut.url, windowId: ut.windowId };
-    }
+  const ut = (unlockMode || mode === 'touch') && s.unlockTab;
+  if (ut && Number.isInteger(ut.id) && /^https?:\/\//i.test(ut.url || '') && Date.now() - ut.at < (toolbar ? 5e3 : 120e3)) {
+    if (!toolbar && !/^https?:\/\//i.test(tab?.url || '')) tab = { id: ut.id, url: ut.url, windowId: ut.windowId };
+    if (ut.page && tab?.id === ut.id) unlockFor = ut;
   }
+  if (toolbar && ut) session.remove('unlockTab'); // this popup's only: the next one, from the toolbar icon, stays open
   pageUrl = popCtx ? (/^https?:\/\//i.test(popCtx.url) ? popCtx.url : null) : (/^https?:\/\//i.test(tab?.url) ? tab.url : null);
   host = pageUrl && new URL(pageUrl).hostname;
   pageWindow = pageUrl ? (popCtx ? popCtx.windowId : tab?.windowId) ?? null : null;
@@ -646,6 +647,7 @@ function unlockView(opts = {}) {
     touchAbort?.abort();
     session.remove('unlockTab');
     const problems = await loadVaults();
+    if (!problems && await backToPage()) return;
     await loadEquiv();
     await asked;
     vaultView();
@@ -2166,10 +2168,20 @@ async function openWindow(hash, width, height, at) {
 // Setting it up runs in its own small window, as does unlocking from a toolbar popup that closes under the system prompt.
 const openTouch = async (kind) => {
   if (kind === 'unlock' && Number.isInteger(tab?.id) && pageUrl) {
-    await session.set({ unlockTab: { id: tab.id, url: pageUrl, windowId: tab.windowId, at: Date.now() } });
+    await session.set({ unlockTab: { id: tab.id, url: pageUrl, windowId: tab.windowId, at: Date.now(), page: !!unlockFor } });
   }
   return openWindow(`touch=${kind}`, 420, 330);
 };
+
+// Unlocked for a page: the window closes and the page's field shows its logins (background.js returnToPage). False when
+// there is nothing to go back to: then Ward stays, with the list.
+async function backToPage() {
+  const page = unlockFor;
+  unlockFor = null;
+  if (!page || !(await chrome.runtime.sendMessage({ wardReturn: page }).catch(() => null))?.back) return false;
+  window.close();
+  return true;
+}
 
 // Does this key open the vault? The profile's private key and the cached list are both MAC-checked EncStrings.
 async function keyFits(a, key) {
@@ -2195,7 +2207,7 @@ async function touchHere(line) {
   const over = () => port.postMessage({ done: true });
   const onKey = (e) => e.key === 'Escape' && over(); // Esc closes the popup: the user's doing
   document.addEventListener('keydown', onKey, true);
-  port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId } });
+  port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId, page: !!unlockFor } });
   let moved = false; // no prompt to be seen (the browser hid it): the user can move it to a window
   const hint = known || setTimeout(() => {
     line.className = 'muted';
@@ -2362,6 +2374,7 @@ async function touchView(kind) {
       }
       say(`unlocked ${await touchKeys(say)} vault(s)`);
       await session.remove('unlockTab');
+      if (await backToPage()) return;
       try {
         const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
         if (Number.isInteger(w?.id)) await chrome.runtime.sendMessage({ wardReopenPopup: w.id });

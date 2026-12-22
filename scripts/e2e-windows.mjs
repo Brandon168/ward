@@ -7,17 +7,31 @@
 // REPORTED=0 makes the page's outerHeight lie, as a browser whose window frame the page can't see would (Vivaldi?).
 // Also (0.15.0): the toolbar popup asks for Touch ID by itself on a locked vault, and the gate's Use password skips it;
 // (0.15.2) so does the window Ward opens for a page, in the window itself, and a virtual authenticator unlocks it there.
-//   xvfb-run -a node scripts/e2e-windows.mjs            (Vaultwarden as in e2e-passkey.mjs; ROOT=<dir> tests another tree)
+// (0.25.0) Touch ID in the toolbar popup itself, with its fallback to a window where the prompt closes the popup; the
+// unlock a page asked for closes and the page's menu shows its logins; a new login saved from the save bar in one click.
+// The parts run side by side, each with its own browser, display (xvfb-run) and vault account; PART=<name> runs one.
+//   node scripts/e2e-windows.mjs            (Vaultwarden as in e2e-passkey.mjs; ROOT=<dir> tests another tree)
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as bw from '../bw.js';
-import { launch, sleep } from './cdp.mjs';
+import { launch, sleep, shadowButtons } from './cdp.mjs';
 import { startFront, register, VAULT } from './testfront.mjs';
 
+const PARTS = ['views', 'toolbar', 'page', 'here', 'back'], PART = process.env.PART;
+if (!PART) {
+  const codes = await Promise.all(PARTS.map((part, n) => new Promise((done) => {
+    const c = spawn('xvfb-run', ['-a', '-n', String(200 + n * 10), process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, PART: part, FRONT_PORT: 8460 + n } });
+    let out = '';
+    for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d; });
+    c.on('close', (code) => (console.log(`--- ${part}: ${code ? 'FAILED' : 'ok'}\n${out.trim()}`), done(code)));
+  })));
+  process.exit(codes.some(Boolean) ? 1 : 0);
+}
 const root = process.env.ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
 const FRAME = 28, REPORTED = +(process.env.REPORTED ?? FRAME), OUT = process.env.OUT || '/tmp/ward-windows';
 const UPSTREAM = process.env.SERVER || 'http://localhost:8099', PASSWORD = 'correct horse battery staple 42';
@@ -35,16 +49,30 @@ writeFileSync(join(tree, 'frame-shim.js'), `if (localStorage.e2eNoPopupView) { /
   w.update = (id, o, ...a) => update(id, o.height ? { ...o, height: o.height - ${FRAME} } : o, ...a); }
 { // No authenticator here, so the Touch ID request never shows its system sheet (it waits out touch.js's 60 s timeout):
   // an unlock request is rejected after 4 s with NotAllowedError, as a dismissed sheet is. Not in a window the test
-  // marked (sessionStorage.wardReal): that one has a virtual authenticator.
-  const cget = navigator.credentials.get.bind(navigator.credentials);
-  navigator.credentials.get = (o) => sessionStorage.wardReal ? (sessionStorage.wardActive = navigator.userActivation.hasBeenActive, cget(o)) : !o?.publicKey?.extensions?.prf ? cget(o) : new Promise((ok, no) => setTimeout(() =>
-    no(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError')), 4000)); }`);
+  // marked (sessionStorage.wardReal): that one has a virtual authenticator. localStorage.e2eTouch: 'hold' stays pending,
+  // 'die' closes the page under it (a browser whose popups close when the system prompt takes the focus), 'unfocused'
+  // is refused at once, as in a popup without focus. localStorage.e2ePrompts lists where it asked; e2eOpen: pending now.
+  const cget = navigator.credentials.get.bind(navigator.credentials), how = localStorage.e2eTouch;
+  const denied = (m = 'The operation either timed out or was not allowed.') => new DOMException(m, 'NotAllowedError');
+  navigator.credentials.get = (o) => {
+    if (o?.publicKey?.extensions?.prf) localStorage.e2ePrompts = (localStorage.e2ePrompts || '') + (location.hash || 'popup') + ' ';
+    if (sessionStorage.wardReal) return (sessionStorage.wardActive = navigator.userActivation.hasBeenActive, cget(o));
+    if (!o?.publicKey?.extensions?.prf) return cget(o);
+    return new Promise((ok, no) => {
+      o.signal?.addEventListener('abort', () => no(o.signal.reason));
+      if (how === 'unfocused') return no(denied('The operation is not allowed at this time because the page does not have focus.'));
+      if (how === 'die' && !location.hash) setTimeout(() => window.close(), 600);
+      else if (how !== 'hold') setTimeout(() => no(denied()), 4000);
+    });
+  }; }`);
 writeFileSync(join(tree, 'popup.html'), readFileSync(join(tree, 'popup.html'), 'utf8').replace('<head>', '<head><script src="frame-shim.js"></script>'));
 const front = await startFront({ upstream: UPSTREAM });
 const b = await launch({ extensions: [tree], args: front.args, headless: false });
 try {
   const email = `win-${Date.now()}@example.com`;
   await register(UPSTREAM, email, PASSWORD);
+  const l = await bw.login(UPSTREAM, email, PASSWORD, crypto.randomUUID()), server = { server: UPSTREAM, tokens: l.tokens };
+  await bw.saveCipher(server, l.userKey, null, { name: 'Login test', username: 'ann', password: 'pw-ann', totp: '', notes: '', uris: ['https://login.test/'] });
   const ext = new URL((await b.waitTarget((t) => t.type === 'service_worker' && t.url.includes('nnejaecbmnadljdpinaljbdpfcoocain'))).url).host;
   const p = await b.newPage(`chrome-extension://${ext}/popup.html`);
   const fill = async (sel, value) => { await p.clickSel(sel); await p.eval(`document.querySelector(${JSON.stringify(sel)}).select()`); await p.type(value); };
@@ -68,7 +96,7 @@ try {
     ['touch', {}, 'touch=enroll', [420, 330]],
     ['unlock-window', {}, '', [380, 560]],
   ];
-  for (const [name, handoff, hash, [width, height]] of views) {
+  if (PART === 'views') for (const [name, handoff, hash, [width, height]] of views) {
     await sw.eval(`chrome.storage.session.set(${JSON.stringify(handoff)}).then(() => chrome.windows.create({ url: 'popup.html${hash && '#' + hash}', type: 'popup', width: ${width}, height: ${height - FRAME}, left: 100, top: 80 })).then(() => 0)`);
     const t = await b.waitTarget((x) => x.type === 'page' && x.url === `chrome-extension://${ext}/popup.html${hash && '#' + hash}`);
     const w = await b.attach(t.targetId);
@@ -105,6 +133,7 @@ try {
     await sw.eval(`chrome.windows.getAll({ windowTypes: ['normal'] }).then((ws) => chrome.action.openPopup({ windowId: ws[0].id })).then(() => 0)`);
     return (await b.waitTarget((x) => x.type === 'page' && x.url === toolbarUrl && !before.has(x.targetId))).targetId;
   };
+  if (PART === 'toolbar') {
   // 0.15.3: on an unlocked vault, the toolbar popup is the 680 px split view with a list that has height, also when the
   // browser doesn't list it as a 'popup' view before the first paint (Vivaldi): it read as a window and its list was empty.
   for (const hide of [false, true]) {
@@ -118,6 +147,7 @@ try {
     await tp.eval('window.close()').catch(() => {});
   }
   await p.eval(`localStorage.removeItem('e2eNoPopupView')`);
+  }
   const targetsAt = async (url) => (await b.targets()).filter((x) => x.type === 'page' && x.url === url).length;
   const touchState = `(() => {
     const log = document.querySelector('.touchlog'), err = log.nextElementSibling;
@@ -127,8 +157,13 @@ try {
       usePassword: shown(btn('Use password')) && btn('Use password').className, tryAgain: shown(btn('Try again')) && btn('Try again').className,
       copy: shown(btn('Copy report')) };
   })()`;
-  // A: switch on (the default), password not due: one Touch ID window opens by itself, cancelling it reads "Cancelled",
-  // and Use password reaches the password form without asking for Touch ID again.
+  // This browser version, as popup.js names it; `works: false`: its popups close under the prompt (part 'here' finds out).
+  const browserIs = await p.eval(`navigator.userAgentData.getHighEntropyValues(['fullVersionList']).then((x) => x.fullVersionList.map((b) => b.brand + ' ' + b.version).sort().join() || navigator.userAgent)`);
+  const knows = (works) => sw.eval(works === undefined ? `chrome.storage.local.remove('touchPopup')` : `chrome.storage.local.set({ touchPopup: ${JSON.stringify({ v: browserIs, works })} })`);
+  if (PART === 'toolbar') {
+  // A: a browser whose popup closes under the prompt, switch on (the default), password not due: one Touch ID window opens
+  // by itself, cancelling it reads "Cancelled", and Use password reaches the password form without asking again.
+  await knows(false);
   await seed(Date.now(), undefined);
   await lock();
   await openToolbar();
@@ -178,6 +213,7 @@ try {
   assert.equal(await targetsAt(`${toolbarUrl}#touch=unlock`), 0, 'a due master password shows its form, not the Touch ID prompt');
   await tc.send('Page.close').catch(() => {});
   console.log('touch from the toolbar popup: cancelled -> Use password (no loop); switch off and a due password show the form');
+  }
   // The window Ward opens for a page on a locked vault (the menu's locked row where the toolbar popup can't open, 0.15.2)
   // asks in the window itself: no Touch ID window. D: a dismissed prompt reads "Cancelled" over the password form; the
   // password unlocks; a lock while the window sits open shows the gate again and does not ask.
@@ -190,6 +226,7 @@ try {
   };
   const gateState = `(() => { const t = document.querySelector('button.touch'), e = t?.nextElementSibling;
     return { touch: t?.textContent, busy: !!t?.disabled, err: e?.textContent, errClass: e?.className, form: !!document.querySelector('input[type=password]') }; })()`;
+  if (PART === 'page') {
   await seed(Date.now(), undefined);
   await lock();
   const wd = await pageWindow();
@@ -248,7 +285,220 @@ try {
   assert.equal(await targetsAt(`${toolbarUrl}#touch=unlock`), 0);
   await wf.send('Page.close').catch(() => {});
   console.log('touch from a page-opened window: asks in the window, cancel keeps the form, no ask after a lock; unlocks with a virtual authenticator');
-  console.log('every window shows its buttons; screenshots in', OUT);
+  }
+  // --- 0.25.0 ---------------------------------------------------------------------------------------------------------
+  const stored = (k) => sw.eval(`chrome.storage.local.get('${k}').then((x) => x['${k}'] ?? null)`);
+  const setTouch = (how) => p.eval(`(localStorage.e2eTouch = '${how}', localStorage.e2ePrompts = '')`);
+  const prompts = () => p.eval(`localStorage.e2ePrompts.trim()`);
+  const wardPages = async () => (await b.targets()).filter((x) => x.type === 'page' && x.url.startsWith(toolbarUrl) && x.targetId !== p.targetId);
+  const until = async (what, fn, ms = 8000) => { // polls, so a pass is quick and a failure says what it waited for
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const v = await fn(); if (v) return v; }
+    throw new Error(`timed out: ${what}`);
+  };
+  const gone = (id, what) => until(what, async () => !(await b.targets()).some((x) => x.targetId === id));
+  const closeAll = async () => { for (const x of await wardPages()) await b.send('Target.closeTarget', { targetId: x.targetId }).catch(() => {}); await until('Ward windows closed', async () => !(await wardPages()).length); };
+  const popup = async () => { const id = await openToolbar(), s = await b.attach(id); await s.send('Runtime.enable'); return s; };
+  const PLATFORM = { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true };
+  const key = JSON.stringify(`${accountId}:key`), unlockQuietly = async () => sw.eval(`chrome.storage.session.set({ [${key}]: ${JSON.stringify(await stored('e2eKey'))} }).then(() => 0)`);
+  // Enrolls Touch ID with a virtual authenticator in this Ward page; it answers this page's prompts from then on.
+  const enrollHere = async (s) => {
+    await s.send('WebAuthn.enable', { enableUI: false });
+    await s.send('WebAuthn.addVirtualAuthenticator', { options: PLATFORM });
+    await s.eval(`(async () => { sessionStorage.wardReal = '1'; const t = await import('./touch.js'), bw = await import('./bw.js');
+      await chrome.storage.local.set({ touchUnlock: await t.enroll(null, [[${JSON.stringify(accountId)}, bw.unb64(${JSON.stringify(await stored('e2eKey'))})]]), passwordAt: Date.now() }); })()`);
+  };
+
+  if (PART === 'here') {
+    // 1. In place, by itself: the popup asks as it opens and turns into the list; no window. A reload keeps the virtual
+    // authenticator and is a fresh open of the popup.
+    await knows(undefined);
+    await setTouch('hold');
+    let t = await popup();
+    await t.waitFor(`!!document.getElementById('search')`);
+    await enrollHere(t);
+    await lock();
+    await t.eval(`location.reload()`);
+    await t.waitFor(`!!document.getElementById('search') && !document.querySelector('button.touch')`);
+    assert.equal(await prompts(), 'popup', 'one prompt, in the popup');
+    assert.equal((await wardPages()).length, 1, 'no Touch ID window');
+    assert.deepEqual(await stored('touchPopup'), { v: browserIs, works: true }, 'this browser keeps its popup open under the prompt');
+    await closeAll();
+    // 2. A dismissed prompt: "Cancelled" in the popup, no second prompt, no window.
+    await seed(Date.now(), undefined);
+    await knows(undefined);
+    await setTouch('cancel');
+    await lock();
+    t = await popup();
+    await t.waitFor(`document.querySelector('button.touch')?.disabled === true`);
+    await t.waitFor(`document.querySelector('button.touch')?.disabled === false`);
+    assert.deepEqual(await t.eval(gateState), { touch: 'Unlock with Touch ID', busy: false, err: 'Cancelled', errClass: 'muted', form: true });
+    await sleep(1000);
+    assert.equal(await prompts(), 'popup', 'a cancel does not ask again');
+    assert.equal((await stored('touchPopup')).works, true, 'the popup outlived a prompt');
+    // 3. That browser's popup closing with a prompt pending is the user closing it: no window.
+    await closeAll();
+    await setTouch('die');
+    await gone((await popup()).targetId, 'the popup closed');
+    await sleep(1500);
+    assert.equal((await wardPages()).length, 0, 'no window after the user closed the popup');
+    // 4. Not known yet, and closed by the user: Esc, then a press on the page behind it. No window, nothing remembered.
+    const pg = await b.newPage('https://login.test/');
+    for (const how of ['Esc', 'a press on the page']) {
+      await knows(undefined);
+      await setTouch('hold');
+      t = await popup();
+      await t.waitFor(`document.querySelector('button.touch')?.disabled === true`);
+      await sleep(300);
+      if (how === 'Esc') await t.key('Escape', 'Escape', 27); else await pg.click(20, 20);
+      await b.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {});
+      await gone(t.targetId, `the popup closed: ${how}`);
+      await sleep(1500);
+      assert.equal((await wardPages()).length, 0, `${how}: no window`);
+      assert.equal(await stored('touchPopup'), null, `${how}: nothing remembered`);
+    }
+    // 5. The popup dies under the prompt: today's Touch ID window opens by itself with the one new prompt, and it is remembered.
+    await knows(undefined);
+    await setTouch('die');
+    await gone((await popup()).targetId, 'the popup died');
+    await b.waitTarget((x) => x.url === `${toolbarUrl}#touch=unlock`);
+    await until('the window asks', async () => await prompts() === 'popup #touch=unlock');
+    assert.deepEqual(await stored('touchPopup'), { v: browserIs, works: false });
+    await sleep(1000);
+    assert.equal(await targetsAt(`${toolbarUrl}#touch=unlock`), 1);
+    // 6. Remembered: the next open goes straight to the window, with no prompt in the popup; another version tries again.
+    await closeAll();
+    await setTouch('die');
+    await gone(await openToolbar(), 'the popup handed over');
+    await until('straight to the window', async () => await prompts() === '#touch=unlock');
+    await closeAll();
+    await sw.eval(`chrome.storage.local.set({ touchPopup: { v: 'an older browser', works: false } })`);
+    await setTouch('hold');
+    t = await popup();
+    await until('a new browser version asks in the popup again', async () => await prompts() === 'popup');
+    // 7. A prompt nobody can see: after 4 s the popup offers the window; the pending request ends first.
+    await t.waitFor(`document.querySelector('button.touch').nextElementSibling.textContent.startsWith('No Touch ID prompt?')`);
+    writeFileSync(join(OUT, 'touch-hint.png'), await t.screenshot());
+    await t.eval(`document.querySelector('button.touch').nextElementSibling.querySelector('button').click()`).catch(() => {});
+    await gone(t.targetId, 'the popup handed over');
+    await until('the window asks', async () => await prompts() === 'popup #touch=unlock');
+    // 8. Refused at once for want of focus: the window, not "Cancelled".
+    await closeAll();
+    await knows(undefined);
+    await setTouch('unfocused');
+    await gone(await openToolbar(), 'the popup handed over');
+    await b.waitTarget((x) => x.url === `${toolbarUrl}#touch=unlock`);
+    // 9. The password opens Ward while the prompt waits: the prompt is withdrawn and the list stays.
+    await closeAll();
+    await knows(true); // closing that popup below is not a popup that died
+    await setTouch('hold');
+    t = await popup();
+    await t.waitFor(`document.querySelector('button.touch')?.disabled === true`);
+    // a second Ward window meanwhile does not put a second prompt up
+    const second = await pageWindow();
+    await second.waitFor(`/already waiting/.test(document.querySelector('button.touch')?.nextElementSibling?.textContent || '')`);
+    assert.equal(await prompts(), 'popup', 'one prompt at a time');
+    await second.close();
+    await closeAll();
+    const w = await pageWindow();
+    await w.waitFor(`document.querySelector('button.touch')?.disabled === true`);
+    await w.clickSel('input[type=password]');
+    await w.type(PASSWORD);
+    await w.key('Enter', 'Enter', 13);
+    await w.eval(`document.querySelector('form').requestSubmit()`).catch(() => {});
+    await w.waitFor(`!!document.getElementById('search')`);
+    assert.equal(await w.eval(`navigator.locks.query().then((q) => q.held.filter((x) => x.name === 'ward-touch').length)`), 0, 'the prompt was withdrawn');
+    console.log('Touch ID in the toolbar popup: unlocks in place, cancel, user closes, popup death -> window, remembered, hidden prompt, no focus, one at a time');
+  }
+
+  if (PART === 'back') {
+    // The page's locked row where the toolbar popup can't open (Vivaldi): openPopup is made to fail.
+    await sw.eval(`(globalThis.realOpenPopup = chrome.action.openPopup.bind(chrome.action), chrome.action.openPopup = async () => { throw new Error('Browser window has no toolbar'); }, 0)`);
+    await sw.eval(`chrome.storage.local.remove(['touchUnlock', 'pinUnlock'])`);
+    const pg = await b.newPage('https://login.test/');
+    await pg.send('DOM.enable');
+    const look = async (expression) => (await pg.send('Runtime.evaluate', { expression, returnByValue: true })).result.value; // no user gesture
+    const fields = () => look(`[u.value, p.value, location.href].join('|')`);
+    const rows = async () => (await shadowButtons(pg, 'data-ward-menu')).map((x) => x.text);
+    const openRow = async () => { // locks, clicks the field, clicks "Ward is locked"
+      await lock();
+      await sleep(500);
+      await pg.send('Page.bringToFront');
+      await look(`document.activeElement?.blur()`);
+      await pg.clickSel('#u');
+      const [row] = await until('the locked row', async () => { const r = await shadowButtons(pg, 'data-ward-menu').catch(() => []); return /Ward is locked/.test(r[0]?.text) && r; });
+      await sleep(600);
+      const before = new Set((await b.targets()).map((x) => x.targetId));
+      await pg.click(row.x, row.y);
+      const s = await b.attach((await b.waitTarget((x) => x.type === 'page' && x.url.startsWith(toolbarUrl) && !before.has(x.targetId))).targetId);
+      await s.send('Runtime.enable');
+      return s;
+    };
+    const backOnPage = async (s, how) => {
+      await gone(s.targetId, `${how}: the unlock window closes by itself`);
+      await until(`${how}: the page's menu lists its login`, async () => (await rows().catch(() => [])).some((x) => /Login test ann/.test(x)));
+      assert.equal(await look(`document.hasFocus() && document.activeElement.id`), 'u', `${how}: the page has the focus, on the same field`);
+      assert.equal(await fields(), '||https://login.test/', `${how}: nothing filled or submitted`);
+      assert.equal((await wardPages()).length, 0);
+    };
+    const enter = async (s, sel, text) => { await s.clickSel(sel); await s.type(text); await s.eval(`document.querySelector('form').requestSubmit()`).catch(() => {}); };
+    // password
+    let s = await openRow();
+    await enter(s, 'input[type=password]', PASSWORD);
+    await backOnPage(s, 'password');
+    // PIN
+    await sw.eval(`0`);
+    await p.eval(`(async () => { const pin = await import('./pin.js'), bw = await import('./bw.js');
+      await chrome.storage.session.set({ pinUnlock: await pin.createRecord('4242', [[${JSON.stringify(accountId)}, bw.unb64(${JSON.stringify(await stored('e2eKey'))})]], { persist: false }) }); })()`);
+    s = await openRow();
+    await s.waitFor(`/PIN/.test(document.querySelector('form')?.textContent || '')`);
+    await enter(s, 'input[type=password]', '4242');
+    await backOnPage(s, 'PIN');
+    await sw.eval(`chrome.storage.session.remove('pinUnlock')`);
+    // Touch ID: the window waits (asking is off) while it gets its virtual authenticator, then its button is clicked
+    await sw.eval(`chrome.storage.local.set({ touchAskOnOpen: false })`);
+    s = await openRow();
+    await enrollHere(s);
+    await s.eval(`location.reload()`);
+    await s.waitFor(`!!document.querySelector('button.touch')`);
+    await s.eval(`document.querySelector('button.touch').click()`).catch(() => {});
+    await backOnPage(s, 'Touch ID');
+    // the separate Touch ID window, for a page: the same
+    await lock();
+    await sw.eval(`chrome.storage.local.remove(['touchUnlock', 'touchAskOnOpen'])`);
+    // choosing the login is the next action
+    s = await openRow();
+    await enter(s, 'input[type=password]', PASSWORD);
+    await backOnPage(s, 'then a pick');
+    await sleep(600);
+    await sw.eval(`chrome.storage.local.set({ signInAfterFill: false })`);
+    await sleep(500);
+    if (!(await rows()).length) { await look(`document.activeElement.blur()`); await pg.clickSel('#u'); await sleep(1200); }
+    const [r] = await shadowButtons(pg, 'data-ward-menu');
+    await pg.click(r.x, r.y);
+    await until('the login fills', async () => (await fields()).startsWith('ann|pw-ann|'));
+    await look(`(u.value = '', p.value = '')`);
+    // The page went elsewhere, or closed, meanwhile: Ward stays, with the list.
+    s = await openRow();
+    await look(`history.pushState(0, '', '/other')`);
+    await enter(s, 'input[type=password]', PASSWORD);
+    await s.waitFor(`!!document.getElementById('search')`);
+    await closeAll();
+    await pg.goto('https://login.test/');
+    // A toolbar popup opened from the page closes the same way; opened from the icon, it stays.
+    await sw.eval(`(chrome.action.openPopup = globalThis.realOpenPopup, 0)`);
+    s = await openRow();
+    await enter(s, 'input[type=password]', PASSWORD);
+    await backOnPage(s, 'toolbar popup from the page');
+    await lock();
+    s = await popup();
+    await s.waitFor(`!!document.querySelector('input[type=password]')`);
+    await enter(s, 'input[type=password]', PASSWORD);
+    await s.waitFor(`!!document.getElementById('search')`);
+    await sleep(500);
+    assert.equal((await wardPages()).length, 1, 'the popup from the toolbar icon stays, with the list');
+    console.log('unlock for a page: password, PIN and Touch ID close the window and the menu lists the logins; navigated, or from the icon: Ward stays');
+  }
+  if (PART === 'views') console.log('every window shows its buttons; screenshots in', OUT);
 } finally {
   await b.close();
   rmSync(tree, { recursive: true, force: true });
