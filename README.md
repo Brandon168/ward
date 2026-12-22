@@ -127,8 +127,13 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   password cadence as Touch ID. Both modes wipe the PIN after 5 wrong attempts and fall back to the master password.
   With Touch ID set up, opening Ward on a locked vault asks for Touch ID at once (not when the master password is due,
   every 14 days): the toolbar popup, and the window Ward opens when you pick "Ward is locked" in a page's menu or a
-  page asks for a passkey, which asks in the window itself. Settings > Touch ID > "Ask for Touch ID when Ward opens"
-  turns that off. The master password is always there: cancelling the prompt shows it.
+  page asks for a passkey, each in place. A browser whose popups close under the system prompt gets a small Touch ID
+  window instead, and Ward remembers that for that browser version (0.25.0). Settings > Touch ID > "Ask for Touch ID
+  when Ward opens" turns the automatic prompt off. The master password is always there: cancelling the prompt shows it.
+- Unlocking for a page (0.25.0): when "Ward is locked" in a page's menu opened Ward, it closes by itself once the vault
+  is open and the page is back in front with your logins under the same field. Nothing is filled until you pick one.
+- Saving a new login (0.25.0): with one vault, open, **Save** on the bar in the page saves it in one click. Review opens
+  Ward's window, as do a changed password, cards, addresses and several vaults.
 
 - Popup (0.14.0): the list on the left (this site's logins first) and the selected item's details on the right: Fill,
   Edit, the fields in one card (username, password, one-time code, passkey with its creation date, websites, notes)
@@ -204,7 +209,8 @@ See `scripts/guard.mjs`.
 ```sh
 node test.mjs                       # offline checks
 docker run -d --name ward-vw -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true \
-  -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 vaultwarden/server:1.37.5
+  -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 \
+  -e UNAUTHENTICATED_RATELIMIT_MAX_BURST=1000 -e UNAUTHENTICATED_RATELIMIT_SECONDS=1 vaultwarden/server:1.37.5
 node test.mjs --integration         # against the disposable Vaultwarden above (MAILPIT=... adds email two-step, see docs/TESTING.md)
 node scripts/e2e-twostep.mjs        # security key two-step login in Chromium (Vaultwarden with DOMAIN=https://vault.test)
 node scripts/guard.mjs              # security guard rails

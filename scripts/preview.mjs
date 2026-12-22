@@ -30,6 +30,7 @@ const VIEWS = [
   ['ward-login.html', 'Ward: first sign-in', 'login', ''], // no vault yet (loginView)
   ['ward-locked.html', 'Ward: locked', 'locked', ''], // the unlock screen: one vault
   ['ward-locked-touch.html', 'Ward: locked, Touch ID', 'locked-touch', ''],
+  ['ward-locked-touch-asking.html', 'Ward: waiting for Touch ID', 'locked-touch-asking', ''], // the prompt is up; after 4 s it offers a window
   ['ward-locked-pin.html', 'Ward: locked, PIN', 'locked-pin', ''],
   ['ward-locked-touch-pin.html', 'Ward: locked, Touch ID + PIN', 'locked-touch-pin', ''],
   ['ward-locked-several.html', 'Ward: locked, two vaults', 'locked-several', ''], // Vaults: click the footer link
@@ -89,7 +90,8 @@ for (const [file, name, view, hash] of VIEWS) {
 // preview/ward-inpage-passkey.html: the same page asking for passkey autofill, which Ward holds (bridge.js would set
 // wardHeld), so the menu lists the site's passkey first and ends with "Use device or security key".
 // preview/ward-inpage-locked.html: the same page while Ward is locked: one "Ward is locked" row that opens Ward.
-const inpagePage = (passkey, locked) => `<!doctype html>
+// preview/ward-inpage-review.html: the bar for what needs a look first (a changed password): Review save.
+const inpagePage = (passkey, locked, review) => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -116,11 +118,11 @@ const inpagePage = (passkey, locked) => `<!doctype html>
   window.chrome = { runtime: {
     id: 'preview', // inpage.js asks only while the extension is alive (chrome.runtime.id)
     sendMessage: async (m) => m.bwliteMenu ? logins.map(({ password, ...l }) => l)
-      : m.bwliteFillKey ? logins.find((l) => l.k === m.bwliteFillKey) : null,
+      : m.bwliteFillKey ? logins.find((l) => l.k === m.bwliteFillKey) : m.wardSaveNow ? { saved: true } : null,
     onMessage: { addListener: (f) => listeners.push(f) },
   } };
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } });
-  addEventListener('load', () => listeners.forEach((f) => f({ bwliteBar: '00000000-0000-0000-0000-000000000000', what: 'login' })));
+  addEventListener('load', () => listeners.forEach((f) => f({ bwliteBar: '00000000-0000-0000-0000-000000000000', ${review ? "what: 'login'" : "what: 'new', site: 'examplebank.com', user: 'ann.lee'"} })));
 </script>
 <script>${inline(read('inpage.js'))}</script>
 <script>${inline(read('savebar.js'))}</script>
@@ -136,6 +138,7 @@ const page = inpagePage(false);
 writeFileSync(join(root, 'preview', 'ward-inpage.html'), page);
 writeFileSync(join(root, 'preview', 'ward-inpage-passkey.html'), inpagePage(true));
 writeFileSync(join(root, 'preview', 'ward-inpage-locked.html'), inpagePage(false, true));
+writeFileSync(join(root, 'preview', 'ward-inpage-review.html'), inpagePage(false, false, true));
 
 // preview/ward-inpage-address.html: a checkout page like Skipify's paylink (floating labels, a state select, card
 // fields) running the real inpage.js and menu.js. Click a billing field for identities, a card field for cards; a pick fills the

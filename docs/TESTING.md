@@ -35,7 +35,10 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
    - **Motion (0.23.0)**: the menu fades in and lifts slightly, and fades out when closed; rows and buttons darken a
      little on press. Turn on Reduce motion (macOS: Accessibility > Display): the menu, save bar, pill and popup views
      appear and go at once.
-4. **Save**: sign in somewhere with a new password → "Ward found a login to save" → Review save.
+4. **Save**: sign in somewhere with a login Ward doesn't have → "Save this login for <site>?" → **Save**: the bar says
+   **Saved** and leaves by itself, with no window, and the login is in the popup's list (0.25.0; one vault). **Review**
+   opens Ward's window instead. Sign in with a changed password for a login you have → "Ward found a login to save" →
+   Review save → Update.
 5. **Offline**: turn Wi-Fi off, lock (lock button), unlock with the master password, fill. Turn Wi-Fi back on.
 6. **Live sync**: with Ward unlocked, change a password for a login on your phone or in the web vault.
    Within a few seconds the popup (reopened) shows the new password, without pressing sync.
@@ -51,14 +54,17 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
    (maybe twice; on Windows, Windows Hello). Then lock and use **Unlock with Touch ID**.
    - If it fails, press **Copy report** and include it in an issue: it says whether the browser and authenticator
      support WebAuthn PRF for extensions.
-   - Auto prompt (0.15.0): lock Ward, then click its toolbar icon. The Touch ID window opens by itself (not when the
-     master password is due, every 14 days: then the password form shows). Dismiss the system sheet (Cancel, or let it time out): the window
-     reads **Cancelled** (muted, no Copy report) with **Use password** as the next step. **Use password** opens the
-     password form in the window and does not ask for Touch ID again. Settings → Touch ID… → turn off **Ask for Touch
+   - Auto prompt (0.15.0, in the popup since 0.25.0): lock Ward, then click its toolbar icon. The Touch ID sheet comes up
+     over the popup (not when the master password is due, every 14 days: then the password form shows); touch, and the
+     popup shows the list. Dismiss the sheet instead: **Cancelled** under the button, the password form below, no second
+     prompt. If the browser closes the popup under the sheet, the small Touch ID window opens by itself and asks once
+     more; the next time it opens straight away. There, **Use password** opens the password form without asking for
+     Touch ID again. No sheet at all: after 4 s the popup offers **Ask in a window**. Settings → Touch ID… → turn off **Ask for Touch
      ID when Ward opens**, lock, and click the toolbar icon: no window opens, the password form shows. Turn it back on.
    - From a page (0.15.2): lock Ward, click a sign-in field and pick **Ward is locked**. Where Ward opens its own window
      (Vivaldi), the Touch ID sheet comes up by itself over that window, with no second window; the button reads
-     **Waiting for Touch ID…**. Touch: the window shows the vault and the field's menu lists the logins. Cancel instead:
+     **Waiting for Touch ID…**. Touch: the window closes, the page is in front and the field's menu lists the logins, with
+     nothing filled (0.25.0; the same with the PIN or the master password). Cancel instead:
      **Cancelled** under the button, the password form below, and no second prompt. Leave the window open until Ward
      auto-locks: the unlock screen comes back and does not ask.
 9. **Passkeys**: optional; sign in to a site with a passkey stored in your vault. Ward's window says "Sign in to <site>"
@@ -234,12 +240,14 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
   docker run -d --name ward-mail --network ward-test -p 127.0.0.1:8025:8025 axllent/mailpit:v1.33.0
   docker run -d --name ward-vw --network ward-test -p 127.0.0.1:8099:80 -e I_REALLY_WANT_VOLATILE_STORAGE=true \
     -e LOGIN_RATELIMIT_MAX_BURST=100 -e LOGIN_RATELIMIT_SECONDS=1 -e DOMAIN=https://vault.test \
+    -e UNAUTHENTICATED_RATELIMIT_MAX_BURST=1000 -e UNAUTHENTICATED_RATELIMIT_SECONDS=1 \
     -e SMTP_HOST=ward-mail -e SMTP_PORT=1025 -e SMTP_SECURITY=off -e SMTP_FROM=vault@vault.test vaultwarden/server:1.37.5
   MAILPIT=http://localhost:8025 node test.mjs --integration
   ```
 - Security key: with that container (`DOMAIN=https://vault.test` matters), `node scripts/e2e-twostep.mjs` logs in through
   Ward's real popup in headless Chromium with a virtual authenticator.
-- Windows fit: `xvfb-run -a node scripts/e2e-windows.mjs` (same container) opens the save offers (login, update, card), the passkey
+- Windows: `node scripts/e2e-windows.mjs` (same container, needs xvfb-run) runs its parts side by side, each in its own
+  browser and display (`PART=views|toolbar|page|here|back|save` runs one). It opens the save offers (login, update, card), the passkey
   windows, Touch ID and the popup window at the sizes background.js asks for, with a simulated 28 px title bar (and with
   `REPORTED=0`, a page that can't see it), and checks the lowest button is inside the window; screenshots in `OUT`. It also
   checks the toolbar popup's Touch ID prompt (0.15.0: opened with `action.openPopup`, the switch, a due password, Use
@@ -247,7 +255,10 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
   while it sits open does not ask, the switch and a due password wait). Chromium here has no Touch ID, so the shim rejects
   the prompt with `NotAllowedError` after 4 s, as a dismissed sheet does; one window gets Chromium's virtual platform
   authenticator (PRF) instead and unlocks by itself with no user activation. The real sheet in Vivaldi is checked by hand
-  (step 8).
+  (step 8). Since 0.25.0: Touch ID in the toolbar popup (`here`: unlock with the virtual authenticator, cancel, the user
+  closing the popup, the popup dying under the prompt, the remembered window, one prompt at a time), going back to the
+  page after an unlock with the password, PIN or Touch ID (`back`), and saving from the bar (`save`: also a covered and a
+  restyled bar, which only open the review window).
 - Passkey autofill: with the same container, `node scripts/e2e-passkey.mjs` signs in on a test page from Ward's in-page
   menu and from the passkey pill (and checks both signatures), checks the page's abort, "Use device or security key" and
   Esc on the pill (a virtual authenticator), that a page restyling the pill gets Ward's window instead,

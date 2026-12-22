@@ -2204,7 +2204,7 @@ async function touchHere(line) {
   const inWindow = () => openTouch('unlock').then(() => false);
   if (known === false) return inWindow();
   const port = chrome.runtime.connect({ name: 'ward-touch' }), at = performance.now();
-  const over = () => port.postMessage({ done: true });
+  const over = () => { try { port.postMessage({ done: true }); } catch {} }; // the worker may have been suspended meanwhile, and the port with it
   const onKey = (e) => e.key === 'Escape' && over(); // Esc closes the popup: the user's doing
   document.addEventListener('keydown', onKey, true);
   port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId, page: !!unlockFor } });

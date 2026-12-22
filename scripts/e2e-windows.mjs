@@ -22,7 +22,7 @@ import * as bw from '../bw.js';
 import { launch, sleep, shadowButtons } from './cdp.mjs';
 import { startFront, register, VAULT } from './testfront.mjs';
 
-const PARTS = ['views', 'toolbar', 'page', 'here', 'back'], PART = process.env.PART;
+const PARTS = ['views', 'toolbar', 'page', 'here', 'back', 'save'], PART = process.env.PART;
 if (!PART) {
   const codes = await Promise.all(PARTS.map((part, n) => new Promise((done) => {
     const c = spawn('xvfb-run', ['-a', '-n', String(200 + n * 10), process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, PART: part, FRONT_PORT: 8460 + n } });
@@ -72,7 +72,7 @@ try {
   const email = `win-${Date.now()}@example.com`;
   await register(UPSTREAM, email, PASSWORD);
   const l = await bw.login(UPSTREAM, email, PASSWORD, crypto.randomUUID()), server = { server: UPSTREAM, tokens: l.tokens };
-  await bw.saveCipher(server, l.userKey, null, { name: 'Login test', username: 'ann', password: 'pw-ann', totp: '', notes: '', uris: ['https://login.test/'] });
+  await bw.saveCipher(server, l.userKey, null, { name: 'Login test', username: 'ann@example.com', password: 'pw-ann', totp: '', notes: '', uris: ['https://login.test/'] });
   const ext = new URL((await b.waitTarget((t) => t.type === 'service_worker' && t.url.includes('nnejaecbmnadljdpinaljbdpfcoocain'))).url).host;
   const p = await b.newPage(`chrome-extension://${ext}/popup.html`);
   const fill = async (sel, value) => { await p.clickSel(sel); await p.eval(`document.querySelector(${JSON.stringify(sel)}).select()`); await p.type(value); };
@@ -222,6 +222,8 @@ try {
     await sw.eval(`chrome.windows.create({ url: 'popup.html${hash}', type: 'popup', width: 380, height: 560, focused: true }).then(() => 0)`);
     const w = await b.attach((await b.waitTarget((x) => x.type === 'page' && x.url === toolbarUrl + hash && !before.has(x.targetId))).targetId);
     await w.send('Runtime.enable');
+    // loaded, asked without a user gesture (part F needs a document nobody touched)
+    for (let i = 0; i < 100 && !(await w.send('Runtime.evaluate', { expression: `location.protocol === 'chrome-extension:' && document.readyState === 'complete'` })).result.value; i++) await sleep(50);
     return w;
   };
   const gateState = `(() => { const t = document.querySelector('button.touch'), e = t?.nextElementSibling;
@@ -322,6 +324,12 @@ try {
     assert.equal(await prompts(), 'popup', 'one prompt, in the popup');
     assert.equal((await wardPages()).length, 1, 'no Touch ID window');
     assert.deepEqual(await stored('touchPopup'), { v: browserIs, works: true }, 'this browser keeps its popup open under the prompt');
+    // The background worker was suspended while the prompt waited, its port gone: the unlock still goes through.
+    await t.eval(`(chrome.runtime.connect = () => { let n = 0; return { postMessage() { if (n++) throw new Error('Attempting to use a disconnected port object'); }, disconnect() {} }; }, 0)`);
+    await lock();
+    await t.waitFor(`!!document.querySelector('button.touch')`);
+    await t.eval(`document.querySelector('button.touch').click()`);
+    await t.waitFor(`!!document.getElementById('search')`);
     await closeAll();
     // 2. A dismissed prompt: "Cancelled" in the popup, no second prompt, no window.
     await seed(Date.now(), undefined);
@@ -435,7 +443,7 @@ try {
     };
     const backOnPage = async (s, how) => {
       await gone(s.targetId, `${how}: the unlock window closes by itself`);
-      await until(`${how}: the page's menu lists its login`, async () => (await rows().catch(() => [])).some((x) => /Login test ann/.test(x)));
+      await until(`${how}: the page's menu lists its login`, async () => (await rows().catch(() => [])).some((x) => /Login test ann@/.test(x)));
       assert.equal(await look(`document.hasFocus() && document.activeElement.id`), 'u', `${how}: the page has the focus, on the same field`);
       assert.equal(await fields(), '||https://login.test/', `${how}: nothing filled or submitted`);
       assert.equal((await wardPages()).length, 0);
@@ -475,7 +483,7 @@ try {
     if (!(await rows()).length) { await look(`document.activeElement.blur()`); await pg.clickSel('#u'); await sleep(1200); }
     const [r] = await shadowButtons(pg, 'data-ward-menu');
     await pg.click(r.x, r.y);
-    await until('the login fills', async () => (await fields()).startsWith('ann|pw-ann|'));
+    await until('the login fills', async () => (await fields()).startsWith('ann@example.com|pw-ann|'));
     await look(`(u.value = '', p.value = '')`);
     // The page went elsewhere, or closed, meanwhile: Ward stays, with the list.
     s = await openRow();
@@ -497,6 +505,64 @@ try {
     await sleep(500);
     assert.equal((await wardPages()).length, 1, 'the popup from the toolbar icon stays, with the list');
     console.log('unlock for a page: password, PIN and Touch ID close the window and the menu lists the logins; navigated, or from the icon: Ward stays');
+  }
+  if (PART === 'save') {
+    const pg = await b.newPage('https://login.test/');
+    await pg.send('DOM.enable');
+    const bar = async () => (await shadowButtons(pg, 'data-ward-save').catch(() => []));
+    const button = (text) => until(`the bar's ${text}`, async () => (await bar()).find((x) => x.text === text));
+    const signIn = async (user, password) => { // typed and submitted as a person would; the sign-in lands on /done
+      await pg.goto('https://login.test/');
+      await pg.clickSel('#u');
+      await pg.type(user);
+      await pg.key('Tab', 'Tab', 9); // not a click: Ward's menu lies over the password field
+      await pg.type(password);
+      await pg.key('Escape', 'Escape', 27);
+      await pg.clickSel('form button');
+      await pg.waitFor(`location.pathname === '/done'`);
+    };
+    const inVault = async () => (await bw.decryptVault(await bw.api(server, '/sync'), l.userKey)).filter((i) => i.uris.some((u) => u.startsWith('https://login.test')))
+      .map((i) => `${i.name}|${i.username}|${i.password}|${i.uris}`).sort();
+    // One click: saved, "Saved" for a moment, gone; no window.
+    await signIn('zoe@example.com', 'pw-zoe');
+    let save = await button('Save');
+    assert.deepEqual((await bar()).map((x) => x.text), ['Save', 'Review', '×']);
+    await sleep(600);
+    writeFileSync(join(OUT, 'savebar-new.png'), await pg.screenshot());
+    await pg.click(save.x, save.y);
+    await button('Saved');
+    writeFileSync(join(OUT, 'savebar-saved.png'), await pg.screenshot());
+    await until('the bar leaves by itself', async () => !(await bar()).length);
+    assert.equal((await wardPages()).length, 0, 'no window');
+    assert.deepEqual(await inVault(), ['Login test|ann@example.com|pw-ann|https://login.test/', 'login.test|zoe@example.com|pw-zoe|https://login.test'], 'saved once, as the review window would');
+    await until('and in the list', () => sw.eval(`chrome.storage.session.get(${JSON.stringify(`${accountId}:list`)}).then((x) => Object.values(x)[0].includes('zoe@example.com'))`));
+    // The checks: a click made by the page's script, a press right after it appears and one on a covered bar save nothing.
+    await signIn('mia@example.com', 'pw-mia');
+    save = await button('Save');
+    await pg.eval(`document.querySelector('[data-ward-save]').click()`);
+    await pg.eval(`document.body.append(Object.assign(document.createElement('div'), { id: 'cover', style: 'position:fixed;inset:0;z-index:2147483647;opacity:.01;pointer-events:none' })), document.documentElement.append(cover)`);
+    await sleep(700);
+    await pg.click(save.x, save.y);
+    const review = await until('a covered bar opens the review window instead', async () => (await wardPages())[0]);
+    assert.match(review.url, /#save=/);
+    assert.equal((await inVault()).length, 2, 'nothing saved behind a cover');
+    await closeAll();
+    // A page that restyles the bar gets the review window too.
+    await signIn('mia@example.com', 'pw-mia');
+    save = await button('Save');
+    await pg.eval(`document.querySelector('[data-ward-save]').style.setProperty('opacity', '.99')`);
+    await sleep(600);
+    await pg.click(save.x, save.y);
+    await until('a restyled bar opens the review window', async () => (await wardPages()).length);
+    await closeAll();
+    // A new password for a login he has: Review only, in the window.
+    await signIn('ann@example.com', 'pw-changed');
+    const rev = await button('Review save');
+    await pg.click(rev.x, rev.y);
+    const w = await b.attach((await until('the review window', async () => (await wardPages())[0])).targetId);
+    await w.waitFor(`[...document.querySelectorAll('button')].some((x) => x.textContent === 'Update')`);
+    assert.equal((await inVault()).length, 2);
+    console.log('save bar: a new login saves in one click with no window; covered, restyled or an update goes to Review');
   }
   if (PART === 'views') console.log('every window shows its buttons; screenshots in', OUT);
 } finally {

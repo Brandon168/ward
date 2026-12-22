@@ -16,7 +16,7 @@ const list = [
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
 ].map((i) => ({ rev: '2026-11-08T00:00:00Z', ...i, ...(['gh', 'wf'].includes(i.id) && { note: true }) })); // the details pane's "Last edited"; items with notes
 // The unlock screen's views: every vault is locked (no keys in session storage). 'locked-several' adds a second vault.
-const LOCKED = ['locked', 'locked-touch', 'locked-pin', 'locked-touch-pin', 'locked-several', 'locked-error', 'locked-busy', 'updated-locked'];
+const LOCKED = ['locked', 'locked-touch', 'locked-touch-asking', 'locked-pin', 'locked-touch-pin', 'locked-several', 'locked-error', 'locked-busy', 'updated-locked'];
 const locked = LOCKED.includes(view);
 // Every vault has its KDF (the unlock needs it); the busy view's is slow enough to see the wait.
 const kdf = view === 'locked-busy' ? { kdf: 0, kdfIterations: 2000000 } : { kdf: 0, kdfIterations: 600000 };
@@ -54,11 +54,11 @@ const handoffs = {
     providers: [{ id: 1, data: { Email: 'm*@example.com' } }, { id: 7, data: { challenge: 'Y2g' } }, { id: 0, data: null }] } },
 }[view] || {};
 // Locked views: the vaults are in local storage with their (wrapped) keys, but no key is in session storage.
-const touchOn = ['locked-touch', 'locked-touch-pin', 'locked-several', 'touch'].includes(view);
+const touchOn = ['locked-touch', 'locked-touch-asking', 'locked-touch-pin', 'locked-several', 'touch'].includes(view);
 const pinOn = ['locked-pin', 'locked-touch-pin'].includes(view);
 const pinStub = pinOn && { v: 1, kdf: 'pbkdf2', iterations: 600000, salt: 'AA==', createdAt: Date.now(), persist: false, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) };
 const localData = { accounts,
-  ...(touchOn && { touchUnlock: { createdAt: Date.now() - 20 * 864e5, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) } }),
+  ...(touchOn && { ...(view === 'locked-touch-asking' && { passwordAt: Date.now() }), touchUnlock: { credId: 'AAAA', salt: 'AAAA', createdAt: Date.now() - 20 * 864e5, wrapped: Object.fromEntries(accounts.map((a) => [a.id, {}])) } }),
   ...(view.startsWith('updated') && { wardUpdated: { to: '0.23.2', at: Date.now() } }), // Update now's marker: the next open says so
   used: { 'v:am': Date.now() - 1000, 'v:vi': Date.now() - 2000, 'v:ho': Date.now() - 3000 } };
 // Reads of local storage wait for the sample ciphers below (the item window opens one at once).
@@ -113,13 +113,14 @@ window.wardPreviewSeed = async (bw) => {
 // Scan: the sandbox can't capture a tab or load vendor/jsQR.js, so a blank screenshot "holds" GitHub's setup code.
 if (view === 'qr') window.jsQR = () => ({ data: 'otpauth://totp/GitHub:ann?secret=JBSWY3DPEHPK3PXP&issuer=GitHub' });
 const blankShot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
-if (view === 'touch') Object.defineProperty(navigator, 'credentials', { value: { get: () => new Promise(() => {}), create: () => new Promise(() => {}) } });
+if (['touch', 'locked-touch-asking'].includes(view)) Object.defineProperty(navigator, 'credentials', { value: { get: () => new Promise(() => {}), create: () => new Promise(() => {}) } });
 window.chrome = {
   storage:{ local: { ...area(localData), get: async (k) => (await ready, area(localData).get(k)) },
     session: area({ ...(!locked && view !== 'touch' && { 'v:key': key, 'v:list': JSON.stringify(list) }), ...(pinStub && { pinUnlock: pinStub }), ...handoffs }), onChanged: { addListener() {} } },
   tabs: { query: async () => [{ id: 1, url: 'https://github.com/login', windowId: 1 }], get: async () => ({ id: 1, url: 'https://github.com/login', windowId: 1 }),
     sendMessage: async () => null, create: async () => ({}), captureVisibleTab: async () => blankShot },
-  runtime: { sendMessage: async () => null, getManifest: () => ({ version: view.startsWith('updated') ? '0.23.2' : 'preview' }), reload() {} },
+  runtime: { sendMessage: async () => null, getManifest: () => ({ version: view.startsWith('updated') ? '0.23.2' : 'preview' }), reload() {},
+    connect: () => ({ postMessage() {}, disconnect() {} }) },
   scripting: { executeScript: async (o) => (o.func?.name === 'passwordFields' ? [{ result: 2 }] : []) }, // the sample page has a sign-up form action: { openPopup: async () => {} },
   windows: { create: async () => {}, update: async () => {}, getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }) },
 };

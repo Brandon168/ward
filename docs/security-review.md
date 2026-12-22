@@ -110,6 +110,24 @@ site's logins that don't require a master-password re-prompt, and every click re
 the tab's page before filling or copying. Only Ward's own pages (no tab) can ask for a clipboard clear. The clear is
 unconditional after 30 s (Ward has no clipboard-read permission), so it is a setting.
 
+## Fewer windows (0.25.0)
+
+No new permissions, network hosts or per-page code.
+
+- **Saving from the page's bar** (`saveNow`): the first vault write that starts from a page, so it is narrow: a new login
+  only, exactly one vault, unlocked. The offer stays in session storage and is looked up by its key; the sender's tab,
+  top frame and origin are checked as for Review (`claimOffer`), it is used once and lapses after 60 s. The page's side
+  gets the site, the username it was typed with (in a closed shadow root) and "saved" or "failed", never the password.
+  A press counts only if it is trusted, 400 ms after the bar appeared, on a bar that is visible and uncovered
+  (IntersectionObserver v2), where Ward put it and not restyled; anything else opens the review window. What a page
+  could win by forcing a press is a saved login the user typed there: it can't change or read an existing one.
+- **Going back to the page** (`returnToPage`): only Ward's own pages can ask, for the tab stored when that tab's menu,
+  right-click menu or shortcut opened Ward, and only while its address is unchanged. The menu that reopens is the one the
+  user opened with a real press on that field (M1 stands); it lists, and fills only on a genuine pick.
+- **Touch ID in the toolbar popup**: same request and record as before. The port carries the tab and browser version, no
+  key; background.js accepts it only from Ward's own page without a tab. On a pending prompt it sets a one-time press
+  listener in the page (isolated world), to tell the user closing the popup from the prompt closing it.
+
 ## Card and address capture (0.3.0)
 
 Design constraints, all covered by tests: only values from trusted input/change events (`bwliteTyped`, shared by

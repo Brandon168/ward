@@ -140,6 +140,15 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Fewer windows (0.25.0). Touch ID runs in the toolbar popup itself; where the system prompt closes the popup (a port to
+  background.js drops with the prompt pending) Ward asks again in the Touch ID window by itself and goes straight there
+  from then on for that browser version (`touchPopup`). Esc, a press on the page, or a browser where a prompt already
+  came and went count as the user closing the popup. One prompt at a time across Ward's windows (a Web Lock); typing the
+  password withdraws it. An unlock started from a page's locked menu row closes its window, puts the page back in front
+  and lists the logins under the field; the tab closed, went elsewhere or has nothing to list: the window stays. That
+  also fixes 0.23.5's reopen, which never ran in a real browser: the field's `focusout` as the window lost the focus
+  made menu.js forget it. A new login is saved from the save bar in one click (one vault, open) under the menu's click
+  checks; the password stays in the extension. Per-page scripts did not grow.
 - PIN unlock (0.24.0): Settings > Locking > Unlock with PIN wraps each open vault's 64-byte user key with AES-256-GCM
   (AAD = account ID) under a key derived from any non-empty PIN + random 32-byte salt (`pin.js`). Default mode
   ("Require master password on browser restart" ON) uses PBKDF2-SHA256 (600,000 iterations) in memory-only session

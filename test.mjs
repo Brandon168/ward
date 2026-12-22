@@ -821,6 +821,64 @@ assert.equal(sessionStore.data.has('pending:7'), false, 'a pending login is offe
 assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, frameId: 0, url: 'https://two.example/home' })).opened, true,
   'the save offer opens from another page of the same site');
 
+{ // 0.25.0: a new login is saved from the page's bar (wardSaveNow) with one open vault; the checks are openSave's, and the page hears only the outcome
+  const realFetch = globalThis.fetch, realGet = chrome.tabs.get, posts = [];
+  const savedStore = [new Map(localStore.data), new Map(sessionStore.data)];
+  const access = `x.${Buffer.from('{"sub":"user"}').toString('base64url')}.x`;
+  const one = { id: 'one', server: 'https://vault.example', email: 'o@x.y', label: 'O', tokens: { access, refresh: 'r', expires: Date.now() + 3600e3 } };
+  let status = 200;
+  globalThis.fetch = async (url, o = {}) => {
+    if (/\/api\/ciphers$/.test(url) && o.method === 'POST') posts.push(JSON.parse(o.body));
+    return new Response('{}', { status: /\/api\/ciphers$/.test(url) ? status : 500, headers: { 'content-type': 'application/json' } });
+  };
+  chrome.tabs.get = async (id) => ({ id, url: 'https://new.example/home', windowId: 3 });
+  await localStore.set({ accounts: [one], neverSave: [] });
+  await sessionStore.set({ 'one:key': testSessionKey, 'one:list': JSON.stringify([{ id: 'o1', name: 'Old', username: 'old', password: 'old', uris: ['https://old.example'] }]) });
+  const from = (extra = {}) => ({ tab: { id: 7, windowId: 3 }, frameId: 0, url: 'https://new.example/home', origin: 'https://new.example', ...extra });
+  const offer = async (site = 'new', user = 'zoe') => {
+    await sendRuntime({ bwliteSubmit: { username: user, password: 'pw-secret' } }, { tab: { id: 7 }, url: `https://${site}.example/login` });
+    await tabUpdates[0](7, { status: 'complete' }, { id: 7, url: `https://${site}.example/home`, status: 'complete' });
+    return sentTabs.at(-1)[1];
+  };
+  const save = (key, sender = from()) => sendRuntime({ wardSaveNow: key }, sender);
+  let m = await offer();
+  assert.deepEqual([m.what, m.site, m.user], ['new', 'new.example', 'zoe'], 'the bar offers Save, naming the site and user');
+  assert.ok(!JSON.stringify(sentTabs).includes('pw-secret'), 'the password never goes back to a page');
+  const before = createdWindows.length;
+  for (const [why, sender] of [['another tab', from({ tab: { id: 8, windowId: 3 } })], ['a child frame', from({ frameId: 2 })],
+    ['another origin', from({ url: 'https://evil.example/', origin: 'https://evil.example' })], ['an opaque origin', from({ origin: 'null' })]]) {
+    assert.deepEqual(await save(m.bwliteBar, sender), { failed: true }, `${why} cannot save`);
+  }
+  assert.equal(posts.length, 0);
+  status = 500;
+  assert.deepEqual(await save(m.bwliteBar), { failed: true }, 'the server refused');
+  assert.ok(sessionStore.data.get(`save:${m.bwliteBar}`) && !sessionStore.data.get(`save:${m.bwliteBar}`).opened, 'Review can still save it');
+  status = 200;
+  posts.length = 0;
+  assert.deepEqual(await save(m.bwliteBar), { saved: true }, 'only the outcome goes back');
+  assert.equal(posts.length, 1);
+  assert.equal(new TextDecoder().decode(await bw.decrypt(posts[0].login.password, bw.unb64(testSessionKey))), 'pw-secret');
+  assert.ok(!JSON.stringify(posts).includes('pw-secret'), 'encrypted before it leaves');
+  assert.deepEqual(await save(m.bwliteBar), { failed: true }, 'once');
+  assert.equal(createdWindows.length, before, 'no window');
+  m = await offer('old', 'old');
+  assert.equal(m.what, undefined, 'a changed password goes through Review');
+  chrome.tabs.get = async (id) => ({ id, url: 'https://old.example/home', windowId: 3 });
+  assert.deepEqual(await save(m.bwliteBar, from({ url: 'https://old.example/home', origin: 'https://old.example' })), { failed: true }, 'an update is never saved from the bar');
+  chrome.tabs.get = async (id) => ({ id, url: 'https://new.example/home', windowId: 3 });
+  m = await offer();
+  await localStore.set({ accounts: [one, { ...one, id: 'two' }] });
+  assert.deepEqual(await save(m.bwliteBar), { failed: true }, 'a second vault: which one is the user\'s choice');
+  assert.equal((await offer()).what, undefined, 'two vaults: Review');
+  assert.equal(posts.length, 1);
+  globalThis.fetch = realFetch;
+  chrome.tabs.get = realGet;
+  await sessionStore.remove([...sessionStore.data.keys()]);
+  await localStore.remove([...localStore.data.keys()]);
+  await localStore.set(Object.fromEntries(savedStore[0]));
+  await sessionStore.set(Object.fromEntries(savedStore[1]));
+}
+
 { // Ward: card/address drafts from several frames merge into one save offer after a submit
   await localStore.set({ accounts: [{ id: 'w', server: 'https://vault.example', email: 'w@x.y', label: 'W' }], neverSave: [] });
   await sessionStore.set({ 'w:key': testSessionKey, 'w:list': JSON.stringify([
@@ -2305,6 +2363,8 @@ console.log('popup storage, passkey, account, save-window, and move checks ok');
   }
   const palette = (src) => src.match(/const PALETTE = (\[[^\]]*\])/)[1].replace(/'/g, '"');
   assert.deepEqual(JSON.parse(palette(menuJs)), JSON.parse(palette(popupJs)), 'menu.js avatar palette matches popup.js');
+  const savebarJs = await readFile('./savebar.js', 'utf8');
+  for (const [set, scheme] of [[dark, 'dark'], [light, 'light']]) assert.ok(savebarJs.includes(`--ok: ${set.ok};`), `savebar.js --ok (${scheme}) matches popup.css`);
   // pill.js (the passkey pill) is injected on its own, so it carries the same copy of the tokens, palette and icons
   const pillJs = await readFile(new URL('./pill.js', import.meta.url), 'utf8');
   assert.equal(pillJs.match(/const THEME = `([\s\S]*?)`;/)[1], theme, 'pill.js THEME matches inpage.js');

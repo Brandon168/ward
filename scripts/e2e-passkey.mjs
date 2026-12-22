@@ -263,16 +263,16 @@ try {
   const unlockWin = await b.attach((await b.waitTarget((t) => !before.has(t.targetId) && /popup\.html$/.test(t.url), 10000)).targetId);
   console.log('locked: the menu says so and its row opens Ward');
 
-  // 7. Unlocked in the window that row opened, a click on the same (still focused) field lists the logins: no reload.
+  // 7. Unlocked in the window that row opened: it closes by itself (0.25.0) and the field's menu lists the logins, with no
+  // reload and no click.
   await unlockWin.send('Runtime.enable');
   await unlockWin.waitFor(`!!document.querySelector('input[type=password]')`);
   await unlockWin.clickSel('input[type=password]');
   await unlockWin.type(PASSWORD);
-  await unlockWin.eval(`[...document.querySelectorAll('button')].find((x) => x.textContent === 'Unlock').click()`);
-  await unlockWin.waitFor(`!!document.getElementById('search')`, 30000);
+  await unlockWin.eval(`[...document.querySelectorAll('button')].find((x) => x.textContent === 'Unlock').click()`).catch(() => {});
+  for (let i = 0; i < 100 && (await b.targets()).some((t) => t.targetId === unlockWin.targetId); i++) await sleep(100);
+  assert.ok(!(await b.targets()).some((t) => t.targetId === unlockWin.targetId), 'the unlock window closed');
   await pop.send('Page.bringToFront');
-  await sleep(300);
-  await pop.clickSel('#u');
   await pop.waitFor(`!!document.querySelector('[data-ward-menu]')`, 10000);
   await sleep(600);
   rows = await menuButtons(pop);
@@ -281,8 +281,7 @@ try {
 
   // 8. Settings > Autofill (0.11.0): the page scripts are registered from the switches. A blocked site gets none
   // (excludeMatches), so no menu; with both menus off only inpage.js runs on pages; switched back on, the menu returns.
-  // Storage calls go through the popup tab p: the unlock window above is the toolbar popup where Chrome can open it,
-  // and that closes (as it should) once the page takes focus back, so its DevTools session is gone by now.
+  // Storage calls go through the popup tab p: the unlock window above is gone by now.
   const setLocal = (o) => p.eval(`chrome.storage.local.set(${JSON.stringify(o)}).then(() => true)`);
   const scripts = async () => { await sleep(300); return p.eval(`chrome.scripting.getRegisteredContentScripts().then((s) => JSON.stringify(s.map((x) => [x.js, x.excludeMatches || []])))`); };
   const noMenu = async (why) => {

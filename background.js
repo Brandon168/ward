@@ -1,7 +1,7 @@
 // Service worker: passkey requests, the toolbar badge, the autofill shortcut, the in-page menu (logins, and cards and
 // addresses on checkout and address forms), the right-click menu and the "save this login?" offer. It reads the
 // vaults the popup has opened (session storage); writing stays in the extension-owned save confirmation and passkey
-// windows.
+// windows, except a new login saved from the page's save bar (saveNow).
 import * as bw from './bw.js';
 import { fillTab, fillFormTab, formFrameAllowed, PAYMENT_PATTERNS, armOtp, watchOtp, OTP_NEXT_MS } from './autofill.js';
 import { withStateLock, lockEverything, shouldAutoLock, autoLockMinutes } from './coord.js';
@@ -510,8 +510,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   const key = crypto.randomUUID();
   const version = stateVersion;
   await session.set({ [`save:${key}`]: { ...p.offer, tabId, expires: Date.now() + 60e3 } });
+  const one = p.offer.kind === 'add' && onlyVault(await vault());
   if (version !== stateVersion) return session.remove(`save:${key}`);
-  await offerBar(tabId, key);
+  await offerBar(tabId, key, one ? 'new' : undefined, one ? { site: new URL(p.offer.origin).hostname, user: p.offer.username } : {});
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   session.remove([`pending:${tabId}`, `draft:${tabId}`, `otpNext:${tabId}`]);
@@ -600,42 +601,63 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status === 'complete' || (info.url && tab.status === 'complete')) offerDraft(tabId, tab).catch(() => {});
 });
 
-// The page bar only asks for review. The offer itself stays in session storage
-// and is opened in an extension window after Chrome authenticates the sender's
-// tab and origin. This keeps the password out of a web-accessible iframe.
-async function openSave(key, sender) {
+// The page's bar only names its offer. The offer itself stays in session storage; it is used once, after Chrome
+// authenticates the sender's tab, frame and origin, so the password never goes back into a page. ok: a further condition
+// on the offer. Resolves { offer, tab, undo } (undo: offer it again, unless a lock dropped it meanwhile) or null.
+async function claimOffer(key, sender, ok = () => true) {
   if (!requestId(key) || !sender?.tab || !Number.isInteger(sender.tab.id) || sender.frameId !== 0
-    || typeof sender.url !== 'string' || !http(sender.url)) {
-    return { fallback: true };
-  }
-  let page;
-  try { page = new URL(sender.url); } catch { return { fallback: true }; }
-  if (typeof sender.origin === 'string' && sender.origin !== page.origin) return { fallback: true };
-  let current;
-  try { current = await chrome.tabs.get(sender.tab.id); } catch { return { fallback: true }; }
-  let currentOrigin;
-  try { currentOrigin = new URL(current?.url || '').origin; } catch { return { fallback: true }; }
-  if (current?.id !== sender.tab.id || currentOrigin !== page.origin) return { fallback: true };
+    || typeof sender.url !== 'string' || !http(sender.url)) return null;
+  const origin = originOf(sender.url);
+  if (!origin || (typeof sender.origin === 'string' && sender.origin !== origin)) return null;
+  const tab = await chrome.tabs.get(sender.tab.id).catch(() => null);
+  if (tab?.id !== sender.tab.id || originOf(tab.url || '') !== origin) return null;
+  const keyName = `save:${key}`;
   return withStateLock(async () => {
-    const keyName = `save:${key}`;
-    const stored = await session.get(keyName);
-    const offer = stored[keyName];
-    if (!offer || offer.opened || offer.tabId !== sender.tab.id || offer.domain !== bw.baseDomain(page.hostname)
-      || !Number.isFinite(offer.expires) || offer.expires <= Date.now()) return { fallback: true };
-    const opened = { ...offer, opened: true };
-    await session.set({ [keyName]: opened });
+    const { [keyName]: offer } = await session.get(keyName);
+    if (!offer || offer.opened || offer.tabId !== tab.id || offer.domain !== bw.baseDomain(new URL(origin).hostname)
+      || !Number.isFinite(offer.expires) || offer.expires <= Date.now() || !ok(offer)) return null;
+    await session.set({ [keyName]: { ...offer, opened: true } });
+    return { offer, tab, undo: () => withStateLock(async () => { if ((await session.get(keyName))[keyName]) await session.set({ [keyName]: offer }); }) };
+  });
+}
+
+// Review: the offer opens in an extension window.
+async function openSave(key, sender) {
+  const claim = await claimOffer(key, sender);
+  if (!claim) return { fallback: true };
+  const { offer, tab } = claim;
+  try {
     // a two-step setup code (qrSpot): the login's edit form with the code already in it, saved only on its Save
     const qr = offer.kind === 'otp' && crypto.randomUUID();
-    if (qr) await session.set({ [`qr:${qr}`]: { a: offer.a, id: offer.id, uri: offer.uri, tabId: current.id, windowId: current.windowId, url: current.url } });
-    try {
-      await wardWindow(qr ? { url: `popup.html#qr=${qr}`, type: 'popup', width: 420, height: 580, focused: true }
-        : { url: `popup.html#save=${key}`, type: 'popup', width: 410, height: offer.kind === 'form' ? 360 : 240 }, sender.tab.windowId);
-      return { opened: true };
-    } catch {
-      await session.set({ [keyName]: offer });
-      return { fallback: true };
-    }
-  });
+    if (qr) await session.set({ [`qr:${qr}`]: { a: offer.a, id: offer.id, uri: offer.uri, tabId: tab.id, windowId: tab.windowId, url: tab.url } });
+    await wardWindow(qr ? { url: `popup.html#qr=${qr}`, type: 'popup', width: 420, height: 580, focused: true }
+      : { url: `popup.html#save=${key}`, type: 'popup', width: 410, height: offer.kind === 'form' ? 360 : 240 }, sender.tab.windowId);
+    return { opened: true };
+  } catch {
+    await claim.undo();
+    return { fallback: true };
+  }
+}
+
+// Save on the bar itself (savebar.js, after a genuine click): only a new login, and only with one vault, open, so there
+// is nothing to choose. Everything else goes through Review. The page's side hears that it was saved, nothing more.
+const onlyVault = (v) => (v.accounts.length === 1 && v.open === 1 ? v.accounts[0] : null);
+async function saveNow(key, sender) {
+  const v = await vault(), a = onlyVault(v), claim = a && await claimOffer(key, sender, (o) => o.kind === 'add');
+  if (!claim) return { failed: true };
+  const { origin, username, password } = claim.offer, k = `${a.id}:key`;
+  try {
+    const tokens = await freshTokens(local, a.id), { [k]: userKey } = await session.get(k);
+    if (!userKey) throw new Error('locked');
+    await bw.saveCipher({ server: a.server, tokens }, bw.unb64(userKey), null, { name: new URL(origin).hostname, username, password, totp: '', notes: '', uris: [origin] });
+  } catch (e) {
+    console.warn('Ward save', e?.message);
+    await claim.undo(); // Review can still save it
+    return { failed: true };
+  }
+  await session.remove(`save:${key}`);
+  syncQuietly(a.id, { force: true }); // into the list
+  return { saved: true };
 }
 
 // Ward: a two-step setup QR code on the page. inpage.js asks after a real focus in a one-time code field (top frame);
@@ -778,6 +800,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : m?.wardOtpCode === true && sender.tab && Number.isInteger(sender.tab.id) && typeof sender.url === 'string' ? otpCode(sender)
     : m?.wardDraft && sender.tab ? draftFrom(sender, m.wardDraft).then(() => null)
     : typeof m?.bwliteSaveOpen === 'string' ? openSave(m.bwliteSaveOpen, sender)
+    : typeof m?.wardSaveNow === 'string' ? saveNow(m.wardSaveNow, sender)
     : m?.bwliteUsed && sender.id === chrome.runtime.id && !sender.tab && accountId(m.bwliteUsed.a)
       && typeof m.bwliteUsed.id === 'string' && m.bwliteUsed.id.length < 200 ? markUsed(m.bwliteUsed)
     : null;
@@ -929,8 +952,8 @@ async function otpCode(sender) {
 // fillFormTab, to the frames formFrameAllowed lets that kind fill.
 const frameOf = (sender) => (sender.documentId ? { tabId: sender.tab.id, documentIds: [sender.documentId] } : { tabId: sender.tab.id, frameIds: [sender.frameId] });
 // the save bar (savebar.js) goes in only to offer a save
-const offerBar = (tabId, key, what) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['savebar.js'] })
-  .then(() => chrome.tabs.sendMessage(tabId, { bwliteBar: key, what }, { frameId: 0 })).catch(() => session.remove(`save:${key}`));
+const offerBar = (tabId, key, what, login = {}) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['savebar.js'] })
+  .then(() => chrome.tabs.sendMessage(tabId, { bwliteBar: key, what, ...login }, { frameId: 0 })).catch(() => session.remove(`save:${key}`));
 const signInFrame = (sender) => chrome.scripting.executeScript({ target: frameOf(sender), files: ['signin.js'] }).then(() => null, () => null);
 async function formMenu(sender) {
   const top = sender.tab.url;

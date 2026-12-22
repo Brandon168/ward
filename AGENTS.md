@@ -28,7 +28,7 @@ node scripts/e2e-keyboard.mjs  # the in-page menu from the keyboard (arrows, Ent
 node scripts/e2e-otp.mjs      # the one-time code on the next page: otp.js's field rules in real pages; run after touching otp.js
 node scripts/e2e-signin.mjs   # sign in after filling: bwliteFill's submit rules in real pages; run after touching inpage.js's fill
 xvfb-run -a node scripts/e2e-qr.mjs       # Scan for one-time codes: a real tab capture and jsQR decode, and qrspot.js on images/SVG/canvas (no Vaultwarden needed); run after touching qr.js or qrspot.js
-xvfb-run -a node scripts/e2e-windows.mjs  # windows opened for a page (save, passkey, Touch ID) show their buttons; run after touching their views or sizes
+node scripts/e2e-windows.mjs  # windows opened for a page show their buttons; Touch ID in the popup, going back to the page after an unlock, the save bar's one click (parts run side by side, each under xvfb-run); run after touching any of them
 ```
 
 CI (.github/workflows/ci.yml) runs the guard, the tests and `./pack.sh` in one job, and the speed gate
@@ -73,7 +73,7 @@ Preview:
 - `node scripts/preview.mjs` builds, in `preview/` (git-ignored): `ward-popup.html` (the real popup with sample data
   from `scripts/preview-shim.js`), one file per extension window (`ward-passkey*.html`, `ward-save*.html`) and
   `ward-inpage.html` (a sample sign-in page running the real inpage.js: field menu, save bar;
-  `ward-inpage-passkey.html` is the same page with passkey autofill). Rebuild after every UI change. It must keep
+  `ward-inpage-passkey.html` is the same page with passkey autofill, `ward-inpage-review.html` with the bar's Review form). Rebuild after every UI change. It must keep
   working in a sandboxed HTML preview panel: inline scripts and blob: modules only, no network, storage, clipboard or
   Web Locks.
 - `node scripts/screenshots.mjs` regenerates the README screenshots (`docs/screenshots/`) from those previews. Rerun

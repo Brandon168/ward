@@ -10,7 +10,7 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | --- | --- | --- |
 | Toolbar popup: vault list, edit, settings, vaults, unlock | `popup.js` views | `popup.css` |
 | Extension windows background.js opens for a page: passkey sign-in and save, login/card save offers, Touch ID; an item's details or full Ward in a mini window | `popup.js` (`#pk=`, `#save=`, `#touch=`, `#item=`, `#popout=`, `#qr=`), `body.window` (except `#popout=`) | `popup.css` |
-| In-page UI: menu under fields, "found a login to save" bar (also a card, an address, a two-step setup code) | `menu.js` (the menu), `inpage.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
+| In-page UI: menu under fields, save bar (a login, a card, an address, a two-step setup code) | `menu.js` (the menu), `savebar.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
 | The passkey pill: a site asks for a passkey Ward holds | `pill.js`, injected into the page's top frame only then, closed shadow root | its own copy of `THEME`, `PALETTE` and the icons it uses |
 
 All of them use the same tokens, type, avatars, rows and buttons. There is no third look.
@@ -61,8 +61,10 @@ copies drift ("design tokens in step").
   gate is centred in the window, vertically too (`popup.css`, `main.has-gate`, set by `render()`). In the Touch ID window
   a cancelled system prompt (`NotAllowedError`) is a choice, not a fault: its line reads "Cancelled" in `.muted`, with
   Use password as the primary button and no Copy report; any other failure keeps the red `.err`, Copy report and Try again.
-  In a window Ward opened for a page the gate asks for Touch ID itself: the button is disabled and reads "Waiting for
-  Touch ID…", and a cancel is the same "Cancelled" `.muted` line under it, above the divider.
+  The gate asks for Touch ID itself, in the toolbar popup and in a window Ward opened for a page: the button is disabled
+  and reads "Waiting for Touch ID…", and a cancel is the same "Cancelled" `.muted` line under it, above the divider. In
+  the popup, when no prompt has settled after 4 s, that line offers a way out: "No Touch ID prompt? Ask in a window"
+  (`.link`). The Touch ID window is for setting it up and for browsers whose popups close under the system prompt.
 - The toolbar popup is 680 x 580 (`:root.popup`, marked by `theme.js` before the first paint from
   `chrome.extension.getViews({ type: 'popup' })`). Its vault view is split (below); every other view is one column,
   560px at most, centred (`@media (min-width: 400px)`), and a long one scrolls the popup. Tabs at least 600px wide
@@ -139,6 +141,12 @@ copies drift ("design tokens in step").
   Under a card or address field the rows are cards or identities with the popup's icon avatars (card on `#374151`,
   person on `#0891b2`), the item's name and the list's detail line ("Visa •••• 1111 · 03/29", "Ann Lee · Austin");
   a click fills the whole form.
+  The save bar has two forms. Something to review: one line ("Ward found a login to save.") and the primary "Review
+  save". A new login with one vault, open: the title names the site ("Save this login for news.example?") over the muted
+  username, then the primary Save, Review as a `.link` and ×. Save acts on a genuine click (the menu's checks; otherwise
+  the review window opens), reads "Saving…", then "Saved" in `--ok` under the title "Saved in Ward", and the bar leaves
+  after 1.6 s. A failure says "Ward could not save this login." and leaves Review as the primary.
+  A window opened from the page to unlock Ward closes once the vault is open, and the page's menu takes over.
   The menu is keyboard-first but never takes focus: one row is highlighted (`.on`, `--raised`; the first on open,
   the pointer moves it too), ↓/↑ move it, Enter acts on it under the same checks as a click, Esc closes. Typing in
   the field clears the highlight so Enter belongs to the page again.
