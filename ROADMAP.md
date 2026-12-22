@@ -140,6 +140,10 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Extension-internal peek bridge (0.25.1): adds `wardPeekStatus`, `wardPeekMatches` and `wardPeekFill` handlers in
+  `background.js`, gated strictly to Ward's own extension origin (never content scripts or web pages). Returns lock
+  status and matching login metadata (never passwords, TOTP secrets or keys; respects `reprompt` and blocked sites) and
+  fills the matching tab via Ward's standard `fillTab` path. Zero bytes added to per-page scripts.
 - Fewer windows (0.25.0). Touch ID runs in the toolbar popup itself; where the system prompt closes the popup (a port to
   background.js drops with the prompt pending) Ward asks again in the Touch ID window by itself and goes straight there
   from then on for that browser version (`touchPopup`). Esc, a press on the page, or a browser where a prompt already

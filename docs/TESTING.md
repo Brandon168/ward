@@ -264,6 +264,9 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
   Esc on the pill (a virtual authenticator), that a page restyling the pill gets Ward's window instead,
   and fills an address and a card from the menu on a Skipify-like billing form; a blocked site and the menus switched
   off get no menu (it checks which page scripts Chromium has registered).
+- Extension-internal peek bridge (0.25.1): `node test.mjs` checks that `wardPeekStatus`, `wardPeekMatches` and
+  `wardPeekFill` reject web/content-script senders, never return secrets, honour `reprompt` and blocked sites, enforce
+  the tab URL match guard, and invoke `fillTab`.
 
 ## What's not there yet
 

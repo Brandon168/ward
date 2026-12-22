@@ -134,6 +134,9 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   is open and the page is back in front with your logins under the same field. Nothing is filled until you pick one.
 - Saving a new login (0.25.0): with one vault, open, **Save** on the bar in the page saves it in one click. Review opens
   Ward's window, as do a changed password, cards, addresses and several vaults.
+- Extension-internal peek bridge (0.25.1): `background.js` exposes `wardPeekStatus`, `wardPeekMatches` and
+  `wardPeekFill` strictly to Ward's own extension origin (never web pages or content scripts), returning only lock state
+  and matching login metadata (never secrets) and filling via Ward's normal URL-checked `fillTab` path.
 
 - Popup (0.14.0): the list on the left (this site's logins first) and the selected item's details on the right: Fill,
   Edit, the fields in one card (username, password, one-time code, passkey with its creation date, websites, notes)

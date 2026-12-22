@@ -768,6 +768,7 @@ async function twoStepKey() {
 }
 
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  const fromExt = () => sender?.id === chrome.runtime.id && String(sender.url || '').startsWith(chrome.runtime.getURL(''));
   const senderOrigin = (() => {
     if (!sender?.tab || !Number.isInteger(sender.tab.id) || typeof sender.origin !== 'string' || typeof sender.url !== 'string') return false;
     try { return new URL(sender.url).origin === sender.origin; } catch { return false; }
@@ -782,8 +783,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : requestId(m?.wardPill) && typeof m.pick === 'string' && m.pick.length < 300 && senderOrigin ? pickPill(m.wardPill, m.pick, sender)
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
-    : m?.wardReturn && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) ? returnToPage(m.wardReturn)
-    : Number.isInteger(m?.wardReopenPopup) && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) ? reopenPopup(m.wardReopenPopup, sender.tab?.windowId)
+    : m?.wardReturn && fromExt() ? returnToPage(m.wardReturn)
+    : Number.isInteger(m?.wardReopenPopup) && fromExt() ? reopenPopup(m.wardReopenPopup, sender.tab?.windowId)
+    : m?.wardPeekStatus === true && fromExt() ? peekStatus()
+    : m?.wardPeekMatches === true && fromExt() ? peekMatches(m.url)
+    : m?.wardPeekFill === true && fromExt() ? peekFill(m.k, m.url)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender, m.site)
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
     : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
@@ -792,7 +796,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       ? armPaste(m.wardPasteArm, m.url).then((armed) => ({ armed }))
     : m?.wardPaste === true && sender.tab && https(sender.tab.url) ? pasted(sender.tab.url).then(() => null)
     : m?.wardClipboardClear === true && sender.id === chrome.runtime.id && !sender.tab ? scheduleClipboardClear().then(() => null)
-    : m?.wardTwoStepKey === true && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) // Ward's own pages only
+    : m?.wardTwoStepKey === true && fromExt() // Ward's own pages only
       ? twoStepKey().then(() => null)
     : m?.wardQrSpot === true && sender.tab ? qrSpot(sender)
     : m?.wardSignIn === true && sender.tab && http(sender.url) ? signInFrame(sender)
@@ -930,6 +934,58 @@ async function fillFromMenu(k, sender, site) {
   if (code) await scheduleClipboardClear(); // the page puts the one-time code on the clipboard
   if (!card && item.totp && otpNextAt(v, sender.tab.url, sender.url)) armOtp(sender.tab.id, item, v.equiv.get(item.a)).catch(() => {}); // the page fills next
   return { username: item.username, password: item.password, code, submit: signInAt(v, sender.tab.url, sender.url), ...(card && { site }) };
+}
+
+// --- extension-internal peek bridge (Ward's own origin only; never exposes secrets) -------------------------
+const peekState = (v) => (!v.accounts.length ? 'signedOut' : v.open > 0 ? 'unlocked' : 'locked');
+async function peekTab(url) {
+  const want = http(url) ? url : null;
+  const focused = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => [])).filter((t) => Number.isInteger(t?.id) && http(t.url));
+  if (want) {
+    const hit = focused.find((t) => t.url === want);
+    if (hit) return hit;
+    const all = (await chrome.tabs.query({}).catch(() => [])).filter((t) => Number.isInteger(t?.id) && http(t.url));
+    return all.find((t) => t.active && t.url === want) || all.find((t) => t.url === want) || focused[0] || all.find((t) => t.active) || null;
+  }
+  if (focused[0]) return focused[0];
+  return (await chrome.tabs.query({ active: true }).catch(() => [])).find((t) => Number.isInteger(t?.id) && http(t.url)) || null;
+}
+async function peekStatus() {
+  const v = await vault();
+  return { ok: true, state: peekState(v), accountCount: v.accounts.length, openCount: v.open };
+}
+async function peekMatches(url) {
+  const v = await vault(), state = peekState(v);
+  const targetUrl = http(url) ? url : (await peekTab())?.url || '';
+  let host = '';
+  try { host = targetUrl ? new URL(targetUrl).hostname : ''; } catch {}
+  if (state !== 'unlocked' || !targetUrl || blockedAt(v, targetUrl)) return { ok: true, state, url: targetUrl, host, matches: [] };
+  const label = (a) => (v.accounts.length > 1 ? v.accounts.find((x) => x.id === a)?.label : undefined);
+  const matches = forSite(v, targetUrl).filter((i) => !i.reprompt).slice(0, 20).map((i) => {
+    const vaultName = label(i.a);
+    return { k: `${i.a}:${i.id}`, name: i.name || '', username: i.username || '', ...(vaultName ? { vault: vaultName } : {}), hasTotp: !!i.totp };
+  });
+  return { ok: true, state, url: targetUrl, host, matches };
+}
+async function peekFill(k, url) {
+  if (typeof k !== 'string' || !k || k.length >= 200) return { ok: false, filled: false, error: 'Invalid item key' };
+  const v = await vault(), version = stateVersion;
+  if (!v.accounts.length) return { ok: false, filled: false, error: 'Ward is signed out' };
+  if (!v.open) return { ok: false, filled: false, error: 'Ward is locked' };
+  const tab = await peekTab(url);
+  if (!tab) return { ok: false, filled: false, error: 'No matching tab' };
+  const item = v.items.find((i) => `${i.a}:${i.id}` === k);
+  if (!item) return { ok: false, filled: false, error: 'Login not found' };
+  if (item.reprompt) return { ok: false, filled: false, error: 'Master password re-prompt required' };
+  if (blockedAt(v, tab.url)) return { ok: false, filled: false, error: 'Site is blocked' };
+  if (!bw.matches(item, tab.url, v.equiv.get(item.a))) return { ok: false, filled: false, error: 'Login does not match tab URL' };
+  if (version !== stateVersion) return { ok: false, filled: false, error: 'Vault state changed' };
+  const code = await fillCode(v, item);
+  const filled = await fillTab(tab.id, item, v.equiv.get(item.a), code, async () => version === stateVersion, null, otpNextAt(v, tab.url), (href) => signInAt(v, tab.url, href));
+  if (!filled || version !== stateVersion) return { ok: false, filled: false, error: version !== stateVersion ? 'Vault state changed' : 'No fillable login form found' };
+  await markUsed(item, version);
+  if (code) scheduleClipboardClear();
+  return { ok: true, filled: true };
 }
 
 // --- the one-time code on the next page (Ward): see armOtp in autofill.js and otp.js --------------------------

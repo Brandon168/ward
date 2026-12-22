@@ -1269,6 +1269,87 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     chrome.action.openPopup = realOpen;
     chrome.windows.update = realWinUpd;
     chrome.tabs.query = async () => [{ id: 21, url: page, active: true }];
+
+    // 0.25.1: extension-internal peek bridge (wardPeekStatus / wardPeekMatches / wardPeekFill)
+    {
+      const realQuery = chrome.tabs.query, realExec = chrome.scripting.executeScript;
+      const peekPage = 'https://menu.example/login', otherPage = 'https://other.example/login';
+      const origAccounts = (await localStore.get('accounts')).accounts;
+      const origBlocked = (await localStore.get('blockedSites')).blockedSites;
+      const origMKey = (await sessionStore.get('m:key'))['m:key'];
+      const origMList = (await sessionStore.get('m:list'))['m:list'];
+      const peekItems = [
+        { id: 'p1', name: 'Primary', username: 'alice', password: 'secret-password-1', totp: 'JBSWY3DPEHPK3PXP', uris: ['https://menu.example'] },
+        { id: 'p2', name: 'Reprompt', username: 'bob', password: 'secret-password-2', reprompt: true, uris: ['https://menu.example'] },
+        { id: 'p3', name: 'Other', username: 'carol', password: 'secret-password-3', uris: ['https://other.example'] },
+      ];
+      await localStore.set({ accounts: [{ id: 'm', label: 'Main' }], blockedSites: [] });
+      await sessionStore.set({ 'm:key': testSessionKey, 'm:list': JSON.stringify(peekItems) });
+
+      // Origin gate: reject web pages, content scripts (same extension id, http(s) url), and foreign extension IDs
+      for (const badSender of [
+        { tab: { id: 21 }, url: peekPage },
+        { id: 'ward-test', tab: { id: 21 }, url: peekPage },
+        { id: 'other-ext', url: 'chrome-extension://other-ext/popup.html' },
+        { id: 'ward-test', url: '' },
+      ]) {
+        assert.equal(await sendRuntime({ wardPeekStatus: true }, badSender), undefined, 'peekStatus rejects non-extension sender');
+        assert.equal(await sendRuntime({ wardPeekMatches: true, url: peekPage }, badSender), undefined, 'peekMatches rejects non-extension sender');
+        assert.equal(await sendRuntime({ wardPeekFill: true, k: 'm:p1', url: peekPage }, badSender), undefined, 'peekFill rejects non-extension sender');
+      }
+
+      // wardPeekStatus: unlocked -> locked -> signedOut
+      assert.deepEqual(await sendRuntime({ wardPeekStatus: true }, fromWard), { ok: true, state: 'unlocked', accountCount: 1, openCount: 1 });
+      await sessionStore.remove(['m:key', 'm:list']);
+      assert.deepEqual(await sendRuntime({ wardPeekStatus: true }, fromWard), { ok: true, state: 'locked', accountCount: 1, openCount: 0 });
+      const lockedMatches = await sendRuntime({ wardPeekMatches: true, url: peekPage }, fromWard);
+      assert.deepEqual(lockedMatches, { ok: true, state: 'locked', url: peekPage, host: 'menu.example', matches: [] });
+      assert.equal((await sendRuntime({ wardPeekFill: true, k: 'm:p1', url: peekPage }, fromWard)).ok, false, 'peekFill refuses when locked');
+      await localStore.set({ accounts: [] });
+      assert.deepEqual(await sendRuntime({ wardPeekStatus: true }, fromWard), { ok: true, state: 'signedOut', accountCount: 0, openCount: 0 });
+      assert.equal((await sendRuntime({ wardPeekFill: true, k: 'm:p1', url: peekPage }, fromWard)).ok, false, 'peekFill refuses when signed out');
+
+      // Restore unlocked state
+      await localStore.set({ accounts: [{ id: 'm', label: 'Main' }], blockedSites: [] });
+      await sessionStore.set({ 'm:key': testSessionKey, 'm:list': JSON.stringify(peekItems) });
+
+      // wardPeekMatches: active tab lookup, excludes reprompt, never leaks password/totp/keys
+      chrome.tabs.query = async (q) => (q?.active ? [{ id: 21, url: peekPage, active: true }] : [{ id: 21, url: peekPage, active: true }, { id: 22, url: otherPage, active: false }]);
+      const mRes = await sendRuntime({ wardPeekMatches: true }, fromWard);
+      assert.equal(mRes.ok, true);
+      assert.equal(mRes.state, 'unlocked');
+      assert.equal(mRes.url, peekPage);
+      assert.equal(mRes.host, 'menu.example');
+      assert.deepEqual(mRes.matches, [{ k: 'm:p1', name: 'Primary', username: 'alice', hasTotp: true }]);
+      const serialized = JSON.stringify(mRes);
+      assert.ok(!serialized.includes('secret-password-1') && !serialized.includes('JBSWY3DPEHPK3PXP'), 'peekMatches never leaks password or totp secret');
+
+      // blockedSites: matches returns [] and fill refuses
+      await localStore.set({ blockedSites: ['menu.example'] });
+      assert.deepEqual((await sendRuntime({ wardPeekMatches: true, url: peekPage }, fromWard)).matches, [], 'peekMatches respects blockedSites');
+      assert.equal((await sendRuntime({ wardPeekFill: true, k: 'm:p1', url: peekPage }, fromWard)).ok, false, 'peekFill refuses on blockedSites');
+      await localStore.set({ blockedSites: [] });
+
+      // wardPeekFill: refuses reprompt, refuses non-matching URL, fills matching tab via fillTab
+      assert.equal((await sendRuntime({ wardPeekFill: true, k: 'm:p2', url: peekPage }, fromWard)).ok, false, 'peekFill refuses reprompt item');
+      assert.equal((await sendRuntime({ wardPeekFill: true, k: 'm:p3', url: peekPage }, fromWard)).ok, false, 'peekFill refuses item that does not match tab URL');
+      const fillCalls = [];
+      chrome.scripting.executeScript = async (o) => {
+        fillCalls.push(o);
+        if (o.files) return [];
+        if (o.args) return [{ result: true }];
+        return [{ frameId: 0, result: [peekPage, 'https://menu.example'] }];
+      };
+      const fillRes = await sendRuntime({ wardPeekFill: true, k: 'm:p1', url: peekPage }, fromWard);
+      assert.deepEqual(fillRes, { ok: true, filled: true }, 'peekFill invokes fillTab and reports filled');
+      assert.ok(fillCalls.some((c) => c.target?.tabId === 21 && c.files?.includes('inpage.js')), 'fillTab injected inpage.js into target tab');
+      assert.ok(fillCalls.some((c) => c.target?.tabId === 21 && c.args?.[0] === peekPage && c.args?.[1] === 'alice' && c.args?.[2] === 'secret-password-1'), 'fillTab handed credentials to matching frame');
+
+      chrome.tabs.query = realQuery;
+      chrome.scripting.executeScript = realExec;
+      await localStore.set({ accounts: origAccounts, blockedSites: origBlocked || [] });
+      await sessionStore.set({ 'm:key': origMKey, 'm:list': origMList });
+    }
   }
   await localStore.remove(['badgeCount', 'contextMenu', 'copyTotp']);
   await new Promise((r) => setTimeout(r, 320));
