@@ -8,8 +8,8 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
   let menuGuard, menuSite, lockedFor, lockedVal, lockedWhat, reopenAt = 0;
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), fadeOut(menu), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
-  // Ward: the menu opens only right after a real pointer press on the field or a Tab/arrow key press, never on a
-  // focus the page made with field.focus(), so a page can't pop it open under a decoy.
+  // Ward: the menu opens only right after a real pointer press on the field or a Tab key press, never on the page's
+  // own field.focus(), so a page can't pop it open under a decoy.
   let pressedOn = null, pressedPath = null, pressedAt = -1e9, keyedAt = -1e9;
   document.addEventListener('pointerdown', (e) => e.isTrusted && ((pressedOn = realTarget(e)), (pressedPath = e.composedPath?.() || null), (pressedAt = performance.now())), true);
   document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Tab' && (keyedAt = performance.now()), true);
@@ -173,12 +173,13 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
     if (rows?.length && (!unlocked || !rows.every((r) => r.locked)) && deepActive() === f && !menu) showMenu(f, rows);
   }
+  const waiting = () => lockedFor && deepActive() === lockedFor && lockedFor.value === lockedVal;
   const tryReopen = () => {
-    if (!lockedFor || performance.now() - reopenAt > 30e3 || deepActive() !== lockedFor || !document.hasFocus() || lockedFor.value !== lockedVal) return;
+    if (!waiting() || performance.now() - reopenAt > 30e3 || !document.hasFocus()) return;
     const f = lockedFor; lockedFor = null; reopenAt = 0;
     maybeShow(f, true);
   };
-  chrome.runtime?.onMessage?.addListener((m, _, reply) => { if (m?.wardUnlocked && lockedFor) { reply([lockedWhat, menuSite]); reopenAt = performance.now(); tryReopen(); } });
+  chrome.runtime?.onMessage?.addListener((m, _, reply) => { if (m?.wardUnlocked && waiting()) { reply([lockedWhat, menuSite]); reopenAt = performance.now(); tryReopen(); } });
   addEventListener('focus', () => reopenAt && tryReopen());
   addEventListener('blur', closeMenu);
   document.addEventListener('focusin', (e) => maybeShow(realTarget(e)), true);

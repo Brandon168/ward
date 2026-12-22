@@ -2168,7 +2168,7 @@ async function openWindow(hash, width, height, at) {
 // Setting it up runs in its own small window, as does unlocking from a toolbar popup that closes under the system prompt.
 const openTouch = async (kind) => {
   if (kind === 'unlock' && Number.isInteger(tab?.id) && pageUrl) {
-    await session.set({ unlockTab: { id: tab.id, url: pageUrl, windowId: tab.windowId, at: Date.now(), page: !!unlockFor } });
+    await session.set({ unlockTab: { id: tab.id, url: pageUrl, windowId: tab.windowId, at: Date.now(), page: unlockFor?.page } });
   }
   return openWindow(`touch=${kind}`, 420, 330);
 };
@@ -2207,9 +2207,9 @@ async function touchHere(line) {
   const over = () => { try { port.postMessage({ done: true }); } catch {} }; // the worker may have been suspended meanwhile, and the port with it
   const onKey = (e) => e.key === 'Escape' && over(); // Esc closes the popup: the user's doing
   document.addEventListener('keydown', onKey, true);
-  port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId, page: !!unlockFor } });
+  port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId, page: unlockFor?.page } });
   let moved = false; // no prompt to be seen (the browser hid it): the user can move it to a window
-  const hint = known || setTimeout(() => {
+  const hint = setTimeout(() => {
     line.className = 'muted';
     line.replaceChildren('No Touch ID prompt? ', h('button', { type: 'button', className: 'link', onclick: () => ((moved = true), touchAbort?.abort()) }, 'Ask in a window'));
   }, 4000);

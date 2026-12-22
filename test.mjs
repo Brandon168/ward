@@ -867,6 +867,10 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   assert.deepEqual(await save(m.bwliteBar, from({ url: 'https://old.example/home', origin: 'https://old.example' })), { failed: true }, 'an update is never saved from the bar');
   chrome.tabs.get = async (id) => ({ id, url: 'https://new.example/home', windowId: 3 });
   m = await offer();
+  await localStore.set({ accounts: [{ ...one, id: 'other' }] });
+  await sessionStore.set({ 'other:key': testSessionKey, 'other:list': '[]' });
+  assert.deepEqual(await save(m.bwliteBar), { failed: true }, 'the vault was swapped since the login was typed: never saved into the new one');
+  assert.equal(posts.length, 1);
   await localStore.set({ accounts: [one, { ...one, id: 'two' }] });
   assert.deepEqual(await save(m.bwliteBar), { failed: true }, 'a second vault: which one is the user\'s choice');
   assert.equal((await offer()).what, undefined, 'two vaults: Review');
@@ -1237,13 +1241,16 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     chrome.runtime.getURL ||= (f) => `chrome-extension://ward-test/${f}`;
     const fromWard = { id: 'ward-test', url: chrome.runtime.getURL('popup.html'), tab: { id: 77 } };
     const realGet = chrome.tabs.get, realSend = chrome.tabs.sendMessage;
-    let answer = ['logins'], at = page;
+    let answer = ['logins'], at = page, frame = { frameId: 0, url: page };
     chrome.tabs.get = async (id) => { if (id !== 21) throw new Error('No tab'); return { id, url: at, windowId: 3, active: true }; };
-    chrome.tabs.sendMessage = async (id, m) => (m.wardUnlocked ? answer : undefined);
-    const goBack = (id = 21) => sendRuntime({ wardReturn: { id, url: page } }, fromWard);
+    chrome.tabs.sendMessage = async (id, m, o) => (m.wardUnlocked && o.frameId === frame.frameId ? answer : undefined);
+    const goBack = (id = 21) => sendRuntime({ wardReturn: { id, url: page, page: frame } }, fromWard);
     assert.deepEqual(await goBack(), { back: true });
     assert.deepEqual(winUpdates, [[3, { focused: true }]], 'the page gets the focus back');
     assert.equal(await goBack(22), null, 'the tab closed');
+    frame = { frameId: 4, url: 'https://sso.elsewhere.example/' };
+    assert.equal(await goBack(), null, 'the field was in a frame of another site: its logins count, not the tab\'s');
+    frame = { frameId: 0, url: page };
     at = `${page}?elsewhere`;
     assert.equal(await goBack(), null, 'the tab navigated');
     at = page;
@@ -2267,7 +2274,7 @@ for (const pw of ['wrong', 'right']) {
     for (const back of [true, false]) {
       const forPage = makePopup('', {
         local: { accounts: [{ ...popupAccount('eq'), lastSync: Date.now(), protectedKey: 'enc' }], 'eq:index4': equivEnc },
-        session: { unlockTab: { id: 55, url: 'https://ally.example/login', windowId: 7, at: Date.now(), page: true } },
+        session: { unlockTab: { id: 55, url: 'https://ally.example/login', windowId: 7, at: Date.now(), page: { frameId: 0, url: 'https://ally.example/login' } } },
       }, { tabs: [{ id: 99, url: 'chrome-extension://id/popup.html' }], bw: { unlock: async () => equivKey }, onRuntime: (m) => (m.wardReturn ? back && { back } : {}) });
       await forPage.api.start();
       const f = findTag(forPage.app, 'FORM');
@@ -2731,6 +2738,7 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   unlockedMsg();
   await wait();
   assert.equal(docEl.children.length, 0, 'does not reopen over a field whose value already changed');
+  assert.equal(answer, undefined, 'and says so, so the unlock window stays');
 
   field.value = '';
   menuReply = [{ k: 'locked', locked: true }];

@@ -85,7 +85,7 @@ if (globalThis.wardPage && !globalThis.wardSaveBar) {
       if (result?.opened) removeBar();
       else review.disabled = false;
     };
-    let genuine;
+    let genuine, expired;
     const save = isNew && button(box, 'Save', async (e) => {
       const verdict = genuine(e, save);
       if (verdict === 'wait') return;
@@ -96,6 +96,8 @@ if (globalThis.wardPage && !globalThis.wardSaveBar) {
       if (bar !== host) return; // dismissed, or a newer offer
       review.disabled = false;
       if (!result?.saved) {
+        if (expired) return removeBar();
+        save.disabled = false;
         message.replaceChildren('Ward could not save this login.');
         review.className = 'primary';
         return save.remove();
@@ -117,7 +119,7 @@ if (globalThis.wardPage && !globalThis.wardSaveBar) {
     document.documentElement.append(bar);
     if (!isNew) return;
     genuine = watchBar(host, root);
-    setTimeout(() => bar === host && !save.disabled && removeBar(), 60e3); // background.js drops the offer then
+    setTimeout(() => { expired = true; if (bar === host && !save.disabled) removeBar(); }, 60e3); // background.js drops the offer then
   };
   chrome.runtime.onMessage.addListener((m) => {
     if (typeof m?.bwliteBar !== 'string' || !/^[0-9a-f-]{20,100}$/.test(m.bwliteBar) || window !== top) return;

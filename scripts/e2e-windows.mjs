@@ -28,9 +28,9 @@ if (!PART) {
     const c = spawn('xvfb-run', ['-a', '-n', String(200 + n * 10), process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, PART: part, FRONT_PORT: 8460 + n } });
     let out = '';
     for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d; });
-    c.on('close', (code) => (console.log(`--- ${part}: ${code ? 'FAILED' : 'ok'}\n${out.trim()}`), done(code)));
+    c.on('close', (code, signal) => (console.log(`--- ${part}: ${code === 0 ? 'ok' : `FAILED (${signal || code})`}\n${out.trim()}`), done(code === 0)));
   })));
-  process.exit(codes.some(Boolean) ? 1 : 0);
+  process.exit(codes.every(Boolean) ? 0 : 1);
 }
 const root = process.env.ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
 const FRAME = 28, REPORTED = +(process.env.REPORTED ?? FRAME), OUT = process.env.OUT || '/tmp/ward-windows';

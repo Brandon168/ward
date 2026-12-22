@@ -426,7 +426,7 @@ async function buildMenu() {
 }
 chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const [, what, k] = String(info.menuItemId).split('|');
-  if (what === 'open') return tab ? openUnlock({ tab }) : chrome.action.openPopup().catch(() => {});
+  if (what === 'open') return tab ? openUnlock({ tab, frameId: info.frameId, url: info.frameUrl }) : chrome.action.openPopup().catch(() => {});
   if (!k || !http(tab?.url)) return;
   const v = await vault();
   const version = stateVersion;
@@ -492,7 +492,7 @@ async function submitted(tabId, url, credentials, tabUrl) {
   if (logins.some((i) => i.password === password && (!username || i.username.toLowerCase() === lower)) || (!username && !same.length && logins.length)) {
     return session.remove(key);
   }
-  const offer = same.length ? { kind: 'update', a: same[0].a, id: same[0].id, username: same[0].username } : { kind: 'add', username };
+  const offer = same.length ? { kind: 'update', a: same[0].a, id: same[0].id, username: same[0].username } : { kind: 'add', username, vault: onlyVault(v)?.id };
   // domain: sign-in often lands on another subdomain (login.example.com -> app.example.com)
   await session.set({ [key]: { at: now, username, url, origin, offer: { ...offer, password, origin, domain: bw.baseDomain(page.hostname) } } });
 }
@@ -510,7 +510,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   const key = crypto.randomUUID();
   const version = stateVersion;
   await session.set({ [`save:${key}`]: { ...p.offer, tabId, expires: Date.now() + 60e3 } });
-  const one = p.offer.kind === 'add' && onlyVault(await vault());
+  const one = p.offer.kind === 'add' && p.offer.vault && onlyVault(await vault())?.id === p.offer.vault;
   if (version !== stateVersion) return session.remove(`save:${key}`);
   await offerBar(tabId, key, one ? 'new' : undefined, one ? { site: new URL(p.offer.origin).hostname, user: p.offer.username } : {});
 });
@@ -640,10 +640,10 @@ async function openSave(key, sender) {
 }
 
 // Save on the bar itself (savebar.js, after a genuine click): only a new login, and only with one vault, open, so there
-// is nothing to choose. Everything else goes through Review. The page's side hears that it was saved, nothing more.
+// is nothing to choose: the one that was open when the login was typed (offer.vault). Everything else goes through Review. The page's side hears that it was saved, nothing more.
 const onlyVault = (v) => (v.accounts.length === 1 && v.open === 1 ? v.accounts[0] : null);
 async function saveNow(key, sender) {
-  const v = await vault(), a = onlyVault(v), claim = a && await claimOffer(key, sender, (o) => o.kind === 'add');
+  const v = await vault(), a = onlyVault(v), claim = a && await claimOffer(key, sender, (o) => o.kind === 'add' && o.vault === a.id);
   if (!claim) return { failed: true };
   const { origin, username, password } = claim.offer, k = `${a.id}:key`;
   try {
@@ -842,7 +842,8 @@ async function openUnlock(sender) {
   const v = await vault();
   if (v.accounts.length && v.open === v.accounts.length) return null;
   const { id, url, windowId } = sender.tab;
-  if (Number.isInteger(id) && http(url)) await session.set({ unlockTab: { id, url, windowId, at: Date.now(), page: true } }); // where to go back to
+  const page = { frameId: sender.frameId || 0, url: sender.url || url }; // the frame with the field
+  if (Number.isInteger(id) && http(url)) await session.set({ unlockTab: { id, url, windowId, at: Date.now(), page } }); // where to go back to
   try {
     await chrome.action.openPopup({ windowId });
   } catch {
@@ -853,11 +854,11 @@ async function openUnlock(sender) {
 // The unlock was for a page (popup.js backToPage): back to its tab, where menu.js shows the logins under the field that had
 // the locked row. menu.js answers what that row was for and its sign-in card's site; nothing is filled. Null (the window
 // stays, with the list) when the tab closed or went elsewhere, or that menu would be empty.
-async function returnToPage({ id, url }) {
+async function returnToPage({ id, url, page }) {
   const tab = Number.isInteger(id) && await chrome.tabs.get(id).catch(() => null);
-  if (!tab || tab.url !== url || !http(url)) return null;
-  const v = await vault(), [what, site] = await chrome.tabs.sendMessage(id, { wardUnlocked: true }).catch(() => null) || [];
-  const at = cardUrl(v, { url, origin: originOf(url), frameId: 0 }, site) || url;
+  if (!tab || tab.url !== url || !http(url) || !Number.isInteger(page?.frameId) || !http(page.url)) return null;
+  const v = await vault(), [what, site] = await chrome.tabs.sendMessage(id, { wardUnlocked: true }, { frameId: page.frameId }).catch(() => null) || [];
+  const at = cardUrl(v, { ...page, origin: originOf(page.url) }, site) || page.url; // what menu() will match
   const rows = what === 'cards' ? formItems(v, 3) : what === 'addresses' ? formItems(v, 4) : what ? forSite(v, at).filter((i) => !i.reprompt) : [];
   if (!rows.length) return null;
   openAccounts().then((as) => as.forEach((a) => syncQuietly(a.id))); // as the list does when it opens: only a stale vault
