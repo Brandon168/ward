@@ -97,7 +97,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 400,000 -> 413,000 (2026-12-22): fewer windows (0.25.0): Touch ID in the toolbar popup with its fallback to a
 // window (popup.js, background.js), going back to the page after an unlock, and saving a new login from the save bar in
 // one click (savebar.js, injected only to offer a save; background.js). pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 413_000 };
+// first-party 413,000 -> 417,000 (2026-12-22): extension-internal peek bridge (0.25.1): wardPeekStatus, wardPeekMatches
+// and wardPeekFill in background.js (~3.5 KB), gated strictly to Ward's own extension origin. pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 417_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
