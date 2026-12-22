@@ -1231,15 +1231,19 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     popupsOpened.length = 0;
     chrome.action.openPopup = async (o) => { popupsOpened.push(o); };
     chrome.windows.update = async (id, o) => { winUpdates.push([id, o]); };
-    assert.equal(await sendRuntime({ wardReopenPopup: 7 }, { id: 'ward-test', tab: { id: 41 } }), undefined, 'content scripts cannot reopen the popup');
-    await sendRuntime({ wardReopenPopup: 7 }, { id: 'ward-test' });
-    await new Promise((r) => setTimeout(r, 110));
+    chrome.runtime.getURL ||= (f) => `chrome-extension://ward-test/${f}`;
+    const fromWard = { id: 'ward-test', url: chrome.runtime.getURL('popup.html'), tab: { id: 77, windowId: 9 } };
+    assert.equal(await sendRuntime({ wardReopenPopup: 7 }, { ...fromWard, url: 'https://bank.example/login' }), undefined, 'content scripts cannot reopen the popup');
+    assert.deepEqual(await sendRuntime({ wardReopenPopup: 7 }, fromWard), { opened: true }, 'Ward\'s own window (it has a tab) can');
     assert.deepEqual(winUpdates, [[7, { focused: true }]], 'wardReopenPopup focuses the browser window');
     assert.deepEqual(popupsOpened, [{ windowId: 7 }], 'wardReopenPopup reopens the toolbar popup');
+    const opens = chrome.action.openPopup;
+    chrome.action.openPopup = async () => { throw new Error('no browser window'); };
+    assert.equal(await sendRuntime({ wardReopenPopup: 7 }, fromWard), null, 'refused: the window is told, and stays');
+    assert.deepEqual(winUpdates.slice(1), [[7, { focused: true }], [9, { focused: true }]], 'and has the focus again');
+    chrome.action.openPopup = opens;
     // 0.25.0: wardReturn (an unlock done for a page): back to its tab when its menu will have logins, else null and the window stays
     winUpdates.length = 0;
-    chrome.runtime.getURL ||= (f) => `chrome-extension://ward-test/${f}`;
-    const fromWard = { id: 'ward-test', url: chrome.runtime.getURL('popup.html'), tab: { id: 77 } };
     const realGet = chrome.tabs.get, realSend = chrome.tabs.sendMessage;
     let answer = ['logins'], at = page, frame = { frameId: 0, url: page };
     chrome.tabs.get = async (id) => { if (id !== 21) throw new Error('No tab'); return { id, url: at, windowId: 3, active: true }; };

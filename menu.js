@@ -53,8 +53,8 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   }
   // Ward: keyboard-first. While the menu is open under the focused field, ArrowDown/ArrowUp move the highlighted row
   // (the first from the start) and Enter picks it; focus stays in the field. Only real key presses there count. Typing
-  // drops the highlight, so Enter submits the page again.
-  // Enter on a menu too new, covered or restyled goes to the page as usual.
+  // drops the highlight: Enter submits again.
+  // Enter on a menu too new, covered or restyled goes to the page.
   addEventListener('keydown', (e) => {
     if (!menu || !e.isTrusted || realTarget(e) !== menuFor || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
     const n = menuRows.length, down = e.key === 'ArrowDown';

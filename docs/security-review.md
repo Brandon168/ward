@@ -115,7 +115,7 @@ unconditional after 30 s (Ward has no clipboard-read permission), so it is a set
 No new permissions, network hosts or per-page code.
 
 - **Saving from the page's bar** (`saveNow`): the first vault write that starts from a page, so it is narrow: a new login
-  only, exactly one vault, unlocked. The offer stays in session storage and is looked up by its key; the sender's tab,
+  only, exactly one vault, open since the login was typed. The offer stays in session storage and is looked up by its key; the sender's tab,
   top frame and origin are checked as for Review (`claimOffer`), it is used once and lapses after 60 s. The page's side
   gets the site, the username it was typed with (in a closed shadow root) and "saved" or "failed", never the password.
   A press counts only if it is trusted, 400 ms after the bar appeared, on a bar that is visible and uncovered

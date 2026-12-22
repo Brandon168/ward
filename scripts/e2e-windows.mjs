@@ -69,7 +69,7 @@ writeFileSync(join(tree, 'popup.html'), readFileSync(join(tree, 'popup.html'), '
 const front = await startFront({ upstream: UPSTREAM });
 const b = await launch({ extensions: [tree], args: front.args, headless: false });
 try {
-  const email = `win-${Date.now()}@example.com`;
+  const email = `win-${PART}-${Date.now()}@example.com`;
   await register(UPSTREAM, email, PASSWORD);
   const l = await bw.login(UPSTREAM, email, PASSWORD, crypto.randomUUID()), server = { server: UPSTREAM, tokens: l.tokens };
   await bw.saveCipher(server, l.userKey, null, { name: 'Login test', username: 'ann@example.com', password: 'pw-ann', totp: '', notes: '', uris: ['https://login.test/'] });
@@ -89,6 +89,7 @@ try {
   // [name, session hand-off, hash, the size background.js / popup.js asks for]
   const views = [
     ['save-login', { 'save:t': { kind: 'add', tabId: 1, origin: 'https://vercel.com', username: 'brandon@example.com', password: 'pw7', expires: later } }, 'save=t', [410, 240]],
+    ['save-login-other-vault', { 'save:t': { kind: 'add', tabId: 1, origin: 'https://vercel.com', username: 'brandon@example.com', password: 'pw7', vault: 'gone', expires: later } }, 'save=t', [410, 240]],
     ['save-update', { 'save:t': { kind: 'update', tabId: 1, origin: 'https://amazon.com', a: 'x', id: 'am', username: 'ann@example.com', password: 'pw8', expires: later } }, 'save=t', [410, 240]],
     ['save-form', { 'save:t': { kind: 'form', tabId: 1, origin: 'https://shop.example', expires: later, card: { brand: 'Mastercard', number: '5555555555554444', expMonth: '7', expYear: '2030', code: '321', cardholderName: 'Ann Lee' } } }, 'save=t', [410, 360]],
     ['passkey-get', { 'pk:t': { id: 'r1', kind: 'get', tabId: 1, origin: 'https://github.com', rpId: 'github.com', expires: later, options: { challenge: 'Y2hhbGxlbmdl', rpId: 'github.com' } } }, 'pk=t', [410, 320]],
@@ -110,6 +111,7 @@ try {
     writeFileSync(join(OUT, `${name}.png`), await w.screenshot());
         assert.ok(m.buttons > 0 && m.lowest <= m.inner[1], `${name}: the lowest control (${m.lowest}px) is inside the window (${m.inner[1]}px)`);
     assert.ok(!m.scrolls, `${name}: nothing to scroll to`);
+    if (name.startsWith('save-login')) assert.equal(await w.eval(`!!document.querySelector('main select')?.selectedOptions[0]?.textContent`), name !== 'save-login', `${name}: names the vault only when it is not the one the login was typed with`);
     await w.send('Page.close').catch(() => {});
     await sleep(300);
   }
@@ -415,6 +417,21 @@ try {
     await w.eval(`document.querySelector('form').requestSubmit()`).catch(() => {});
     await w.waitFor(`!!document.getElementById('search')`);
     assert.equal(await w.eval(`navigator.locks.query().then((q) => q.held.filter((x) => x.name === 'ward-touch').length)`), 0, 'the prompt was withdrawn');
+    // 10. The Touch ID window with no page to go back to: it closes once the toolbar popup is there with the list; where
+    // the popup can't open, the window shows the list itself.
+    for (const opens of [true, false]) {
+      await closeAll();
+      await sw.eval(opens ? '0' : `(chrome.action.openPopup = async () => { throw new Error('refused'); }, 0)`);
+      const tw = await pageWindow('#touch=password');
+      await enrollHere(tw);
+      await lock();
+      await tw.eval(`(location.hash = 'touch=unlock', location.reload())`).catch(() => {});
+      if (opens) {
+        await gone(tw.targetId, 'the window closed');
+        const list = await b.attach((await b.waitTarget((x) => x.type === 'page' && x.url === toolbarUrl && x.targetId !== p.targetId)).targetId);
+        await list.waitFor(`!!document.getElementById('search') && document.documentElement.classList.contains('popup')`);
+      } else await tw.waitFor(`!!document.getElementById('search') && !document.querySelector('.touchlog')`);
+    }
     console.log('Touch ID in the toolbar popup: unlocks in place, cancel, user closes, popup death -> window, remembered, hidden prompt, no focus, one at a time');
   }
 

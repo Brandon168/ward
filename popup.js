@@ -23,7 +23,7 @@ let st, accounts = [], keys = Object.create(null), lists = Object.create(null), 
 let pageWindow = null, pageTab = null; // the browser window and tab of the page Ward is for: Scan captures it, only it
 // A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
-let unlockFor = null; // the page this unlock is for (session unlockTab, set by openUnlock): Ward goes back there once open
+let unlockFor = null; // the page this unlock is for (openUnlock's unlockTab): Ward goes back there
 let onApp = false, signin = null, matchUrl = null, siteHost = null, asked = null;
 // Ward: which item type the vault view shows. Types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity.
 let kind = 0, kindPicked = false; // 0 = all types
@@ -2192,10 +2192,9 @@ async function keyFits(a, key) {
 }
 
 // Touch ID in the toolbar popup itself. Some browsers close the popup when the system prompt takes the focus (Chromium
-// fixed that: crbug.com/378966968; Vivaldi draws its own popups), and then nothing here is left to notice: background.js
-// holds a port, sees it drop with a prompt pending, asks again in a window and remembers it in `touchPopup` ({ v: this
-// browser version, works }). Once a prompt has come and gone with the popup still there, a popup that closes was closed
-// by the user. Resolves false when a window took over.
+// fixed that: crbug.com/378966968; Vivaldi draws its own popups): background.js sees this port drop with a prompt
+// pending, asks again in a window and remembers it in `touchPopup` ({ v: this browser version, works }). Resolves false
+// when a window took over.
 const browserVersion = async () => (await navigator.userAgentData?.getHighEntropyValues(['fullVersionList']).catch(() => null))
   ?.fullVersionList?.map((b) => `${b.brand} ${b.version}`).sort().join() || navigator.userAgent;
 async function touchHere(line) {
@@ -2204,8 +2203,8 @@ async function touchHere(line) {
   const inWindow = () => openTouch('unlock').then(() => false);
   if (known === false) return inWindow();
   const port = chrome.runtime.connect({ name: 'ward-touch' }), at = performance.now();
-  const over = () => { try { port.postMessage({ done: true }); } catch {} }; // the worker may have been suspended meanwhile, and the port with it
-  const onKey = (e) => e.key === 'Escape' && over(); // Esc closes the popup: the user's doing
+  const over = () => { try { port.postMessage({ done: true }); } catch {} }; // a suspended worker
+  const onKey = (e) => e.key === 'Escape' && over(); // Esc: the user's doing
   document.addEventListener('keydown', onKey, true);
   port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId, page: unlockFor?.page } });
   let moved = false; // no prompt to be seen (the browser hid it): the user can move it to a window
@@ -2375,11 +2374,10 @@ async function touchView(kind) {
       say(`unlocked ${await touchKeys(say)} vault(s)`);
       await session.remove('unlockTab');
       if (await backToPage()) return;
-      try {
-        const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-        if (Number.isInteger(w?.id)) await chrome.runtime.sendMessage({ wardReopenPopup: w.id });
-      } catch {}
-      window.close();
+      const w = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+      if (Number.isInteger(w?.id) && (await chrome.runtime.sendMessage({ wardReopenPopup: w.id }).catch(() => null))?.opened) return window.close();
+      location.hash = 'touch=password'; // open now: the list
+      location.reload();
     } catch (e) {
       // Closing the system sheet (or letting it time out) rejects with NotAllowedError too: a choice, not a fault.
       const cancelled = e?.name === 'NotAllowedError';
@@ -2543,12 +2541,15 @@ function saveView() {
   const close = closeSave;
   const valid = () => sv && sv.expires === expires && Number.isFinite(expires) && expires > Date.now();
   saveTimer = setTimeout(() => sv?.expires === expires && close(), Math.max(0, expires - Date.now()));
-  const target = kind === 'add' && unlocked().length > 1 && h('select', { title: 'Vault' }, unlocked().map((a) => h('option', { value: a.id }, a.label)));
+  // sv.vault: the one open when the login was typed. Not open any more: name the one it goes into.
+  const to = unlocked().find((a) => a.id === sv.vault) || unlocked()[0];
+  const target = kind === 'add' && (unlocked().length > 1 || (sv.vault && sv.vault !== to.id))
+    && h('select', { title: 'Vault' }, unlocked().map((a) => h('option', { value: a.id, selected: a.id === to.id }, a.label)));
   const save = h('button', {
     className: 'primary',
     onclick: () => run(save, err, async () => {
       if (saveCancelled || !valid()) return close();
-      const a = acct(sv.a || (target ? target.value : unlocked()[0].id));
+      const a = acct(sv.a || (target ? target.value : to.id));
       if (!a || !keys[a.id]) return close();
       const item = kind === 'update' ? await loadItem(sv) : null;
       if (!valid()) return close();

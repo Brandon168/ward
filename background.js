@@ -639,8 +639,8 @@ async function openSave(key, sender) {
   }
 }
 
-// Save on the bar itself (savebar.js, after a genuine click): only a new login, and only with one vault, open, so there
-// is nothing to choose: the one that was open when the login was typed (offer.vault). Everything else goes through Review. The page's side hears that it was saved, nothing more.
+// Save on the bar itself (savebar.js, after a genuine click): only a new login, only into the one vault there is, open
+// since the login was typed (offer.vault). The rest goes through Review. The page hears that it was saved, nothing more.
 const onlyVault = (v) => (v.accounts.length === 1 && v.open === 1 ? v.accounts[0] : null);
 async function saveNow(key, sender) {
   const v = await vault(), a = onlyVault(v), claim = a && await claimOffer(key, sender, (o) => o.kind === 'add' && o.vault === a.id);
@@ -783,7 +783,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     : requestId(m?.wardCondEnd) && senderOrigin ? heldFor(sender, m.wardCondEnd).then((r) => r && session.remove(`cpk:${sender.tab.id}`)).then(() => null)
     : m?.wardUnlock === true && sender.tab && http(sender.url) ? openUnlock(sender)
     : m?.wardReturn && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) ? returnToPage(m.wardReturn)
-    : Number.isInteger(m?.wardReopenPopup) && sender.id === chrome.runtime.id && !sender.tab ? reopenPopup(m.wardReopenPopup)
+    : Number.isInteger(m?.wardReopenPopup) && sender.id === chrome.runtime.id && String(sender.url).startsWith(chrome.runtime.getURL('')) ? reopenPopup(m.wardReopenPopup, sender.tab?.windowId)
     : typeof m?.bwliteFillKey === 'string' && m.bwliteFillKey.length < 200 && sender.tab && http(sender.url) ? fillFromMenu(m.bwliteFillKey, sender, m.site)
     : m?.wardFormMenu === true && sender.tab ? formMenu(sender)
     : typeof m?.wardFormFill === 'string' && m.wardFormFill.length < 200 && sender.tab ? fillFormFromMenu(m.wardFormFill, sender)
@@ -891,12 +891,18 @@ chrome.runtime.onConnect?.addListener((port) => {
     await wardWindow({ url: 'popup.html#touch=unlock', type: 'popup', width: 420, height: 330, focused: true }, ask.tab?.windowId);
   });
 });
-async function reopenPopup(windowId) {
-  setTimeout(async () => {
-    try { await chrome.windows.update(windowId, { focused: true }); } catch {}
-    await chrome.action.openPopup({ windowId }).catch(() => {});
-  }, 80);
-  return null;
+// The toolbar popup, for Ward's window `from`: that one closes once it is there, else gets the focus back and stays.
+async function reopenPopup(windowId, from) {
+  const focus = (id) => chrome.windows.update(id, { focused: true });
+  try {
+    await focus(windowId);
+    await new Promise((r) => setTimeout(r, 80)); // the popup needs its window in front
+    await chrome.action.openPopup({ windowId });
+    return { opened: true };
+  } catch {
+    if (from) await focus(from).catch(() => {});
+    return null;
+  }
 }
 
 // Ward: its windows open at the top right of the browser window, under the toolbar icon, not at the screen's corner.
