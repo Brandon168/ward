@@ -40,8 +40,8 @@ const prfFirst = (cred) => {
   return r?.results?.first ? new Uint8Array(r.results.first) : null;
 };
 
-async function assertion(rpId, credId, salt) {
-  const cred = await navigator.credentials.get({ publicKey: {
+async function assertion(rpId, credId, salt, signal) {
+  const cred = await navigator.credentials.get({ signal, publicKey: {
     challenge: crypto.getRandomValues(new Uint8Array(32)), ...(rpId && { rpId }), timeout: 60e3, userVerification: 'required',
     allowCredentials: [{ type: 'public-key', id: unb64(credId) }],
     extensions: { prf: { eval: { first: unb64(salt) } } },
@@ -84,12 +84,12 @@ export async function enroll(rpId, keys, log = () => {}) {
 
 // Returns [[accountId, userKey]] for the wrapped vaults (one verification for all of them).
 // passwordAt: when the master password was last typed (login or password unlock), kept outside the record so
-// re-enrolling can't reset it.
-export async function unlockKeys(record, log = () => {}, passwordAt = 0) {
+// re-enrolling can't reset it. signal: withdraws the prompt (the password was typed instead).
+export async function unlockKeys(record, log = () => {}, passwordAt = 0, signal = undefined) {
   if (passwordDue(passwordAt))
     throw Object.assign(new Error(`Enter your master password: it is needed every ${PASSWORD_EVERY_DAYS} days.`), { needPassword: true });
   log('verifying (Touch ID prompt)');
-  const key = await wrappingKey(await assertion(record.rpId, record.credId, record.salt), record.credId);
+  const key = await wrappingKey(await assertion(record.rpId, record.credId, record.salt, signal), record.credId);
   const out = [];
   for (const [id, w] of Object.entries(record.wrapped || {})) {
     try { out.push([id, await unwrap(key, id, w)]); } catch { log(`could not unwrap the key for vault ${id}`); }

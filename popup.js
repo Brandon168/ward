@@ -189,7 +189,7 @@ async function start() {
   let s;
   await markToolbar();
   [st, s, [tab]] = await Promise.all([
-    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'pinUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
+    local.get(['accounts', 'used', 'deviceId', 'neverLock', 'autoLock', 'touchUnlock', 'touchAskOnOpen', 'touchPopup', 'pinUnlock', 'passwordAt', 'offerLogins', 'offerForms', 'passkeyMenu', 'defaultMatch', 'neverSave',
       'menuLogins', 'menuForms', 'blockedSites', 'badgeCount', 'contextMenu', 'copyTotp', 'clearClipboard', 'pasteNext', 'cardApps', 'fillTotpNext', 'signInAfterFill', 'noSignInSites', 'generator', 'wardUpdated', 'server', 'email', 'kdf', 'protectedKey', 'tokens', 'persistKey']),
     session.get(null), chrome.tabs.query({ active: true, currentWindow: true })]);
   pinRec = s.pinUnlock?.v === 1 ? { ...s.pinUnlock, persist: false } : (st.pinUnlock?.v === 1 ? { ...st.pinUnlock, persist: true } : null);
@@ -633,6 +633,7 @@ async function updateNow(btn) {
 
 function unlockView(opts = {}) {
   if (mode === 'save') return closeSave();
+  touchAbort?.abort(); // this gate's button is a new one: never two prompts
   const todo = locked();
   const touchIds = Object.keys(st.touchUnlock?.wrapped || {});
   const touchOn = todo.some((a) => touchIds.includes(a.id));
@@ -642,6 +643,7 @@ function unlockView(opts = {}) {
   const pinOn = pinCovers && !pinDue;
   const usePassword = !pinOn || !!opts.password;
   const entered = async () => {
+    touchAbort?.abort();
     session.remove('unlockTab');
     const problems = await loadVaults();
     await loadEquiv();
@@ -703,22 +705,24 @@ function unlockView(opts = {}) {
     },
     oninput: () => pinInput.removeAttribute('aria-invalid'),
   }, field('PIN', pinInput), pinErr, pinBtn);
-  // The toolbar popup closes under the system prompt, so it hands over to a touch window; Ward's own windows ask right
-  // here and carry on (the passkey, the list). A dismissed prompt reads "Cancelled"; the password/PIN form is under it.
+  // The prompt runs right here, then Ward carries on (the passkey, the page, the list); the toolbar popup moves it to a
+  // window only where the prompt closes the popup (touchHere). A dismissed prompt reads "Cancelled"; the form is under it.
   const terr = h('p', { className: 'err' });
   const touchBtn = touchOn && h('button', {
     className: 'primary block touch',
-    onclick: () => (toolbar ? openTouch('unlock').catch(() => {}) : run(touchBtn, terr, async () => {
+    onclick: () => run(touchBtn, terr, async () => {
       terr.className = 'err';
       try {
-        await touchKeys();
+        if (toolbar) { if (!await touchHere(terr)) return; } else await touchKeys();
       } catch (e) {
+        if (e?.name === 'AbortError') return; // withdrawn: the password or PIN opened Ward, or another view asks now
+        terr.className = 'err';
         if (e?.name !== 'NotAllowedError') throw e;
         terr.className = 'muted';
         throw new Error('Cancelled');
       }
       await entered();
-    }, 'Waiting for Touch ID…')),
+    }, 'Waiting for Touch ID…'),
   }, 'Unlock with Touch ID');
   render(updateBanner(true), gate('Ward is locked', 'Unlock to fill your logins.',
     todo.length > 1 && h('h2', {}, usePassword ? 'Locked vaults · one password for all' : 'Locked vaults'),
@@ -2159,7 +2163,7 @@ async function openWindow(hash, width, height, at) {
 }
 
 // --- Touch ID unlock (Ward, experimental) -------------------------------------------------------------------
-// WebAuthn runs in its own small window: the toolbar popup closes as soon as the system prompt takes focus.
+// Setting it up runs in its own small window, as does unlocking from a toolbar popup that closes under the system prompt.
 const openTouch = async (kind) => {
   if (kind === 'unlock' && Number.isInteger(tab?.id) && pageUrl) {
     await session.set({ unlockTab: { id: tab.id, url: pageUrl, windowId: tab.windowId, at: Date.now() } });
@@ -2175,11 +2179,64 @@ async function keyFits(a, key) {
   try { await bw.decrypt(probe, key); return true; } catch { return false; }
 }
 
+// Touch ID in the toolbar popup itself. Some browsers close the popup when the system prompt takes the focus (Chromium
+// fixed that: crbug.com/378966968; Vivaldi draws its own popups), and then nothing here is left to notice: background.js
+// holds a port, sees it drop with a prompt pending, asks again in a window and remembers it in `touchPopup` ({ v: this
+// browser version, works }). Once a prompt has come and gone with the popup still there, a popup that closes was closed
+// by the user. Resolves false when a window took over.
+const browserVersion = async () => (await navigator.userAgentData?.getHighEntropyValues(['fullVersionList']).catch(() => null))
+  ?.fullVersionList?.map((b) => `${b.brand} ${b.version}`).sort().join() || navigator.userAgent;
+async function touchHere(line) {
+  const v = await browserVersion(), known = st.touchPopup?.v === v ? st.touchPopup.works : undefined;
+  const remember = (works) => known !== works && local.set({ touchPopup: (st.touchPopup = { v, works }) });
+  const inWindow = () => openTouch('unlock').then(() => false);
+  if (known === false) return inWindow();
+  const port = chrome.runtime.connect({ name: 'ward-touch' }), at = performance.now();
+  const over = () => port.postMessage({ done: true });
+  const onKey = (e) => e.key === 'Escape' && over(); // Esc closes the popup: the user's doing
+  document.addEventListener('keydown', onKey, true);
+  port.postMessage({ v, works: known === true, tab: pageUrl && { id: tab.id, url: pageUrl, windowId: tab.windowId } });
+  let moved = false; // no prompt to be seen (the browser hid it): the user can move it to a window
+  const hint = known || setTimeout(() => {
+    line.className = 'muted';
+    line.replaceChildren('No Touch ID prompt? ', h('button', { type: 'button', className: 'link', onclick: () => ((moved = true), touchAbort?.abort()) }, 'Ask in a window'));
+  }, 4000);
+  try {
+    await touchKeys();
+    remember(true);
+    return true;
+  } catch (e) {
+    if (moved) return remember(false), inWindow();
+    const ms = performance.now() - at, denied = e?.name === 'NotAllowedError', unfocused = denied && /focus/i.test(e.message);
+    // nobody dismisses a prompt that fast: it never showed (Vivaldi opens the popup without focus, VB-130354)
+    if (unfocused || (denied && ms < 300)) {
+      if (ms > 1000) remember(false); // the fingerprint was read, then refused
+      over();
+      return inWindow();
+    }
+    if (denied && ms > 1000 && ms < 55e3) remember(true); // dismissed, not timed out (60 s): the popup outlived it
+    throw e;
+  } finally {
+    clearTimeout(hint);
+    document.removeEventListener('keydown', onKey, true);
+    over();
+    port.disconnect();
+  }
+}
+
+// One prompt at a time across every Ward window; a page that closes lets go by itself.
+let touchAbort = null;
+const oneTouch = (fn) => (navigator.locks?.request ? navigator.locks.request('ward-touch', { signal: AbortSignal.timeout(1000) }, fn)
+  .catch((e) => { throw e?.name === 'TimeoutError' ? new Error('Touch ID is already waiting in another Ward window.') : e; }) : fn());
+
 // One Touch ID prompt opens every locked vault it covers; returns how many.
 async function touchKeys(say = () => {}) {
   if (!st.touchUnlock) throw new Error('Touch ID is not set up');
   let opened = 0;
-  for (const [id, key] of await touch.unlockKeys(st.touchUnlock, say, (await local.get('passwordAt')).passwordAt)) {
+  touchAbort?.abort();
+  const mine = touchAbort = new AbortController(), { passwordAt } = await local.get('passwordAt');
+  const got = await oneTouch(() => touch.unlockKeys(st.touchUnlock, say, passwordAt, mine.signal)).finally(() => touchAbort === mine && (touchAbort = null));
+  for (const [id, key] of got) {
     const a = acct(id);
     if (!a || keys[id]) continue;
     if (!(await keyFits(a, key))) { say(`the key for ${a.label} no longer fits (master key rotated?)`); continue; }

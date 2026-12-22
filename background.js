@@ -827,6 +827,31 @@ async function openUnlock(sender) {
   }
   return null;
 }
+// Touch ID in the toolbar popup (popup.js touchHere): the port drops with its prompt pending when the popup closed under
+// it. Then the prompt moves to a window, and `touchPopup` sends this browser version straight there from now on. Not when
+// the user closed the popup: a prompt already came and went in this browser (works), Esc (the popup says it is done), a
+// press on the page behind it, or a prompt that had been up for a while (the system takes the focus within a moment).
+const pressed = (tabId, func) => (Number.isInteger(tabId) ? chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func })
+  .then((r) => r.some((x) => x.result === true), () => false) : Promise.resolve(false));
+chrome.runtime.onConnect?.addListener((port) => {
+  if (port.name !== 'ward-touch' || port.sender?.id !== chrome.runtime.id || port.sender.tab) return; // the toolbar popup only
+  let ask = null;
+  port.onMessage.addListener((m) => {
+    ask = m?.done ? null : { ...m, at: Date.now() };
+    if (ask && !ask.works) pressed(ask.tab?.id, () => {
+      globalThis.wardPressed = false;
+      addEventListener('pointerdown', (e) => { if (e.isTrusted) globalThis.wardPressed = true; }, { capture: true, once: true });
+    });
+  });
+  port.onDisconnect.addListener(async () => {
+    if (!ask || ask.works || Date.now() - ask.at > 5e3) return;
+    await new Promise((r) => setTimeout(r, 150)); // the press that closed the popup reaches the page about now
+    if (await pressed(ask.tab?.id, () => globalThis.wardPressed)) return;
+    await local.set({ touchPopup: { v: String(ask.v), works: false } });
+    if (ask.tab) await session.set({ unlockTab: { ...ask.tab, at: Date.now() } });
+    await wardWindow({ url: 'popup.html#touch=unlock', type: 'popup', width: 420, height: 330, focused: true }, ask.tab?.windowId);
+  });
+});
 async function reopenPopup(windowId) {
   setTimeout(async () => {
     try { await chrome.windows.update(windowId, { focused: true }); } catch {}
