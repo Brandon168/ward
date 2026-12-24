@@ -102,7 +102,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // pageScriptsBytes 35,500 -> 39,500, first-party 417,000 -> 421,000 (2026-12-24): the menu on fields it missed (0.25.2):
 // username fields known by their label or placeholder, mislabelled and shown passwords, scrolls that don't move the field,
 // and the hint where the page places the cursor (inpage.js, menu.js; ~3.4 KB). It runs on focus and scroll, not page load.
-const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 421_000 };
+// first-party 421,000 -> 423,500 (2026-12-24): right-click > Fill username here / Fill password here (0.25.3; autofill.js and
+// background.js, ~2.2 KB); pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 423_500 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
