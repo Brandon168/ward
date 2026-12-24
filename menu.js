@@ -2,7 +2,7 @@
 // builds on) only while Settings > Autofill shows the menu, never on blocked sites.
 if (globalThis.wardPage && !globalThis.wardMenu) {
   globalThis.wardMenu = true;
-  const { ask, loginFields, THEME, filling, deepActive, deepClosest, realTarget, hostHints, fadeOut } = globalThis.wardPage;
+  const { ask, loginFields, THEME, filling, deepInputs, deepActive, deepClosest, realTarget, hostHints, fadeOut } = globalThis.wardPage;
   // --- menu under a login field: logins for this frame's site. A closed shadow root on a plain div (never a custom tag
   // the page could define) hides the usernames; only a real click fills.
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
@@ -22,7 +22,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   const styleHides = (cs) => cs.opacity !== '1' || cs.visibility !== 'visible' || cs.filter !== 'none' || cs.clipPath !== 'none'
     || cs.mixBlendMode !== 'normal' || (cs.mask && cs.mask !== 'none') || cs.transform !== 'none';
   // 'ok' fills, 'wait' ignores the click (too early, or visibility not confirmed yet), 'no' closes the menu.
-  let menuRect = '';
+  let menuRect = '', fieldRect = '';
   const rectOf = (el) => { const r = el.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}`; };
   // x, y: the click, or the middle of the row Enter picks; nothing of the page's may sit there
   const genuine = (e, x = e.clientX, y = e.clientY) => {
@@ -73,13 +73,14 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     if (verdict === 'wait') return;
     if (verdict !== 'ok') return closeMenu();
     closeMenu();
-    if (message) return ask(message);
+    if (message) return typeof message === 'function' ? message() : ask(message);
     const c = await ask({ bwliteFillKey: fillKey, site: menuSite });
     if (c) bwliteFill(c.username, c.password, c.code, c.site, c.submit === true);
   });
   function showMenu(field, logins) {
     const r = field.getBoundingClientRect();
     menuFor = field;
+    fieldRect = rectOf(field);
     menu = document.createElement('div');
     menu.dataset.wardMenu = '';
     menu.style.cssText = `all: initial; position: fixed; z-index: 2147483647; left: ${r.left}px; top: ${r.bottom + 4}px;`;
@@ -96,11 +97,12 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       b, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       b { font-weight: 600; } small { color: var(--muted); font-size: 11.5px; }
       .link { margin-top: 4px; padding: 7px 8px 3px; border-top: 1px solid var(--line); border-radius: 0; color: var(--muted); font-size: 12px; }
-      .link.on { color: var(--fg); }`));
+      .link.on { color: var(--fg); } .hint { margin: 0; padding: 7px 8px; border: 0; border-radius: 8px; }`));
     const box = root.appendChild(el('div'));
     box.className = 'box';
     box.addEventListener('pointermove', (e) => e.isTrusted && menuRows.includes(e.target.closest?.('button')) && highlight(menuRows.indexOf(e.target.closest('button'))));
-    box.appendChild(el('div', 'Ward')).className = 'head';
+    const hint = logins.find((x) => x.hint);
+    if (!hint) box.appendChild(el('div', 'Ward')).className = 'head';
     const row = (avatar, colour, name, sub) => {
       const b = box.appendChild(document.createElement('button'));
       const av = el('span', avatar);
@@ -132,7 +134,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       const card = l.form === 'card';
       pick(iconRow(card ? ICON.card : ICON.person, card ? '#374151' : '#0891b2', l.name, [l.detail, l.vault].filter(Boolean).join(' · ')), { wardFormFill: l.k });
     }
-    for (const l of logins.filter((x) => !x.device && !x.locked && !x.form)) {
+    for (const l of logins.filter((x) => !x.device && !x.locked && !x.form && !x.hint)) {
       const sub = [l.pk && 'Passkey', l.username || '(no username)', l.vault].filter(Boolean).join(' · ');
       // a passkey row answers the page's passkey autofill request (background.js signs); the others fill
       pick(row((l.name || '?').trim()[0]?.toUpperCase() || '?', hue(l.name), l.name || '(no name)', sub), l.pk ? { wardPasskey: l.k } : null, l.k);
@@ -143,7 +145,14 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       b.title = 'Hand this sign-in to the browser: a phone, security key or the computer\'s own passkeys';
       pick(b, { wardPasskey: 'device' });
     }
-    highlight(0);
+    // The page put the cursor here itself: one row that names no login and fills nothing. A real press on it counts as one
+    // on the field, so the list still opens only after the user's own press.
+    if (hint) {
+      const b = box.appendChild(el('button', hint.hint));
+      b.className = 'link hint';
+      pick(b, () => { pressedOn = field; pressedPath = null; pressedAt = performance.now(); maybeShow(field); });
+    }
+    highlight(hint ? -1 : 0); // no highlight: Enter stays the page's
     document.documentElement.append(menu);
     menuShownAt = performance.now();
     menuRect = rectOf(menu);
@@ -161,15 +170,32 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   const formish = (f) => location.protocol === 'https:' && (window === top || innerHeight > 150) && (f instanceof HTMLInputElement ? /^(text|email|tel|number)$/.test(f.type) : f instanceof HTMLTextAreaElement)
     && FIELDISH.test(`${f.autocomplete} ${f.name} ${f.id} ${f.placeholder} ${f.getAttribute('aria-label') || ''} ${hostHints(f)} ${
       [...(f.labels || [])].map((l) => l.textContent).join(' ')} ${(f.parentElement?.textContent || '').slice(0, 80)}`);
+  // A lone "new password" field on a page that says it is for signing in: mislabelled by the site, so it gets the menu.
+  const newPw = (f) => f.autocomplete === 'new-password' && !(/log.?[io]n|sign.?in/i.test(location.pathname)
+    && deepInputs(deepClosest(f, 'form') || document).filter((i) => i.type === 'password').length === 1);
+  // The page focused a login field by itself (autofocus): once it stops moving, the hint, once per field.
+  const hinted = new WeakSet();
+  async function maybeHint(f) {
+    if (hinted.has(f) || !(f instanceof HTMLInputElement)) return;
+    for (let was, n = 0; was !== (was = rectOf(f)) && n++ < 20;) await new Promise((r) => setTimeout(r, 150));
+    const idle = () => deepActive() === f && !f.value && !menu && !filling() && document.hasFocus();
+    if (!idle() || hinted.has(f)) return;
+    const site = deepClosest(f, '[data-ward-site]')?.dataset.wardSite, { user, pw } = loginFields(false, deepClosest(f, '[data-ward-site]'));
+    if ((f !== user && f !== pw) || newPw(f)) return;
+    const rows = await ask({ bwliteMenu: true, site });
+    if (!rows?.length || rows.some((r) => r.signin) || !idle()) return;
+    hinted.add(f);
+    showMenu(f, [{ hint: rows[0].locked ? 'Ward is locked' : 'Fill with Ward' }]);
+  }
   async function maybeShow(f, unlocked) {
     if (filling() || f === menuFor) return;
     closeMenu();
     if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement)) return;
-    if (!unlocked && !userFocused(f)) return;
+    if (!unlocked && !userFocused(f)) return maybeHint(f);
     const card = deepClosest(f, '[data-ward-site]'), site = menuSite = card?.dataset.wardSite;
     const { user, pw } = loginFields(false, card);
     let rows;
-    if ((f === user || f === pw) && f.autocomplete !== 'new-password') rows = await ask({ bwliteMenu: true, site, ...(globalThis.wardHeld && { pk: true }) });
+    if ((f === user || f === pw) && !newPw(f)) rows = await ask({ bwliteMenu: true, site, ...(globalThis.wardHeld && { pk: true }) });
     if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
     if (rows?.length && (!unlocked || !rows.every((r) => r.locked)) && deepActive() === f && !menu) showMenu(f, rows);
   }
@@ -191,6 +217,17 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   if (active instanceof HTMLInputElement) maybeShow(active);
   document.addEventListener('focusout', (e) => { const t = realTarget(e); if (t === menuFor) closeMenu(); if (t === lockedFor && document.hasFocus()) lockedFor = null, reopenAt = 0; }, true); // not when another window takes it
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
-  addEventListener('scroll', closeMenu, true);
+  // Only a scroll that moves the field: carousels and other scrollers leave the menu alone. A page that scrolls the field
+  // into place as it is pressed gets the menu again where it lands (maybeShow asks for that press again).
+  addEventListener('scroll', () => {
+    if (!menu || rectOf(menuFor) === fieldRect) return;
+    const f = menuFor, fresh = performance.now() - pressedAt < 1000;
+    closeMenu();
+    if (fresh) reshow(f);
+  }, true);
+  async function reshow(f) {
+    for (let was; was !== (was = rectOf(f)) && performance.now() - pressedAt < 1400;) await new Promise((r) => setTimeout(r, 100));
+    if (deepActive() === f && !menu) maybeShow(f);
+  }
   addEventListener('resize', closeMenu);
 }

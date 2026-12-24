@@ -2725,7 +2725,8 @@ assert.match(menuSource, /menuGuard\.observe\(menu, \{ attributes: true \}\)/, '
 assert.match(inpageSource, /typed\.get\(i\) === i\.value/, 'only typed passwords are offered for saving');
 assert.match(menuSource, /const genuine = \(e, x = e\.clientX, y = e\.clientY\) => \{\s*if \(!e\.isTrusted[^\n]*\n[\s\S]*?elementFromPoint/, 'genuine: trusted click on the menu itself');
 assert.match(menuSource, /trackVisibility: true/, 'genuine: IntersectionObserver v2 occlusion check');
-assert.match(menuSource, /!userFocused\(f\)\) return;/, 'the menu opens only after real user focus');
+assert.match(menuSource, /!userFocused\(f\)\) return maybeHint\(f\);/, 'the list opens only after real user focus; the page\'s own focus gets the hint at most');
+assert.match(menuSource, /showMenu\(f, \[\{ hint: [^\n]*\}\]\);/, 'the hint carries no login: no name, no username, no key to fill');
 assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActive\) return;/, 'save capture needs user activation');
 
 { // 0.23.5: menu.js closes on window blur and reopens with real logins on wardUnlocked + focus (preserving M1)
@@ -2751,7 +2752,7 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   const docEl = new El('html');
   let fadeCount = 0;
   const ctx = {
-    Node, HTMLInputElement: HTMLInput, HTMLTextAreaElement: class extends El {}, performance,
+    Node, HTMLInputElement: HTMLInput, HTMLTextAreaElement: class extends El {}, performance, setTimeout,
     MutationObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },
     IntersectionObserverEntry: { prototype: {} },
@@ -2789,6 +2790,10 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   assert.equal(answer, undefined, 'no answer from a page whose menu showed no locked row');
   await wait();
   assert.equal(docEl.children.length, 0, 'wardUnlocked never opens menu on a field that was not user-focused');
+  for (let n = 0; !docEl.children.length && n < 100; n++) await wait(); // the field held still: the hint
+  assert.equal(docEl.children.length, 1, 'script focus gets the hint');
+  fire(docOn, 'keydown', { key: 'Escape' });
+  assert.equal(docEl.children.length, 0, 'Esc closes the hint');
 
   // 2. User clicks field while locked -> locked menu opens -> window blur closes it -> wardUnlocked + focus reopens with real logins
   menuReply = [{ k: 'locked', locked: true }];

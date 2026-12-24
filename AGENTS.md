@@ -25,6 +25,7 @@ MAILPIT=http://localhost:8025 node test.mjs --integration   # adds email two-ste
 node scripts/e2e-twostep.mjs  # security key two-step through the real popup in Chromium; run after touching that flow
 node scripts/e2e-passkey.mjs  # passkey autofill through the real popup and in-page menu; run after touching page.js, bridge.js, the menu or passkeys in background.js
 node scripts/e2e-keyboard.mjs  # the in-page menu from the keyboard (arrows, Enter, Esc, typing) on the preview page; run after touching menu.js or inpage.js
+node scripts/e2e-fields.mjs    # which login fields get the in-page menu, and the hint where the page places the cursor; run after touching menu.js or loginFields in inpage.js
 node scripts/e2e-otp.mjs      # the one-time code on the next page: otp.js's field rules in real pages; run after touching otp.js
 node scripts/e2e-signin.mjs   # sign in after filling: bwliteFill's submit rules in real pages; run after touching inpage.js's fill
 xvfb-run -a node scripts/e2e-qr.mjs       # Scan for one-time codes: a real tab capture and jsQR decode, and qrspot.js on images/SVG/canvas (no Vaultwarden needed); run after touching qr.js or qrspot.js

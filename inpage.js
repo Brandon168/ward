@@ -41,6 +41,12 @@ if (!globalThis.bwliteFill) {
     const h = i.getRootNode?.()?.host;
     return h ? `${h.getAttribute?.('autocomplete') || ''} ${h.getAttribute?.('name') || ''} ${h.id || ''} ${h.getAttribute?.('label-text') || ''} ${h.getAttribute?.('aria-label') || ''}` : '';
   };
+  // A field's own words: what it is called, for sites whose names say nothing ("Email or Mobile Number" on name="f1").
+  const words = (i) => `${i.placeholder || ''} ${i.getAttribute?.('aria-label') || ''} ${[...(i.labels || [])].map((l) => l.textContent).join(' ')}`;
+  const USER = /user|email|log.?[io]n|sign.?in|webauthn|identifier|(member|customer|account).?id/i;
+  const USER_WORDS = /user.?(name|id)|e-?mail|log.?in|sign.?in|(member|customer|account|online).?(id|name)/i;
+  const isUser = (i) => i.type === 'email' || USER.test(`${i.autocomplete} ${i.name} ${i.id} ${hostHints(i)}`) || USER_WORDS.test(words(i));
+  const isPw = (i) => i.type === 'password' || i.autocomplete === 'current-password'; // also while "show password" makes it text
   // Only the focused field's form, so a search box elsewhere on the page is never taken for the username.
   // loose: with no password field, fall back to the only text field (the username step of a two-step login).
   // user is an input or undefined, never false: `false?.value` is undefined, and .trim() on it threw on every click.
@@ -51,9 +57,10 @@ if (!globalThis.bwliteFill) {
       return { all, user: by('username'), pw: by('current-password'), otp: by('one-time-code') };
     }
     const root = deepClosest(deepActive(), 'form') || document;
-    const all = deepInputs(root).filter(visible), pw = all.find((i) => i.type === 'password');
+    const all = deepInputs(root).filter(visible), pw = all.find(isPw);
     const texts = (pw ? all.slice(0, all.indexOf(pw)) : all).filter((i) => ['text', 'email', 'tel'].includes(i.type));
-    const user = pw ? texts.at(-1) : texts.find((i) => i.type === 'email' || /user|email|login|webauthn/i.test(i.autocomplete + i.name + i.id + hostHints(i))) || (loose && texts.length === 1 ? texts[0] : undefined);
+    // with a password: the text field before it, or the one in its form that says it is the username (a captcha or last name between)
+    const user = pw ? (root !== document && texts.findLast(isUser)) || texts.at(-1) : texts.find(isUser) || (loose && texts.length === 1 ? texts[0] : undefined);
     return { all, user, pw };
   };
 

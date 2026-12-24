@@ -153,6 +153,8 @@ copies drift ("design tokens in step").
   While a vault is locked and nothing can be filled, the menu has one row instead: a grey lock avatar, "Ward is
   locked", "Unlock to fill your logins" ("… your cards" / "… your addresses" under those fields; "Sign in to Ward"
   with no vault), which opens Ward.
+  Where the page places the cursor in a login field by itself, the menu is only a hint (`.link.hint`, no "Ward" head):
+  "Fill with Ward", or "Ward is locked". It names no login and has no highlight; a genuine click on it opens the list.
 - The passkey pill (`pill.js`) is Ward's first answer when a site asks for a passkey (a modal sign-in, e.g. after its
   "Use passkey" button) and an open vault holds one for it. A bar centred at the top of the page, 12px down: the mark
   (the shield on an accent circle), the passkey's login (name over username, the vault after it with several), one

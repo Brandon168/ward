@@ -26,7 +26,8 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
 1. **Log in**: server `https://vault.example.com`. An `http://` address must be refused.
 2. **Speed**: open the popup on a site with a saved login. Note how long until the list shows, compared with Bitwarden.
 3. **Fill**: popup Fill; Cmd+Shift+L; click into the username field and pick from the menu under it.
-   - The menu should NOT appear when the page focuses the field by itself (no click/Tab from you).
+   - When the page focuses the field by itself (no click/Tab from you), the list should NOT appear, only one row, "Fill
+     with Ward" (0.25.2); click it and the list opens. Esc closes it, and it doesn't come back on that field.
    - It should look like the popup: rounded, system font, letter avatars, item name over the username; light/dark
      follows the system (Settings > Appearance applies to the popup only).
    - **Keyboard (0.18.0)**: Tab into the username field: the first row is highlighted. ↓/↑ move it, Enter fills it

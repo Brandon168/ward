@@ -91,7 +91,8 @@ for (const [file, name, view, hash] of VIEWS) {
 // wardHeld), so the menu lists the site's passkey first and ends with "Use device or security key".
 // preview/ward-inpage-locked.html: the same page while Ward is locked: one "Ward is locked" row that opens Ward.
 // preview/ward-inpage-review.html: the bar for what needs a look first (a changed password): Review save.
-const inpagePage = (passkey, locked, review) => `<!doctype html>
+// preview/ward-inpage-hint.html: the page places the cursor in the username itself: "Fill with Ward", which opens the menu.
+const inpagePage = (passkey, locked, review, auto) => `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -130,7 +131,8 @@ const inpagePage = (passkey, locked, review) => `<!doctype html>
 </head>
 <body>
 <form onsubmit="return false"><label>Username<input name="username" autocomplete="username${passkey ? ' webauthn' : ''}"></label>
-<label>Password<input type="password" name="password"></label><button>Sign in</button></form>
+<label>Password<input type="password" name="password"></label><button>Sign in</button></form>${auto ? `
+<script>document.querySelector('[name=username]').focus()</script>` : ''}
 </body>
 </html>
 `;
@@ -139,6 +141,7 @@ writeFileSync(join(root, 'preview', 'ward-inpage.html'), page);
 writeFileSync(join(root, 'preview', 'ward-inpage-passkey.html'), inpagePage(true));
 writeFileSync(join(root, 'preview', 'ward-inpage-locked.html'), inpagePage(false, true));
 writeFileSync(join(root, 'preview', 'ward-inpage-review.html'), inpagePage(false, false, true));
+writeFileSync(join(root, 'preview', 'ward-inpage-hint.html'), inpagePage(false, false, false, true));
 
 // preview/ward-inpage-address.html: a checkout page like Skipify's paylink (floating labels, a state select, card
 // fields) running the real inpage.js and menu.js. Click a billing field for identities, a card field for cards; a pick fills the
