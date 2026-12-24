@@ -86,7 +86,8 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   kept in memory-only session storage if the toolbar popup closes while you flip back to the page (0.17.0).
 - Custom fields (text, hidden such as API keys, checkbox, linked) on logins, cards, identities and notes: shown in
   the details, added, edited and removed in the edit form.
-- Right-click a field on a page: Ward > a login for this site > Fill / Copy username / password / one-time code; on
+- Right-click a field on a page: Ward > a login for this site > Fill, Fill username here / Fill password here
+  (into the very field you clicked, 0.25.3), Copy username / password / one-time code; on
   https pages also your identities (Fill / Copy name, address, email, phone) and, on a checkout, your cards (Fill /
   Copy number, security code, expiry, name on card).
 - Two-step pages: after Ward fills a login with a TOTP, the site's code page (same tab and site, within 2 minutes) gets

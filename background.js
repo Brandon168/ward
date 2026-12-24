@@ -3,7 +3,7 @@
 // vaults the popup has opened (session storage); writing stays in the extension-owned save confirmation and passkey
 // windows, except a new login saved from the page's save bar (saveNow).
 import * as bw from './bw.js';
-import { fillTab, fillFormTab, formFrameAllowed, PAYMENT_PATTERNS, armOtp, watchOtp, OTP_NEXT_MS } from './autofill.js';
+import { fillTab, fillHere, fillFormTab, formFrameAllowed, PAYMENT_PATTERNS, armOtp, watchOtp, OTP_NEXT_MS } from './autofill.js';
 import { withStateLock, lockEverything, shouldAutoLock, autoLockMinutes } from './coord.js';
 import { syncOpenVault, liveHub, freshTokens, SYNC_EVERY_MIN } from './sync.js';
 import { securityKeyPrompt } from './twostep.js';
@@ -406,6 +406,8 @@ async function buildMenu() {
     const k = `${i.a}:${i.id}`, parentId = `ward|item|${k}`;
     chrome.contextMenus.create({ id: parentId, parentId: 'ward', title: `${i.name}${i.username ? ` — ${i.username}` : ''}`.slice(0, 80), contexts });
     chrome.contextMenus.create({ id: `ward|fill|${k}`, parentId, title: 'Fill', contexts });
+    if (i.username) chrome.contextMenus.create({ id: `ward|userhere|${k}`, parentId, title: 'Fill username here', contexts });
+    if (i.password) chrome.contextMenus.create({ id: `ward|passhere|${k}`, parentId, title: 'Fill password here', contexts });
     if (i.username) chrome.contextMenus.create({ id: `ward|user|${k}`, parentId, title: 'Copy username', contexts });
     if (i.password && i.viewPassword !== false) chrome.contextMenus.create({ id: `ward|pass|${k}`, parentId, title: 'Copy password', contexts });
     if (i.totp) chrome.contextMenus.create({ id: `ward|code|${k}`, parentId, title: 'Copy one-time code', contexts });
@@ -458,6 +460,12 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
       await markUsed(item, version);
       if (code) scheduleClipboardClear();
     }
+    return;
+  }
+  if (what === 'userhere' || what === 'passhere') {
+    const pass = what === 'passhere', text = pass ? item.password : item.username;
+    if (text && await fillHere(tab.id, info.frameId, item, v.equiv.get(item.a), text, async () => version === stateVersion, pass && item.viewPassword === false)
+      .catch(() => false) && version === stateVersion) await markUsed(item, version);
     return;
   }
   if (what === 'user' && item.username) armPaste(k, tab.url).catch(() => {});

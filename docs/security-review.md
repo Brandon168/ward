@@ -107,7 +107,9 @@ virtual authenticator).
 New permissions: `contextMenus` (the Ward menu on page fields), `offscreen` and `clipboardWrite` (the service worker
 copies from the menu and clears the clipboard through a short-lived offscreen document). The menu lists only this
 site's logins that don't require a master-password re-prompt, and every click re-checks that the login still matches
-the tab's page before filling or copying. Only Ward's own pages (no tab) can ask for a clipboard clear. The clear is
+the tab's page before filling or copying. Fill username here / Fill password here (0.25.3) write one value into the focused
+field of the clicked frame, only while that frame's own URL matches the login; a password the user may not view goes only
+into a password field. Only Ward's own pages (no tab) can ask for a clipboard clear. The clear is
 unconditional after 30 s (Ward has no clipboard-read permission), so it is a setting.
 
 ## Fewer windows (0.25.0)

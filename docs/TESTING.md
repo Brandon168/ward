@@ -105,7 +105,8 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     nothing is filled. Hover any row for its icons. Copy a password, wait 30 s, paste: empty. The code button is a pie with no
     digits; it empties as the code runs out and turns red for the last 5 s. In a long vault, scrolling to the end of
     the list (or arrowing past the last row) draws the next rows; typing in the search stays instant.
-14. **Right-click** a username or password field: Ward → your login → Fill / Copy …. On an address form, Ward also
+14. **Right-click** a username or password field: Ward → your login → Fill / Fill username here / Fill password here (that
+    field only, no sign-in) / Copy …. On an address form, Ward also
     lists your identities (Fill / Copy name, address, email, phone); after clicking a card field (or inside Stripe's
     card box) your cards too. A site with nothing to fill says "No logins for this site".
 15. **Settings → Account → Log out** removes the vault (asks "Sure?" first). **Appearance** follows the system unless set.

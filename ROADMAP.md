@@ -140,6 +140,8 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Right-click > Ward > a login > Fill username here / Fill password here (0.25.3): one value into the field you clicked,
+  for pages where Ward can't tell the fields; it never signs in.
 - The menu on fields it missed (0.25.2): a username field known only by its label or placeholder ("Email or mobile
   number", "User ID"), a password field labelled "new password" on a sign-in page or shown as text, a field between the
   username and the password; a scroll elsewhere on the page no longer closes the menu. Where the page places the cursor

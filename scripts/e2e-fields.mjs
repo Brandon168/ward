@@ -78,6 +78,21 @@ for (const [path, base] of [['/search'], ['/auto', other]]) cases.push([`${path}
   async (pg) => { await sleep(1200); assert.equal(await pg.eval(menu), false); }, { base }]);
 cases.push(['/auto, locked: the hint says so', '/auto', async (pg) => { await pg.waitFor(menu, 4000); assert.deepEqual(await labels(pg), ['Ward is locked']); }, { locked: true }]);
 
+// Right-click > Fill username here / Fill password here (fillHere, as background.js calls it: a native menu can't be
+// opened headless) after a real right-click on a field Ward doesn't take for a login field.
+const here = (name, path, sel, item, value, masked, want, base) => cases.push([`right-click: ${name}`, path, async (pg, vault) => {
+  const p = await pg.eval(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x + 9, y: r.y + 9 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, ...p, button: 'right', clickCount: 1 });
+  const done = await vault.eval(`(async () => { const { fillHere } = await import('./autofill.js'); const tab = (await chrome.tabs.query({})).find((t) => t.url?.includes('${path}'));
+    return fillHere(tab.id, 0, ${JSON.stringify(item)}, null, '${value}', async () => true, ${masked}); })()`);
+  assert.deepEqual([done, await pg.eval(`[...document.querySelectorAll('input')].map((i) => i.value).join('|')`)], want);
+}, { base }]);
+const mine = { uris: [`${at}/`] };
+here('a username into an unknown field only', '/between', '#c', mine, 'ann', false, [true, '|ann|']);
+here('a password into the password field only', '/plain', '#p', mine, 'pw-ann', false, [true, '|pw-ann']);
+here('a hidden password stays out of a text field', '/plain', '#u', mine, 'pw-ann', true, [false, '|']);
+here('nothing on another site', '/plain', '#p', mine, 'pw-ann', false, [false, '|'], other);
+
 // Focus needs the front tab, so cases share the work over a few browsers, one tab at a time in each.
 let failed = 0;
 const total = cases.length;
@@ -93,7 +108,7 @@ await Promise.all(Array.from({ length: +process.env.BROWSERS || 3 }, async () =>
       await vault.eval(locked ? `chrome.storage.session.remove(['a1:key', 'a1:list'])`
         : `chrome.storage.session.set({ 'a1:key': btoa('x'.repeat(64)), 'a1:list': ${JSON.stringify(list)} })`);
       const pg = await b.newPage(base + path);
-      try { await sleep(250); await run(pg); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '-', e.message.replace(/\s+/g, ' ').slice(0, 160)); }
+      try { await sleep(250); await run(pg, vault); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '-', e.message.replace(/\s+/g, ' ').slice(0, 160)); }
       await pg.close();
     }
   } finally { await b.close(); }

@@ -963,6 +963,7 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   assert.ok(titles.includes('Menu site — mia'), 'the menu lists this site\'s logins');
   assert.ok(!titles.some((t) => /Guarded|Elsewhere/.test(t)), 're-prompt logins and other sites are not in the menu');
   assert.ok(menuItems.every((m) => m.contexts?.includes('editable')), 'the menu appears on page fields');
+  assert.ok(['userhere', 'passhere'].every((w) => menuItems.some((m) => m.id === `ward|${w}|m:l1` && m.parentId === 'ward|item|m:l1')), 'Fill username here, Fill password here');
   { // 0.19.0: Scan QR code for one-time code: a hand-off naming the login, the tab and its window, then Ward's #qr= window
     assert.ok(menuItems.some((m) => m.id === 'ward|qr|m:l1' && m.parentId === 'ward|item|m:l1' && m.title === 'Scan QR code for one-time code…'));
     // review: a read-only login (ro, kept by the list) is in the menu without Scan
@@ -1030,6 +1031,19 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
   await click('ward|pass|m:l1', 'https://evil.example/');
   await click('ward|pass|m:l2');
   assert.equal(offscreenMessages.length, n + 1, 'a stale menu on another site, or a re-prompt login, copies nothing');
+  { // Fill username here / Fill password here: into the clicked frame, once its own URL matches the login
+    const realExec = chrome.scripting.executeScript, execs = [];
+    let frame = 'https://menu.example/embed';
+    chrome.scripting.executeScript = async (o) => (execs.push(o), o.files ? [] : o.args ? [{ result: true }] : [{ result: frame, documentId: 'd7' }]);
+    const here = async (id, url = 'https://menu.example/login') => { execs.length = 0; await Promise.all(menuClicks.map((fn) => fn({ menuItemId: id, frameId: 7 }, { id: 21, url }))); return execs.filter((o) => o.args).map((o) => [o.target, o.args[1]]); };
+    assert.deepEqual(await here('ward|userhere|m:l1'), [[{ tabId: 21, documentIds: ['d7'] }, 'mia']]);
+    assert.deepEqual(execs[0].target, { tabId: 21, frameIds: [7] }, 'only the clicked frame');
+    assert.deepEqual(await here('ward|passhere|m:l1'), [[{ tabId: 21, documentIds: ['d7'] }, 'pw-m']]);
+    assert.deepEqual([await here('ward|passhere|m:l2'), await here('ward|passhere|m:l1', 'https://evil.example/')], [[], []], 'never a re-prompt login, or on another site');
+    frame = 'https://ads.example/';
+    assert.deepEqual(await here('ward|passhere|m:l1'), [], 'never into another site\'s frame');
+    chrome.scripting.executeScript = realExec;
+  }
   await localStore.set({ clearClipboard: false });
   await click('ward|pass|m:l1');
   assert.equal(alarmsCreated.length, a, 'clearing off: no alarm');

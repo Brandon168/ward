@@ -33,6 +33,30 @@ export async function fillTab(tabId, item, equiv, code = null, guard = async () 
   return ok;
 }
 
+// Right-click > Fill username here / Fill password here: one value into the field that was clicked (a right-click focuses
+// it), whatever loginFields makes of the page. Only that frame, and only while its own URL matches the login. masked: a
+// password its owner may not see goes only into a password field.
+export async function fillHere(tabId, frameId, item, equiv, value, guard, masked = false) {
+  if (!await guard()) return false;
+  const target = { tabId, frameIds: [frameId || 0] };
+  await chrome.scripting.executeScript({ target, files: ['inpage.js'] });
+  const [f] = await chrome.scripting.executeScript({ target, func: () => location.href });
+  if (!/^https?:/.test(f?.result) || !matches(item, f.result, equiv) || !await guard()) return false;
+  const [r] = await chrome.scripting.executeScript({
+    target: f.documentId ? { tabId, documentIds: [f.documentId] } : target, args: [f.result, value, masked],
+    func: (expected, v, m) => {
+      const i = wardPage.deepActive();
+      if (location.href !== expected || !(i instanceof HTMLInputElement) || i.disabled || i.readOnly
+        || !(m ? /^password$/ : /^(text|email|tel|password|search|url|number)$/).test(i.type)) return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v);
+      i.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      i.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    },
+  });
+  return r?.result === true;
+}
+
 // Ward: the one-time code on the site's two-step page. A fill of a login with a TOTP leaves a record for its tab
 // (session otpNext:<tabId>, two minutes); otp.js watches the login's own frames for the code field, here at once (a
 // page that swaps its form) and again from background.js after each page load in that tab. background.js hands the
