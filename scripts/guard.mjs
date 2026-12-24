@@ -99,7 +99,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // one click (savebar.js, injected only to offer a save; background.js). pageScriptsBytes is unchanged.
 // first-party 413,000 -> 417,000 (2026-12-22): extension-internal peek bridge (0.25.1): wardPeekStatus, wardPeekMatches
 // and wardPeekFill in background.js (~3.5 KB), gated strictly to Ward's own extension origin. pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 35_500, firstPartyJsBytes: 417_000 };
+// pageScriptsBytes 35,500 -> 39,500, first-party 417,000 -> 421,000 (2026-12-24): the menu on fields it missed (0.25.2):
+// username fields known by their label or placeholder, mislabelled and shown passwords, scrolls that don't move the field,
+// and the hint where the page places the cursor (inpage.js, menu.js; ~3.4 KB). It runs on focus and scroll, not page load.
+const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 421_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
