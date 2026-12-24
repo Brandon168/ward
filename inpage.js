@@ -47,6 +47,10 @@ if (!globalThis.bwliteFill) {
   const USER_WORDS = /user.?(name|id)|e-?mail|log.?in|sign.?in|(member|customer|account|online).?(id|name)/i;
   const isUser = (i) => i.type === 'email' || USER.test(`${i.autocomplete} ${i.name} ${i.id} ${hostHints(i)}`) || USER_WORDS.test(words(i));
   const isPw = (i) => i.type === 'password' || i.autocomplete === 'current-password'; // also while "show password" makes it text
+  // A one-time code box is no login field, masked or not: one digit wide, or called a code. Some sites put one-time-code
+  // on a real username or password to stop managers, so its own words win.
+  const isCode = (i, w = words(i), n = `${i.name} ${i.id} ${w}`) => i.maxLength === 1 || i.getBoundingClientRect().width < 64
+    || (!USER_WORDS.test(w) && (/one.?time|otp|2fa|mfa|(verif\w*|enter|access).?code/i.test(n) || (i.autocomplete === 'one-time-code' && !/pass.?w/i.test(n))));
   // Only the focused field's form, so a search box elsewhere on the page is never taken for the username.
   // loose: with no password field, fall back to the only text field (the username step of a two-step login).
   // user is an input or undefined, never false: `false?.value` is undefined, and .trim() on it threw on every click.
@@ -57,7 +61,7 @@ if (!globalThis.bwliteFill) {
       return { all, user: by('username'), pw: by('current-password'), otp: by('one-time-code') };
     }
     const root = deepClosest(deepActive(), 'form') || document;
-    const all = deepInputs(root).filter(visible), pw = all.find(isPw);
+    const all = deepInputs(root).filter((i) => visible(i) && !isCode(i)), pw = all.find(isPw);
     const texts = (pw ? all.slice(0, all.indexOf(pw)) : all).filter((i) => ['text', 'email', 'tel'].includes(i.type));
     // with a password: the text field before it, or the one in its form that says it is the username (a captcha or last name between)
     const user = pw ? (root !== document && texts.findLast(isUser)) || texts.at(-1) : texts.find(isUser) || (loose && texts.length === 1 ? texts[0] : undefined);

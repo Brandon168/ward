@@ -28,6 +28,7 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
 3. **Fill**: popup Fill; Cmd+Shift+L; click into the username field and pick from the menu under it.
    - When the page focuses the field by itself (no click/Tab from you), the list should NOT appear, only one row, "Fill
      with Ward" (0.25.2); click it and the list opens. Esc closes it, and it doesn't come back on that field.
+   - On a page asking for a one-time code, the code boxes get no logins and no "Fill with Ward" row (0.25.4).
    - It should look like the popup: rounded, system font, letter avatars, item name over the username; light/dark
      follows the system (Settings > Appearance applies to the popup only).
    - **Keyboard (0.18.0)**: Tab into the username field: the first row is highlighted. ↓/↑ move it, Enter fills it

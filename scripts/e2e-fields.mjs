@@ -3,7 +3,7 @@
 // vault (no Vaultwarden needed). Small sign-in pages, each a way real sites differ: vague names with a telling label or
 // placeholder, a mislabelled password, a field between username and password, scrollers, a cursor the page places itself.
 // Checks too that a page's own focus shows only the hint (no login named, nothing filled, Enter left to the page), that a
-// real press on it opens the list, and that sign-up, search and other sites' fields stay quiet.
+// real press on it opens the list, and that sign-up, search, one-time code and other sites' fields stay quiet.
 // Run after touching menu.js or loginFields in inpage.js: node scripts/e2e-fields.mjs
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -29,6 +29,13 @@ const PAGES = {
     <script>setTimeout(() => u.focus(), 200)</script>`,
   '/signup': '<form><input id=u name=username><input id=p type=password autocomplete=new-password><button>Join</button></form>',
   '/login/change': '<form><input id=p type=password autocomplete=new-password><input type=password autocomplete=new-password></form>',
+  // one-time code pages: masked or plain one-digit boxes, boxes with no maxlength, one wide box; and a real password marked as a code
+  '/code/masked': `<form><label for=u>Enter code</label>${'<input type=password maxlength=1 style="width:50px">'.repeat(6).replace('<input', '<input id=u')}</form>`,
+  '/code/login': `<form>${'<input name=loginOtp maxlength=1 style="width:50px">'.repeat(6).replace('<input', '<input id=u')}</form>`,
+  '/code/narrow': `<form>${'<input type=password name=login style="width:50px">'.repeat(6).replace('<input', '<input id=u')}</form>`,
+  '/code/wide': '<form><label for=u>One-time password</label><input id=u type=password name=login></form>',
+  '/code/auto': '<form><input id=u type=password maxlength=1 style="width:50px" autofocus></form>',
+  '/code/not': '<form><input id=u name=username autocomplete=one-time-code><input id=p type=password name=password autocomplete=one-time-code></form>',
   '/search': '<form><input id=u name=q autofocus></form>',
 };
 const server = createServer((q, r) => r.writeHead(200, { 'content-type': 'text/html' })
@@ -45,8 +52,8 @@ const pressed = (path, sel, want, base) => cases.push([`${path} ${sel}: ${want ?
   assert.deepEqual(await labels(pg), want ? LIST : []);
 }, { base }]);
 for (const [path, ...sels] of [['/plain', '#u', '#p'], ['/label', '#u'], ['/placeholder', '#u'], ['/identifier', '#u'], ['/between', '#u', '#p'],
-  ['/login/new-password', '#u', '#p'], ['/shown', '#u', '#p'], ['/carousel', '#u', '#p'], ['/scrolls', '#u']]) for (const s of sels) pressed(path, s, true);
-for (const [path, s, base] of [['/between', '#c'], ['/signup', '#p'], ['/login/change', '#p'], ['/search', '#u'], ['/plain', '#u', other]]) pressed(path, s, false, base);
+  ['/login/new-password', '#u', '#p'], ['/shown', '#u', '#p'], ['/carousel', '#u', '#p'], ['/scrolls', '#u'], ['/code/not', '#p']]) for (const s of sels) pressed(path, s, true);
+for (const [path, s, base] of [['/between', '#c'], ['/signup', '#p'], ['/login/change', '#p'], ['/search', '#u'], ['/code/masked', '#u'], ['/code/login', '#u'], ['/code/narrow', '#u'], ['/code/wide', '#u'], ['/plain', '#u', other]]) pressed(path, s, false, base);
 cases.push(['/auto: the hint only; Enter is the page\'s; a press opens the list, a pick fills', '/auto', async (pg) => {
   await pg.waitFor(menu, 4000);
   await sleep(700);
@@ -74,7 +81,7 @@ cases.push(['/auto: a script press on the hint does nothing', '/auto', async (pg
   await sleep(500);
   assert.deepEqual(await labels(pg), HINT);
 }]);
-for (const [path, base] of [['/search'], ['/auto', other]]) cases.push([`${path}: the page's focus stays quiet${base ? ' (another site)' : ''}`, path,
+for (const [path, base] of [['/search'], ['/code/auto'], ['/auto', other]]) cases.push([`${path}: the page's focus stays quiet${base ? ' (another site)' : ''}`, path,
   async (pg) => { await sleep(1200); assert.equal(await pg.eval(menu), false); }, { base }]);
 cases.push(['/auto, locked: the hint says so', '/auto', async (pg) => { await pg.waitFor(menu, 4000); assert.deepEqual(await labels(pg), ['Ward is locked']); }, { locked: true }]);
 
