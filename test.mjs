@@ -2716,6 +2716,22 @@ const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await r
   assert.equal(ctx.wardFillForm('identity', { firstName: 'Ann', postalCode: '78701' }), 2, 'wardFillForm fills shadow DOM address fields');
   assert.deepEqual([fnIn.value, zipIn.value], ['Ann', '78701']);
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.wardReadForm('identity', false))), { firstName: 'Ann', postalCode: '78701' }, 'wardReadForm reads shadow DOM fields');
+
+  // 0.25.5: a vague "name" is personal only when tagged, or beside a field that is surely about a person
+  const kindOf = (...fields) => {
+    const els = fields.map((f) => new HTMLInput({ ...f, attrs: f }));
+    doc.querySelectorAll = () => els; doc.activeElement = els[0];
+    return ctx.wardFieldKind();
+  };
+  const profile = { id: 'p1', 'aria-label': 'Profile name' };
+  assert.equal(kindOf(profile), null, 'a lone "Profile name" gets no identity menu');
+  assert.equal(kindOf(profile, { id: 'q', placeholder: 'Find a model' }), null);
+  assert.equal(kindOf({ name: 'name' }, { name: 'region' }), null, 'two vague fields do not vouch for each other');
+  assert.equal(kindOf({ name: 'name' }, { name: 'email' }), 'identity', 'a contact form still gets it');
+  assert.equal(kindOf({ name: 'state' }, { name: 'zip' }), 'identity');
+  assert.equal(kindOf({ name: 'x', autocomplete: 'name' }), 'identity', 'the site says it is your name');
+  assert.equal(kindOf({ name: 'fullName' }), 'identity');
+  assert.equal(kindOf({ name: 'email' }), 'identity');
 }
 assert.equal(savebarSource.includes('popup.html#save='), false, 'the page bar cannot frame the extension popup');
 assert.equal(savebarSource.includes('attachShadow({ mode: \'closed\' })'), true, 'the save token stays in a closed extension bar');

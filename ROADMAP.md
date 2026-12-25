@@ -140,6 +140,8 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- No identity menu on vague fields (0.25.5): "Profile name", "Title", "Region" and the like get it only when the site tags the
+  field (`autocomplete`) or the same form also has an email, phone, first/last name, street, city or ZIP field.
 - No login menu, hint or fill on one-time code boxes (0.25.4): one-digit boxes, masked or not, and fields called a code; they
   are left out of saved logins too. A real username or password marked `one-time-code` still gets the menu.
 - Right-click > Ward > a login > Fill username here / Fill password here (0.25.3): one value into the field you clicked,

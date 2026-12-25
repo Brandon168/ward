@@ -253,8 +253,14 @@
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || SKIP.test(el.type || '') || !usable(el)) return null;
     const h = hints(el);
     if (classify(h, 'card')) return 'card';
-    return el.type !== 'password' && classify(h, 'identity') ? 'identity' : null;
+    return el.type !== 'password' && personal(el, h) ? 'identity' : null;
   };
+  // "Name", "Title", "Region" also label profiles, files and servers: words like these count as about you only when the
+  // site tags the field, or beside a field that is (email, phone, first/last name, street, city, ZIP).
+  const SURE = /^(email|tel|given-name|family-name|street-address|address-line1|address-level2|postal-code)$/;
+  const sure = (h) => { const k = classify(h, 'identity'); return SURE.test(k) || (k && (classify({ ac: h.ac }, 'identity') || /(full|your).?name/i.test(h.text))); };
+  const personal = (el, h) => classify(h, 'identity') && (sure(h) || deepFields(deepClosest(el, 'form') || document)
+    .some((f) => f !== el && f.type !== 'password' && !SKIP.test(f.type || '') && usable(f) && sure(hints(f))));
 
   // want: 'card' | 'identity'; d: the card or identity fields. Returns how many fields were filled.
   globalThis.wardFillForm = (want, d) => {

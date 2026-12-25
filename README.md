@@ -172,6 +172,7 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   frames (Stripe, Braintree, Adyen, PayPal, Square, Shopify and others); identities the site's own frames only.
   Ward's menu also opens under card and address fields (click a "First name", "Address", "Zip code" or "Card
   number" field): it lists your identities or cards, most recently used first, and a click fills the whole form.
+  A vague field such as "Profile name" gets it only when the form also asks for an email, phone, address or the like.
   The form filler (`formfill.js`) is injected only when you press Fill or click such a field, never on every page.
 - Saving cards and addresses: after you submit a checkout or address form, Ward offers to save a card or address
   you typed that isn't in the vault yet (review window with checkboxes; the security code only if you tick it).

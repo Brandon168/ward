@@ -172,6 +172,7 @@ After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions
     03/29"); pick one: number, expiry and security code fill. The login menu on sign-in pages is unchanged. A
     re-prompt identity or card is not listed (use the popup). Locked: "Ward is locked · Unlock to fill your
     addresses". Repeat in dark mode.
+    A lone "Profile name" or "Title" box gets no menu; "Name" beside "Email" still does (0.25.5).
 
 24. **Settings → Autofill (0.11.0)**: all five switches are on (Autofill: menu on sign-in fields, on card and address
     fields, number on the toolbar icon, right-click menu; Copying: one-time code on fill). Turn off "Show Ward's menu on
