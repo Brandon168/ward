@@ -714,9 +714,9 @@ const validDescriptor = (d) => d && typeof d === 'object' && typeof d.id === 'st
   && (d.transports === undefined || Array.isArray(d.transports) && d.transports.every((t) => typeof t === 'string'));
 const supportedPasskeyOptions = (kind, o) => {
   // Every passkey here is a user-verified platform discoverable key, so timeout, userVerification and residentKey
-  // are always satisfiable and unknown extensions are ignored, as WebAuthn allows. Only a request that insists on a
-  // security key or enterprise attestation goes to the browser.
-  if (o.authenticatorSelection?.authenticatorAttachment === 'cross-platform' || o.attestation === 'enterprise') return false;
+  // are always satisfiable and unknown extensions are ignored, as WebAuthn allows. Requests for a security key,
+  // enterprise attestation or WebAuthn PRF go straight to the browser.
+  if (o.authenticatorSelection?.authenticatorAttachment === 'cross-platform' || o.attestation === 'enterprise' || o.extensions?.prf) return false;
   return kind === 'get' || kind === 'create';
 };
 const validPasskeyOptions = (kind, o) => {

@@ -140,6 +140,9 @@
   goes to the save bar ("Ward found a two-step setup code to save."). Review save opens the login's edit form (`#qr=`)
   with the link in the TOTP field, for the login its label names, else one without a code, else the site's first;
   nothing is saved until Save. A code the login already holds is not offered. No new permission; per-page cost ~490 bytes.
+- Pass WebAuthn PRF requests straight to the browser and skip `data-ward-ignore` fields (0.25.6): `navigator.credentials`
+  calls requesting the `prf` extension go directly to the platform authenticator without Ward intercepting them, and
+  inputs marked `data-ward-ignore` get no in-page menu, hint or save offer.
 - No identity menu on vague fields (0.25.5): "Profile name", "Title", "Region" and the like get it only when the site tags the
   field (`autocomplete`) or the same form also has an email, phone, first/last name, street, city or ZIP field.
 - No login menu, hint or fill on one-time code boxes (0.25.4): one-digit boxes, masked or not, and fields called a code; they

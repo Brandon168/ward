@@ -773,6 +773,15 @@ const securityKey = await sendRuntime({ bwliteReq: 'rp-key', kind: 'create', opt
   authenticatorSelection: { authenticatorAttachment: 'cross-platform' },
 } }, { origin: 'https://login.github.io', tab: { id: 1 }, url: 'https://login.github.io/' });
 assert.equal(securityKey.fallback, true, 'a request for a security key goes to the browser');
+const prfCreate = await sendRuntime({ bwliteReq: 'rp-prf-c', kind: 'create', options: {
+  challenge: 'c', rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [{ alg: -7 }],
+  extensions: { prf: { eval: { first: 'AA' } } },
+} }, { origin: 'https://login.github.io', tab: { id: 1 }, url: 'https://login.github.io/' });
+assert.equal(prfCreate.fallback, true, 'a create request with WebAuthn PRF goes to the browser');
+const prfGet = await sendRuntime({ bwliteReq: 'rp-prf-g', kind: 'get', options: {
+  challenge: 'c', extensions: { prf: { eval: { first: 'AA' } } },
+} }, { origin: 'https://login.github.io', tab: { id: 1 }, url: 'https://login.github.io/' });
+assert.equal(prfGet.fallback, true, 'a get request with WebAuthn PRF goes to the browser');
 await sendRuntime({ bwliteReq: 'rp-3', kind: 'create', options: {
   challenge: 'c', rp: { name: 'x' }, user: { id: 'u', name: 'u' }, pubKeyCredParams: [{ alg: -7 }],
 } }, { origin: 'https://localhost', tab: { id: 3 }, url: 'https://localhost/' });
@@ -2581,6 +2590,27 @@ console.log('design tokens in step ok');
   timers.at(-1)();
   assert.equal(await p, 'native', 'no answer from Ward: the browser takes it');
   assert.equal(posted.at(-1).wardCondEnd, silent, 'and Ward drops it');
+
+  // WebAuthn PRF requests bypass Ward synchronously so the platform authenticator (Touch ID / Face ID) answers directly.
+  const postedBeforePrf = posted.length;
+  const nativeCreate = [];
+  ctx.navigator.credentials.create = async () => 'wrong';
+  const ctxPrf = {
+    btoa, atob, crypto, clearTimeout, setTimeout, DOMException, AbortController,
+    PublicKeyCredential: class {}, AuthenticatorAssertionResponse: class {}, AuthenticatorAttestationResponse: class {},
+    navigator: { credentials: {
+      create: (o) => (nativeCreate.push(o), Promise.resolve('native-create')),
+      get: (o) => (native.push(o), Promise.resolve('native-get')),
+    } },
+    addEventListener: () => {}, removeEventListener: () => {},
+    postMessage: (m) => posted.push(m),
+  };
+  ctxPrf.window = ctxPrf;
+  vm.runInNewContext(await readFile('./page.js', 'utf8'), ctxPrf);
+  assert.equal(await ctxPrf.navigator.credentials.create({ publicKey: { challenge: new Uint8Array([1]), extensions: { prf: { eval: { first: new Uint8Array([2]) } } } } }), 'native-create');
+  assert.equal(await ctxPrf.navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]), extensions: { prf: { eval: { first: new Uint8Array([2]) } } } } }), 'native-get');
+  assert.equal(posted.length, postedBeforePrf, 'PRF requests never message Ward');
+  assert.equal(nativeCreate.length, 1);
   console.log('page passkey autofill checks ok');
 }
 const inpageSource = await readFile('./inpage.js', 'utf8'), menuSource = await readFile('./menu.js', 'utf8'), savebarSource = await readFile('./savebar.js', 'utf8');

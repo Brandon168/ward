@@ -70,7 +70,7 @@
     start();
   });
   const wrap = (kind) => async function (o) {
-    if (!o?.publicKey) return native[kind](o);
+    if (!o?.publicKey || o.publicKey.extensions?.prf) return native[kind](o);
     if (o.mediation === 'conditional') return kind === 'get' ? conditional(o) : native[kind](o);
     const r = await ask(kind, o.publicKey);
     if (r.fallback) return native[kind](o);

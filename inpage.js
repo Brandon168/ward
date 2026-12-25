@@ -61,7 +61,7 @@ if (!globalThis.bwliteFill) {
       return { all, user: by('username'), pw: by('current-password'), otp: by('one-time-code') };
     }
     const root = deepClosest(deepActive(), 'form') || document;
-    const all = deepInputs(root).filter((i) => visible(i) && !isCode(i)), pw = all.find(isPw);
+    const all = deepInputs(root).filter((i) => visible(i) && !isCode(i) && !(i.dataset && 'wardIgnore' in i.dataset)), pw = all.find(isPw);
     const texts = (pw ? all.slice(0, all.indexOf(pw)) : all).filter((i) => ['text', 'email', 'tel'].includes(i.type));
     // with a password: the text field before it, or the one in its form that says it is the username (a captcha or last name between)
     const user = pw ? (root !== document && texts.findLast(isUser)) || texts.at(-1) : texts.find(isUser) || (loose && texts.length === 1 ? texts[0] : undefined);
