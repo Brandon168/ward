@@ -35,7 +35,15 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let kdf = try JSONDecoder().decode(KDF.self,from:fixture.obj("kdf").json())
         refuses { _ = try kdf.derive(password,email:email,pinned:argon) }
         refuses { _ = try Server("https://fake@other.example") }
+        // Every request carries the Bitwarden client headers Vaultwarden 1.37.5
+        // requires (it answers 400 version_header_missing without them).
+        func client(_ req: URLRequest) throws {
+            try check(req.value(forHTTPHeaderField:"Device-Type") == "1"
+                      && req.value(forHTTPHeaderField:"Bitwarden-Client-Name") == "mobile"
+                      && req.value(forHTTPHeaderField:"Bitwarden-Client-Version") == "2026.12.0")
+        }
         let server = try Server("https://vault.example.org") { req in
+            try client(req)
             switch req.url?.path {
             case "/identity/accounts/prelogin": return (200, fixture.obj("kdf"))
             case "/identity/connect/token":
@@ -47,6 +55,51 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
             default: throw Failure.network
             }
         }
+        // Server address normalization: bare host, spaces, trailing slash and
+        // scheme case; only HTTPS is ever accepted.
+        try check(try Server("  EXAMPLE.org/ ").origin == "https://example.org")
+        try check(try Server("HTTPS://Vault.Example.org/").origin == "https://vault.example.org")
+        refuses { _ = try Server("http://vault.example.org") }
+        refuses { _ = try Server("https://vault.example.org/sub") }
+        refuses { _ = try Server("ftp://vault.example.org") }
+        // Wrong credentials stay distinct from a server code such as a missing
+        // client header, which is surfaced (sanitized: no email words).
+        let wrongServer = try Server("https://vault.example.org") { req in
+            switch req.url?.path {
+            case "/identity/accounts/prelogin": return (200, fixture.obj("kdf"))
+            case "/identity/connect/token": return (400, ["error":"invalid_grant","error_description":"Username or password is incorrect. Try again","ErrorModel":["Message":"Username or password is incorrect. Try again"]])
+            default: return (404, [:])
+            }
+        }
+        do {
+            _ = try await Login(server:wrongServer,email:email,password:password,previous:nil).finish()
+            fatalError("Wrong credentials accepted")
+        } catch Failure.rejected {}
+        let oldServer = try Server("https://vault.example.org") { req in
+            switch req.url?.path {
+            case "/identity/accounts/prelogin": return (200, fixture.obj("kdf"))
+            case "/identity/connect/token": return (400, ["error":"version_header_missing","error_description":"Client version header missing for user@example.org","ErrorModel":["Message":"Client version header missing"]])
+            default: return (404, [:])
+            }
+        }
+        do {
+            _ = try await Login(server:oldServer,email:email,password:password,previous:nil).finish()
+            fatalError("Server rejection without a reason")
+        } catch Failure.server(let code, let reason) {
+            try check(code == 400 && reason.contains("version_header_missing") && !reason.contains("user@example.org") && !reason.contains("example.org"))
+        }
+        // An offered two-step method Ward cannot finish (WebAuthn 7, Duo 2).
+        let keyOnly = try Server("https://vault.example.org") { req in
+            switch req.url?.path {
+            case "/identity/accounts/prelogin": return (200, fixture.obj("kdf"))
+            case "/identity/connect/token": return (400, ["error":"invalid_grant","error_description":"Two factor required.","TwoFactorProviders":[7],"TwoFactorProviders2":["7":NSNull()]])
+            default: return (404, [:])
+            }
+        }
+        do {
+            _ = try await Login(server:keyOnly,email:email,password:password,previous:nil).finish()
+            fatalError("Unsupported two-step offered")
+        } catch Failure.twoStepUnsupported {}
         let login = try await Login(server:server,email:email,password:password,previous:nil)
         let pending = try await login.finish()
         try check(pending == nil && login.providers == [0])
@@ -55,9 +108,11 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         // profile.privateKey) unwraps to PKCS#1 and decrypts "4." org keys.
         let org = fixture.obj("org")
         let pkcs8 = try Data(url64: org.str("pkcs8")), pkcs1 = try Data(url64: org.str("pkcs1"))
-        try check(pkcs8 != pkcs1 && VaultKey.pkcs1(pkcs8) == pkcs1 && VaultKey.pkcs1(pkcs1) == pkcs1)
+        try check(pkcs8 != pkcs1 && VaultKey.pkcs1(pkcs8) == pkcs1 && VaultKey.pkcs1(pkcs1) == nil)
         let orgs = try pair.1.organizations(org.obj("profile"))
         try check(orgs.count == 1)
+        // A key already in PKCS#1 still works through the fallback.
+        try check(try pair.1.organizations(org.obj("profilePkcs1")).count == 1)
         let orgKey = orgs[org.str("id")]!
         try check(try orgKey.text(org.obj("cipher").str("name")) == "Organization item")
         var orgState = pair.0

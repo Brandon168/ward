@@ -41,6 +41,7 @@ const orgEnc=s=>encrypt(s,orgKey);
 const org={pkcs8:b64(pkcs8),pkcs1:b64(pkcs1),
  id:orgId,key:orgWrapped,
  profile:{id:crypto.randomUUID(),key:wrapped,privateKey:await enc(pkcs8),organizations:[{id:orgId,key:orgWrapped}]},
+ profilePkcs1:{id:crypto.randomUUID(),key:wrapped,privateKey:await enc(pkcs1),organizations:[{id:orgId,key:orgWrapped}]},
  cipher:{type:1,id:crypto.randomUUID(),organizationId:orgId,name:await orgEnc('Organization item'),
   login:{username:await orgEnc('org-fixture'),password:await orgEnc('org-password'),uris:[{uri:await orgEnc('https://org.example.org')}]}}};
 writeFileSync('.build/input.json',JSON.stringify({matches,password,email,kdf,argon,auth:await passwordHash(mk,password),wrapped,org,

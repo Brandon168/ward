@@ -11,6 +11,13 @@ struct Server {
     let origin, api, identity: String
     typealias Transport = (URLRequest) async throws -> (Int, Object)
     let send: Transport
+    // Vaultwarden 1.37.5 rejects requests without the client headers
+    // (version_header_missing), so every call carries them.
+    private static let clientHeaders = ["Device-Type": "1", "Bitwarden-Client-Name": "mobile",
+                                        "Bitwarden-Client-Version": "2026.12.0"]
+    private static func stamp(_ req: inout URLRequest) {
+        for (name, value) in clientHeaders { req.setValue(value, forHTTPHeaderField: name) }
+    }
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -51,6 +58,7 @@ struct Server {
         guard let url = URL(string: path) else { throw Failure.invalid }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        Self.stamp(&req)
         if let email { req.setValue(Data(email.utf8).url64, forHTTPHeaderField: "Auth-Email") }
         if form {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -63,7 +71,7 @@ struct Server {
         return try await send(req)
     }
     func prelogin(_ email: String) async throws -> KDF {
-        var last = 0
+        var last = 0, reason = ""
         for base in [identity, api] {
             let (status, json) = try await post(base + "/accounts/prelogin", ["email":email])
             wardAuth.info("prelogin status \(status, privacy: .public)")
@@ -75,13 +83,16 @@ struct Server {
                 }
             }
             last = status
+            reason = safeReason(json)
+            if !reason.isEmpty { wardAuth.error("prelogin reason \(reason, privacy: .public)") }
         }
-        throw Failure.server(last)
+        throw Failure.server(last, reason)
     }
     func request(_ path: String, tokens: inout Data, method: String = "GET", body: Object? = nil) async throws -> Object {
         guard let url = URL(string: api + path) else { throw Failure.invalid }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        Self.stamp(&req)
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try body.json()
@@ -94,16 +105,18 @@ struct Server {
             if (200..<300).contains(status) { return obj }
             if status == 409 { throw Failure.conflict }
             guard status == 401, attempt == 0 else {
-                wardAuth.error("api status \(status, privacy: .public)")
+                let why = safeReason(obj)
+                wardAuth.error("api status \(status, privacy: .public) \(why, privacy: .public)")
                 if status == 401 { throw Failure.authentication }
-                throw Failure.server(status)
+                throw Failure.server(status, why)
             }
             let (code, fresh) = try await post(identity + "/connect/token",
                 ["grant_type":"refresh_token", "client_id":"mobile","refresh_token":try t.required("refresh_token")], form:true)
-            wardAuth.info("refresh status \(code, privacy: .public)")
+            let why = safeReason(fresh)
+            wardAuth.info("refresh status \(code, privacy: .public) \(why, privacy: .public)")
             guard code == 200 else {
                 if code == 400 || code == 401 { throw Failure.authentication }
-                throw Failure.server(code)
+                throw Failure.server(code, why)
             }
             tokens = try Self.tokenPair(fresh.merging(["refresh_token":try t.required("refresh_token")]) { value,_ in value })
         }
@@ -154,19 +167,20 @@ final class Login {
             let first = providers.isEmpty
             if !candidates.isEmpty { providers = [0,1,3].filter { candidates.contains($0) } }
             if said.contains("new device") || candidates.contains(-1) { providers = [-1] }
-            wardAuth.notice("token status \(status, privacy: .public), methods \(candidates.count, privacy: .public), supported \(providers.count, privacy: .public), code \(continuation != nil, privacy: .public)")
+            let why = safeReason(json)
+            wardAuth.notice("token status \(status, privacy: .public), methods \(candidates.count, privacy: .public), supported \(self.providers.count, privacy: .public), code \(continuation != nil, privacy: .public) \(why, privacy: .public)")
             if continuation != nil { throw Failure.twoStepCode }
             guard !providers.isEmpty else {
                 if !candidates.isEmpty { throw Failure.twoStepUnsupported }
-                if status == 400 || status == 401 { throw Failure.rejected }
-                throw Failure.server(status)
+                if (status == 400 || status == 401) && said.contains("invalid_grant") { throw Failure.rejected }
+                throw Failure.server(status, why)
             }
-            guard status == 400 else { throw Failure.server(status) }
+            guard status == 400 else { throw Failure.server(status, why) }
             if first && providers.contains(1) {
-                let (code,_) = try await server.post(server.api + "/two-factor/send-email-login", ["email":email,"masterPasswordHash":hash,"deviceIdentifier":device])
+                let (code, sent) = try await server.post(server.api + "/two-factor/send-email-login", ["email":email,"masterPasswordHash":hash,"deviceIdentifier":device])
                 wardAuth.notice("two-factor email status \(code, privacy: .public)")
                 if code != 200 { providers.removeAll { $0 == 1 } }
-                if providers.isEmpty { throw Failure.server(code) }
+                if providers.isEmpty { throw Failure.server(code, safeReason(sent)) }
             }
             challenge = UUID().uuidString
             return nil
@@ -174,7 +188,7 @@ final class Login {
         let wrapped = json["Key"] as? String ?? json.str("key")
         guard !wrapped.isEmpty else {
             wardAuth.error("token ok but no vault key")
-            throw Failure.server(status)
+            throw Failure.server(status, "no vault key in token response")
         }
         let key: VaultKey
         do { key = try VaultKey(master.decrypt(wrapped)) } catch {

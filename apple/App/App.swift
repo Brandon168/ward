@@ -79,7 +79,9 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .decrypt: return "Ward couldn't decrypt the vault. Check the master password and try again."
         case .authentication: return "Ward couldn't unlock. Check your master password, or sign in again."
         case .invalid: return "Check the server address, email and master password."
-        case .server(let code): return "The server answered with HTTP \(code). Check the address and try again."
+        case .server(let code, let reason):
+            return reason.isEmpty ? "The server answered with HTTP \(code). Check the address and try again."
+                                  : "The server answered with HTTP \(code): \(reason)"
         default: return failed
         }
     }
@@ -101,7 +103,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .invalid: return "invalid"
         case .unsupported: return "unsupported"
         case .changed: return "changed"
-        case .server(let code): return "http \(code)"
+        case .server(let code, _): return "http \(code)"
         default: return "unexpected"
         }
     }

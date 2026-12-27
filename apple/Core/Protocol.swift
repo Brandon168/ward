@@ -8,8 +8,31 @@ typealias Object = [String: Any]
 enum Failure: Error {
     case invalid, locked, changed, network, rejected, unsupported, conflict, authentication
     // Distinct login and storage failures so the UI can say what went wrong.
-    // Never carries a secret: only a kind or a public HTTP status.
-    case address, kdfUnsupported, twoStepUnsupported, twoStepCode, keychain, decrypt, server(Int)
+    // Never carries a secret: only a kind, a public HTTP status or a sanitized
+    // server error code/message (see safeReason).
+    case address, kdfUnsupported, twoStepUnsupported, twoStepCode, keychain, decrypt, server(Int, String)
+}
+
+// The server's own non-secret error code and message, cleaned for display and
+// logs: printable ASCII only, no @-bearing words (could be an email), no long
+// token-like runs, at most 120 characters.
+func safeReason(_ json: Object) -> String {
+    let parts = [json.str("error"), json.str("error_description"),
+                 json.obj("ErrorModel").str("Message"), json.obj("errorModel").str("message"),
+                 json.str("Message"), json.str("message")]
+    var words = [String]()
+    for part in parts where !part.isEmpty {
+        let cleaned = String(part.unicodeScalars.map { scalar -> Character in
+            (0x20...0x7e).contains(scalar.value) ? Character(scalar) : " "
+        })
+        for word in cleaned.split(separator: " ") {
+            let w = String(word)
+            if w.contains("@") || w.count > 40 { continue }
+            if !words.contains(w) { words.append(w) }
+        }
+    }
+    let text = words.joined(separator: " ")
+    return text.count > 120 ? String(text.prefix(120)) : text
 }
 
 // Non-secret diagnostics: stages, HTTP status codes, OSStatus values and error
