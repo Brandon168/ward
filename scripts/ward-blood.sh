@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../blood"
-v=${VEIN_HOME:-"$HOME/assistant/.cache/tmp/sev-vein-33990/vein"}
+v=${VEIN_HOME:?Set VEIN_HOME to a bootstrapped Vein v0.4.17 checkout}
 [[ $(git -C "$v" rev-parse HEAD) == be1d4ff55de9d6aabcc739f6ae0323cf46b4f228 ]] || { echo 'Expected Vein v0.4.17' >&2; exit 1; }
 export PATH="$v/.toolchain/web/bin:$v/.toolchain/blood-0.0.23:$PATH"
 export BLOOD_WASM_LD="$v/.toolchain/web/bin/wasm-ld"

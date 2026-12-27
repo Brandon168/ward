@@ -35,7 +35,7 @@ window.items = [{id:'a',name:'Alpine',username:'tester',uris:['https://example.c
 window.webkit = {messageHandlers:{ward:{postMessage({v,id,action,payload}) {
   calls.push(action);
   let result = {};
-  if (action === 'list') result = {locked:signedOut,signedOut,items:signedOut?[]:items,site:'https://bank.example.com',canFill:true};
+  if (action === 'list') result = {locked:signedOut,signedOut,items:signedOut?[]:items,site:'https://bank.example.com',canFill:true,fillOnly:!!window.picker};
   if (action === 'login') result = {challenge:'once',providers:[0,1]};
   if (action === 'twoStep' || action === 'unlock') signedOut = false;
   if (action === 'detail') result = {...items.find(i => i.id === payload.id),password:'sample',revision:'r1'};
@@ -72,8 +72,8 @@ async function apple(b) {
   await p.eval("document.querySelector('#search').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'})),0");
   await p.waitFor("document.querySelector('.dhead h1')?.textContent === 'Bank'",2000);
   assert.equal(await p.eval("document.body.innerText.includes('sample')"), false);
-  await click('Fill password');
-  assert.equal(await p.eval('mode'), 'password');
+  await click('Fill');
+  assert.equal(await p.eval('mode'), 'form');
   await click('Edit');
   await p.eval("document.querySelector('form input').value='Bank updated'");
   await click('Save');
@@ -85,6 +85,12 @@ async function apple(b) {
   await p.eval("window.delay=true; document.querySelector('.item').click()");
   await p.eval("wardReceive({v:1,id:'',result:{locked:true}});wardReceive(late)");
   assert.equal(await p.eval("!!document.querySelector('.gate') && !document.querySelector('.item')"),true);
+  await p.eval('window.delay=false; window.picker=true');
+  await click('Unlock with Face ID or Touch ID');
+  await p.waitFor("!!document.querySelector('.pane .kv')",2000);
+  assert.equal(await p.eval("document.body.innerText.includes('Edit')"), false);
+  await click('Fill password');
+  assert.equal(await p.eval('mode'), 'password');
   await p.close();
   console.log('Local host login, two-step, list, detail, fill, edit, fold and lock ok');
 }
@@ -127,6 +133,34 @@ async function desktop(path) {
       await apple(b);
     }
   } finally { await b.close(); }
+}
+if (process.argv.includes('--webkit')) {
+  const {webkit} = await import(process.argv[process.argv.indexOf('--webkit')+1]);
+  const b = await webkit.launch();
+  try {
+    const p = await b.newPage({viewport:{width:390,height:740},isMobile:true,hasTouch:true,colorScheme:'dark'});
+    p.setDefaultTimeout(4000);
+    p.on('pageerror',e => console.error(e.message));
+    p.on('console',m => { if (m.type()==='error') console.error(m.text()); });
+    await p.addInitScript(fixture.replace('signedOut = true','signedOut = false'));
+    await p.goto(pathToFileURL(resolve('dist/shared/index.html')).href);
+    await p.locator('#search').fill('bank');
+    await p.locator('.item').tap();
+    await p.locator('.dhead').waitFor();
+    await p.screenshot({animations:'disabled',path:'dist/webkit-detail.png'});
+    await p.getByText('Edit', {exact:true}).tap();
+    await p.getByLabel('Name',{exact:true}).fill('New name');
+    await p.getByText('Save',{exact:true}).tap();
+    await p.getByText('New name',{exact:true}).waitFor();
+    await p.emulateMedia({colorScheme:'light'});
+    await p.setViewportSize({width:700,height:580});
+    await p.locator('.pane .kv').first().waitFor();
+    await p.screenshot({animations:'disabled',path:'dist/webkit-wide.png'});
+    await p.getByTitle('Lock vault').tap();
+    await p.locator('.gate').waitFor();
+    console.log('WebKit file URL, touch search, editing, fold and lock ok');
+  } finally { await b.close(); }
+  process.exit(0);
 }
 if (process.argv.includes('--compare')) await desktop('.');
 await desktop('dist/chromium');

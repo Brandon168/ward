@@ -13,3 +13,4 @@
 .list button.item.sel { background: var(--raised); }
 .list button.item:focus-visible { outline-offset: -2px; }
 .kv .actions button.quiet { width: auto; padding-inline: 6px; }
+main > .inline + .card { margin-top: 12px; }

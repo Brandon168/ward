@@ -28,3 +28,12 @@ test "skip duplicate or ambiguous capture" {
     assert ward.find([1u8, 2u8, 3u8], [2u8, 3u8])
     assert !ward.find([1u8], [1u8, 2u8])
 }
+
+test "a picker never edits, field fills only for logins" {
+    assert ward.actions(1, true, true) == 13
+    assert ward.actions(1, false, true) == 0
+    assert ward.actions(2, true, true) == 0
+    assert ward.actions(3, true, true) == 1
+    assert ward.actions(4, true, false) == 3
+    assert ward.fields(2) == 0 && ward.fields(3) == 2 && ward.fields(4) == 4
+}
