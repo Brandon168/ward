@@ -1,7 +1,7 @@
 // Browser orchestration using the pinned Ward CDP client, login site and TLS front.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { KEYS, directMetrics } from './ward-parity-gate.mjs';
+import { KEYS, ROUNDS, combine, directMetrics } from './ward-parity-gate.mjs';
 import { directSearch, loadedWasm } from './ward-parity-search.mjs';
 import { vivaldiLaunch } from './ward-parity-vivaldi.mjs';
 import { observe } from './ward-parity-ui.mjs';
@@ -19,8 +19,10 @@ async function costs(b, prefix, before, session, values, pss = false) {
   values[prefix + '.scriptMs'] = 1000 * m.ScriptDuration;
   values[prefix + '.layoutMs'] = 1000 * (m.LayoutDuration + m.RecalcStyleDuration);
   values[prefix + '.taskMs'] = 1000 * m.TaskDuration;
-  values[prefix + '.heapBytes'] = m.JSHeapUsedSize;
   values[prefix + '.browserCpuMs'] = Math.round(cpu * 1e6) / 1000;
+  // Retained heap. Without this, the reading mostly tells whether a collection happened to run yet.
+  await session.send('HeapProfiler.collectGarbage');
+  values[prefix + '.heapBytes'] = (await counters(session)).JSHeapUsedSize;
   if (pss) values[prefix + '.browserPssKiB'] = after.reduce((sum, { id }) => {
     const kib = /^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${id}/smaps_rollup`, 'utf8'));
     assert(Number(kib?.[1]) > 0, 'missing process PSS');
@@ -125,7 +127,7 @@ async function motion(pg, path, state, values) {
   for (const [key, value] of Object.entries(result)) values[`${path}.${key}`] = value;
 }
 
-async function interact(q, fixture, state, values) {
+async function typing(q, state, values) {
   await q.send('Performance.enable');
   await q.clickSel('#search');
   for (const { query, path, back } of KEYS) {
@@ -136,12 +138,14 @@ async function interact(q, fixture, state, values) {
     const key = await q.eval('parity.key');
     const after = await counters(q);
     assert.equal(key?.query, query, path);
-    assert.equal(key.index, ++state.typed, path);
+    assert.equal(key.index, state.typed++ % KEYS.length + 1, path);
     state.inputPhaseMs[path] = key.phaseMs;
     values[path + '.visibleMs'] = key.visibleMs;
     values[path + '.workMs'] = 1000 * (work(after) - work(before));
   }
+}
 
+async function interact(q, fixture, state, values) {
   await q.eval('parity.arm(400)');
   await q.clickSel('[title="Settings"]');
   await motion(q, 'settings.open', state, values);
@@ -234,19 +238,33 @@ export async function measure(ward, front, build, fixture, { pss, vivaldi }) {
     state.extensionId = new URL(first.url).host;
     await login(b, popupUrl, fixture, VAULT, values);
     await sleep(1000);
-    const site = await b.newPage(null, { before: s => s.send('Performance.enable') });
-    const before = await processes(b);
-    await site.goto(PAGE);
-    await sleep(2000);
-    await costs(b, 'page', before, site, values, pss);
-    values['page.loadMs'] = await site.eval('performance.getEntriesByType("navigation")[0].loadEventEnd');
-    assert(await site.eval(`location.href === '${PAGE}' && !!document.querySelector('#u')`), 'login fixture did not load');
-    const q = await toolbar(b, await b.waitTarget(matches), popupUrl, fixture, sleep, state, values, pss);
-    state.version = await q.eval('chrome.runtime.getManifest().version');
-    state.items = fixture.items; // the visible total was verified by the popup binding
-    await interact(q, fixture, state, values);
+    // Each step several times in the same browser: one busy moment on the host then moves one reading, not the sample.
+    const rounds = [];
+    const round = async step => { const one = {}; await step(one); rounds.push(one); };
+    let site;
+    for (let n = 1; n <= ROUNDS; n++) await round(async one => {
+      await site?.close();
+      site = await b.newPage(null, { before: s => s.send('Performance.enable') });
+      const before = await processes(b);
+      await site.goto(PAGE);
+      await sleep(2000);
+      await costs(b, 'page', before, site, one, pss);
+      one['page.loadMs'] = await site.eval('performance.getEntriesByType("navigation")[0].loadEventEnd');
+      assert(await site.eval(`location.href === '${PAGE}' && !!document.querySelector('#u')`), 'login fixture did not load');
+    });
+    for (let n = 1; n <= ROUNDS; n++) await round(async one => {
+      const q = await toolbar(b, await b.waitTarget(matches), popupUrl, fixture, sleep, state, one, pss);
+      state.version = await q.eval('chrome.runtime.getManifest().version');
+      state.items = fixture.items; // the visible total was verified by the popup binding
+      await typing(q, state, one);
+      if (n === ROUNDS) return interact(q, fixture, state, one);
+      await q.close();
+      await sleep(200);
+    });
     await site.close();
-    for (const cold of [false, true]) await menu(b, matches, fixture, ward, state, values, cold);
+    for (const cold of [false, true]) for (let n = 1; n <= ROUNDS; n++) await round(one => menu(b, matches, fixture, ward, state, one, cold));
+    Object.assign(values, combine(rounds));
+    state.rounds = rounds;
     await pageBytes(b, PAGE, sleep, state, values);
     // CDP durations have microsecond resolution. Strip only floating-point subtraction noise.
     for (const key of Object.keys(values)) if (key.endsWith('Ms')) values[key] = Math.round(values[key] * 1000) / 1000;

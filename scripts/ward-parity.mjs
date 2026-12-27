@@ -8,14 +8,21 @@ import { availableParallelism, cpus, loadavg, platform, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { BASE, PACKAGE, SIZES, KEYS, extensionId, schedule, validate, judge } from './ward-parity-gate.mjs';
+import { BASE, PACKAGE, SIZES, KEYS, extensionId, schedule, sidesOf, validate, judge } from './ward-parity-gate.mjs';
 import { measure } from './ward-parity-probe.mjs';
 
 const root = dirname(import.meta.dirname);
 const sha = data => createHash('sha256').update(data).digest('hex');
 const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { cwd: root, maxBuffer: 16 << 20 });
 const within = (path, dir) => path === dir || path.startsWith(dir + sep);
-const usage = 'node scripts/ward-parity.mjs (--candidate DIR [--wasm FILE] | --control) --server http://127.0.0.1:PORT --out NEW_DIR [--pairs 10]';
+const usage = 'node scripts/ward-parity.mjs (--candidate DIR [--wasm FILE] | --control) --server http://127.0.0.1:PORT --out NEW_DIR [--pairs 18]';
+
+// Microseconds this process group has had something runnable but no CPU for it. Shows how disturbed a sample was.
+function waited() {
+  if (platform() !== 'linux') return null;
+  const group = /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))[1];
+  return Number(/^some .*total=(\d+)/m.exec(readFileSync(`/sys/fs/cgroup${group}/cpu.pressure`, 'utf8'))[1]);
+}
 
 function digest(dir) {
   const entries = [];
@@ -46,18 +53,22 @@ async function prepare(tmp, source) {
   const archive = git('archive', '--format=tar', BASE);
   execFileSync('tar', ['-xf', '-', '-C', ref], { input: archive });
   execFileSync('sh', ['pack.sh'], { cwd: ref });
-  const base = join(ref, 'dist/ward'), candidate = join(tmp, 'candidate');
-  const builds = { base: build(base) };
+  const base = join(ref, 'dist/ward'), control = join(tmp, 'control'), candidate = join(tmp, 'candidate');
+  cpSync(base, control, { recursive: true });
+  const builds = { base: build(base), control: build(control) };
   assert.equal(builds.base.version, '0.25.6');
   assert.equal(builds.base.sha256, PACKAGE, 'wrong 0.25.6 package');
-  const input = source || base;
-  const original = digest(input);
-  cpSync(input, candidate, { recursive: true });
-  builds.candidate = build(candidate);
-  assert.equal(builds.candidate.sha256, original, 'candidate changed during snapshot');
+  const dirs = { base, control };
+  if (source) {
+    const original = digest(source);
+    cpSync(source, candidate, { recursive: true });
+    builds.candidate = build(candidate);
+    assert.equal(builds.candidate.sha256, original, 'candidate changed during snapshot');
+    dirs.candidate = candidate;
+  }
   const load = name => import(pathToFileURL(join(ref, name)));
   const ward = { ...await load('scripts/cdp.mjs'), ...await load('scripts/testfront.mjs'), bw: await load('bw.js'), ref };
-  return { builds, dirs: { base, candidate }, ward };
+  return { builds, dirs, ward };
 }
 
 // Use precisely perf.mjs's fixture, with a new site username to prove that each observed render and fill is fresh.
@@ -93,20 +104,22 @@ async function seed({ ref, bw, PAGE }, server, items) {
 async function main() {
   const { values: args } = parseArgs({ options: {
     candidate: { type: 'string' }, control: { type: 'boolean' }, wasm: { type: 'string' }, out: { type: 'string' },
-    server: { type: 'string' }, pairs: { type: 'string', default: '10' }, help: { type: 'boolean' },
+    server: { type: 'string' }, pairs: { type: 'string', default: '18' }, help: { type: 'boolean' },
   } });
   if (args.help) { console.log(usage); return 0; }
   assert(args.out && Boolean(args.control) !== Boolean(args.candidate), usage);
   assert(args.wasm === undefined || (args.wasm && args.candidate), usage);
   const expectedWasm = args.wasm && sha(readFileSync(args.wasm));
   assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(args.server), 'specify a dedicated throwaway loopback Vaultwarden');
-  const pairs = Number(args.pairs), slots = schedule(pairs);
+  const pairs = Number(args.pairs), slots = schedule(pairs, sidesOf(args));
   const source = args.candidate && realpathSync(args.candidate);
   const out = join(realpathSync(dirname(resolve(args.out))), basename(resolve(args.out)));
   assert(!within(out, root) && !(source && within(out, source)), 'write new evidence outside the repo and build');
   mkdirSync(out, { mode: 0o700 });
   const save = (name, data) => writeFileSync(join(out, name + '.json'), JSON.stringify(data, null, 2) + '\n', { flag: 'wx' });
   const tmp = mkdtempSync(join(tmpdir(), 'ward-parity-'));
+  // Chromium asks the user's systemd for a scope of its own, away from the CPU weight this run was given.
+  process.env.DBUS_SESSION_BUS_ADDRESS = 'disabled:';
   let front;
   try {
     const cfg = await fetch(args.server + '/api/config', { redirect: 'error', signal: AbortSignal.timeout(5000) });
@@ -139,11 +152,14 @@ async function main() {
       const { side, items, pair } = slot;
       const name = `${items}-${pair}-${side}`;
       console.error('Measuring', name);
+      const wait = waited(), begun = performance.now();
       const sample = {
         slot, run: run.id, fixture: run.fixtures[items], digest: builds[side].sha256,
         position: samples.length + 1, started: new Date().toISOString(), load1m: loadavg()[0],
         ...await measure(ward, front, { ...builds[side], dir: dirs[side] }, fixtures[items], run),
       };
+      // Share of the sample's wall time in which some of our processes waited for a CPU.
+      sample.cpuWait = wait === null ? null : Math.round((waited() - wait) / (performance.now() - begun)) / 1000;
       if (!samples.length) { run.browser = sample.state.browser; save('run', run); }
       await fixtures[items].verify();
       save(name, sample);
@@ -154,9 +170,15 @@ async function main() {
     if (source) assert.equal(digest(source), builds.candidate.sha256, 'candidate was rebuilt during comparison');
     const report = judge(run, samples);
     save('report', { run: run.id, finished: new Date().toISOString(), control: run.control, ...report });
-    console.log(`${run.control ? 'Control only' : 'Candidate'}: ${report.decision}, ${report.blocked.length}/${report.rows.length} paths blocked. ${out}/report.json`);
-    console.log('Slower in every pair:', report.consistent.join(', ') || 'none');
-    return report.decision === 'pass' || run.control ? 0 : 1;
+    for (const name of ['control', 'candidate']) {
+      const c = report[name];
+      if (!c) continue;
+      const count = c.rows.length - c.slower.length - c.unknown.length;
+      console.log(`${name === 'control' ? 'Same build' : 'Candidate'}: ${count}/${c.rows.length} match, ${c.slower.length} slower, ${c.unknown.length} unknown`);
+      for (const verdict of ['slower', 'unknown', 'leaning']) if (c[verdict].length) console.log(`  ${verdict}: ${c[verdict].join(', ')}`);
+    }
+    console.log(`Decision: ${report.decision}. ${out}/report.json`);
+    return report.decision === 'pass' ? 0 : 1;
   } finally {
     front?.close();
     rmSync(tmp, { recursive: true, force: true });

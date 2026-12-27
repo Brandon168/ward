@@ -7,7 +7,7 @@ nothing about feature coverage, security or another platform.
 
 ## Run
 
-Use a quiet machine, Node 24+, Chromium or Chrome for Testing with unpacked extensions, Git with the reference commit available,
+Use the quietest machine available, Node 24+, Chromium or Chrome for Testing with unpacked extensions, Git with the reference commit available,
 tar, zip and OpenSSL. Linux also needs read access to the test browser's own `/proc/<pid>/smaps_rollup`.
 Set `CHROMIUM` if the binary is elsewhere. Reserve a free `FRONT_PORT` (default 8443) for the local TLS front.
 Run one comparison at a time. Build the candidate first.
@@ -43,36 +43,60 @@ CHROMIUM=/path/to/vivaldi-bin xvfb-run -a -s "-screen 0 1440x960x24" \
   --server "$server" --out "$out/vivaldi"
 ```
 
-`--pairs` defaults to 10 per size. Choose an even count before starting. Two pairs are useful for a smoke test.
-The default makes 40 independent browser runs plus the auxiliary search profiles. Keep all runs, including
-failures. An existing output directory, a folder inside the repo, or a build with symlinks is refused.
+`--pairs` is the number of blocks per size, a multiple of six (two with `--control`), 18 by default. Every block runs
+0.25.6, a second copy of 0.25.6 and the candidate once each, in rotating order. Fewer than 18 can never pass: use six
+for a smoke test. An existing output directory, a folder inside the repo, or a build with symlinks is refused. Keep all
+runs, including failures.
+
+### On a shared machine
+
+Timing needs CPU when it asks for it. Give the run and its Vaultwarden a cgroup of their own that outweighs the build
+work, for example on Linux with systemd
+
+```sh
+systemctl --user set-property --runtime wardperf.slice CPUWeight=100
+systemd-run --user --scope --slice=wardperf.slice --unit=wardperf-candidate node scripts/ward-parity.mjs ...
+```
+
+Check `/proc/<pid>/cgroup` of the browser too. Chromium normally asks systemd for its own scope and leaves the group; the
+runner prevents that. Each sample records `cpuWait`, the share of its time in which one of its processes was runnable
+without a CPU, and `load1m`. They describe the run. No sample is dropped or repeated because of them.
 
 ## Reading the result
 
-* Candidate exit **0** requires all comparisons to pass. Exit **1** with a complete report blocks the candidate.
-  Exit **2** signals invalid evidence or setup. Treat any missing report as an invalid run.
-* `--control` runs two identical copies of 0.25.6. Its exit 0 means the control finished collecting valid
-  evidence. Read its zero-margin result for the scale of host noise. A control never certifies a candidate.
-* `run.json` pins the reference, package and harness hashes, fixtures, browser version, host and pair count.
-  Each `<size>-<pair>-<side>.json` contains one observation, its position, load, worker and rendering state,
-  scripts, WASM hashes and measured values. `report.json` contains every path, raw signed pair differences,
-  min, upper median, nearest-rank p95, max and reasons. Preserve the whole directory outside Git.
-* For **each size and path**, a positive upper median of candidate minus paired reference, a higher candidate
-  median, or a higher candidate p95 blocks. For ten pairs p95 is the maximum. Ties pass. No percentage,
-  millisecond allowance, pooled score, rounding to whole milliseconds or automatic retry applies. A single dropped
-  frame in the monitored transitions, popup long frame or popup layout shift also blocks. Other measured layout
-  shifts must stay at or below 0.1.
-* `consistent` lists paths slower in **every** pair. Mixed signs can reflect noise and still block.
-  This is a conservative screen, with no claim of statistical significance. On a loaded host even identical
-  packages can cross zero. Check the paired signs, order, tails and control. Investigate the cost and use a
-  planned rerun on a quieter machine before claiming parity.
+Every path at each size gets one of three verdicts from its paired differences against the reference.
 
-With jq, list all blocked paths with both medians, both tails and the paired differences.
+| Verdict | Meaning |
+|---|---|
+| **slower** | The candidate is reliably slower (or bigger), however small the difference. Exact signed-rank test, plus a test of whose runs make up the slowest quarter, at 5% over all paths together (Benjamini-Hochberg). |
+| **unknown** | Not shown slower, but the 95% upper bound of the difference is above what this path must be able to resolve. Also given for dropped or long frames in at least two more samples than the reference had. |
+| **match** | Equal or faster as far as the path's resolution, with neither of the above. |
+
+The resolution is a demand on the measurement, **not an allowed slowdown**. It is fixed in
+[`resolution()`](../scripts/ward-parity-gate.mjs) before a run: half a 60 Hz frame for what is only seen on frames, 5% but
+at least 0.5 ms for other times, 10 ms for the browser's CPU counter (its step), 2% for memory, and nothing at all for
+page bytes and dropped frames.
+
+* **Decision and exit code.** `pass` (0) needs `match` on every path. `slower` and `unknown` (both 1) mean no switch. Exit 2
+  signals invalid evidence or setup. Treat any missing report as an invalid run.
+* **The same-build arm judges the rule itself.** The second copy of 0.25.6 goes through the same rule in the same run. If it
+  does not come out clean, the host was too noisy to clear anything and the decision cannot be `pass`. About one run in
+  twenty can call an identical build slower by chance; check that arm before believing a `slower` on the candidate.
+* `leaning` lists matches whose lower bound is above zero: possibly slower by less than the resolution. With 216 paths a
+  few appear by chance. A path that leans again in an independent run deserves a look.
+* On `unknown`, use a quieter host or more blocks. Choose the number before starting. Do not add blocks until it passes.
+* `--control` runs only the two copies of 0.25.6, to qualify a host.
+* `run.json` pins the reference, package and harness hashes, fixtures, browser version, host and block count.
+  Each `<size>-<block>-<side>.json` holds one sample: position, load, worker and rendering state, scripts, WASM hashes, every
+  round and the resulting values. `report.json` has every path with both sides' min, median, p95 and max, the bounds, the
+  limit, the p-value and the raw differences. Preserve the whole directory outside Git.
+
+The first version of this check blocked on any positive median or p95. It failed 0.25.6 against itself on 142 to 164 of
+216 paths, so it could not tell a regression from noise.
 
 ```sh
-jq -r '.rows[] | select(.reasons|length>0) |
-  [.items,.path,.base.p50,.candidate.p50,.base.p95,.candidate.p95,
-   .paired.p50,(.deltas|tostring),(.reasons|join(", "))] | @tsv' "$out/candidate/report.json"
+jq -r '.candidate.rows[] | select(.verdict != "match") | [.verdict,.items,.path,.base.p50,.other.p50,
+  .bound.low,.bound.mid,.bound.high,.limit,.p] | @tsv' "$out/candidate/report.json"
 ```
 
 ## What runs
@@ -86,21 +110,24 @@ Workers are selected by extension ID and manifest path. The ID comes from the ma
 keyless builds on Linux and macOS, the canonical path of the copy. Only the test extension's worker is stopped.
 
 At each of **500 and 2,000 logins** the arms share one verified fixture, including a unique site username. The
-runner rechecks the server's cipher IDs and revisions after every arm. Pair 1 runs reference then candidate,
-pair 2 reverses that order, and so on. Every arm starts a new browser, a clean profile, one test extension,
+runner rechecks the server's cipher IDs and revisions after every arm. The two sizes alternate. Every arm starts a new browser, a clean profile, one test extension,
 the same window and flags, a real sign-in with PBKDF2 at 600,000 iterations and the local `vault.test` and
 `login.test` hosts. No session is copied across arms.
+
+Within an arm the page load, the popup with its typing, and the warm and cold menus with their fills each run three times.
+The arm's value is the middle one, or the worst for layout shifts and dropped or long frames. Login, Settings, lock and
+unlock run once.
 
 | Path | Observation |
 |---|---|
 | `login.visibleMs` | Final Log in press to the correct visible total, leading fixture rows and enabled search input in an extension tab. |
-| `page.*` | Script-free sign-in page after login. Navigation to load, script, layout plus style, task, JS heap and browser CPU over the load and a 2 s settling window. A separate navigation counts parsed JS and WASM bytes. `scriptBytes` counts Ward by extension URL or execution context. `allScriptBytes` also includes browser scripts and unattributed code. Both are gated. |
-| `popup.*` | First real toolbar open over the matching site with the worker awake. The clock starts at `chrome.action.openPopup()` in headless Chromium or at the trusted toolbar press in headed Vivaldi. A pre-document observer measures list readiness, first contentful paint and a usable list confirmed across two frame callbacks, never earlier than FCP. Both navigation-relative and click-relative timings are recorded. Allow 700 ms for settling, layout shifts and long animation frames. |
+| `page.*` | Script-free sign-in page after login. Navigation to load, script, layout plus style, task, JS heap and browser CPU over the load and a 2 s settling window. Heap is read after a forced collection. A separate navigation counts parsed JS and WASM bytes. `scriptBytes` counts Ward by extension URL or execution context. `allScriptBytes` also includes browser scripts and unattributed code. Both are gated. |
+| `popup.*` | Real toolbar open over the matching site with the worker awake. The clock starts at `chrome.action.openPopup()` in headless Chromium or at the trusted toolbar press in headed Vivaldi. A pre-document observer measures list readiness, first contentful paint and a usable list confirmed across two frame callbacks, never earlier than FCP. Both navigation-relative and click-relative timings are recorded. Allow 700 ms for settling, layout shifts and long animation frames. |
 | `search.*` | Trusted insertions and Backspace through `bank`, `user0042` and `zzz` and back to empty. Each prefix and direction has separate script plus layout work and input-to-confirmed-result timings. The digit denotes resulting length. Each command starts on a fresh animation frame. `state.inputPhaseMs` records actual event timing relative to that frame so the previous key's work and frame scheduling can be checked. |
 | `settings.*` | Real Settings and Done clicks. Count missed 60 Hz intervals, worst frame gap and layout shifts over 400 ms per transition. |
 | `unlock.visibleMs` | Lock all, observe the locked screen, type the master password, time from Unlock press through the restored usable toolbar list. |
 | `menu.warm.*`, `menu.cold.*` | Real field press with the same worker alive, then on a fresh page with its worker explicitly stopped and a new worker verified after the click. Measure host insertion, the visible matching login inside its closed root and 500 ms of motion. Click the verified row after Ward's 400 ms protection. Fill ends only when both previously blank fields have the exact expected values. |
-| `direct.*` | Separate disposable profile at 2,000 items only. Reproduce the Blood check's in-memory Bank/Mail fixture, 680×580 popup tab and nine synchronous `b → bank → user0042 → zzz → clear` cycles. Record every forced-layout time, each query's median and its worst sample. The real-vault typing checks above remain mandatory. |
+| `direct.*` | Separate disposable profile at 2,000 items only. Reproduce the Blood check's in-memory Bank/Mail fixture, 680×580 popup tab and five batches of nine synchronous `b → bank → user0042 → zzz → clear` cycles. Record every forced-layout time, each query's median and the middle batch's worst sample. The real-vault typing checks above remain mandatory. |
 
 Browser CPU uses the change in CDP process CPU time for processes present at the end, including new ones.
 Processes that exit during the interval can be missed. Linux browser memory is total proportional set size

@@ -1,7 +1,8 @@
-// Reproduce ward-blood-check.mjs's 2,000-item, nine-cycle *synchronous* search probe on both arms.
+// Reproduce ward-blood-check.mjs's 2,000-item, *synchronous* search probe on both arms.
 // This is an additional diagnostic. The real Vaultwarden path always has to pass first.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { DIRECT_BATCHES } from './ward-parity-gate.mjs';
 
 // Inspect already-loaded modules after the toolbar timings. Fetching or instantiating the expected module here
 // would allow an entirely JS popup to pass. Do not enable the debugger while timing an interaction.
@@ -35,10 +36,10 @@ async function seed() {
   await chrome.storage.session.set({ 'v:key': btoa(String.fromCharCode(...new Uint8Array(64))), 'v:list': JSON.stringify(list) });
 }
 
-function run() {
+function run(cycles) {
   const q = document.querySelector('#search'), results = {};
   if (document.activeElement !== q || q.value !== '') throw Error('direct fixture search not ready');
-  for (let n = 0; n < 9; n++) for (const text of ['b', 'bank', 'user0042', 'zzz', '']) {
+  for (let n = 0; n < cycles; n++) for (const text of ['b', 'bank', 'user0042', 'zzz', '']) {
     const start = performance.now();
     q.value = text;
     q.dispatchEvent(new Event('input'));
@@ -71,6 +72,6 @@ export async function directSearch(launch, args, build, isWorker) {
       await s.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     } });
     await pg.waitFor('!!document.querySelector("#search")');
-    return await pg.eval(`(${run})()`);
+    return await pg.eval(`(${run})(${9 * DIRECT_BATCHES})`);
   } finally { await browser.close(); }
 }
