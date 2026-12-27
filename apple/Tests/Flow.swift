@@ -137,6 +137,16 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         identity["id"] = UUID().uuidString
         let info = try Item(identity,user:key,orgs:[:]).fill(site,mode:"form",tokens:["address-line1"])
         try check(info.obj("fields").count == 1 && info.obj("fields").str("address1") == "Street")
+        // Listed by name then username. A damaged record is skipped, not fatal.
+        var mixed = state, records = [Object]()
+        for (name,user) in [("b","2"),("B","1"),("a","9"),("damaged","")] {
+            var record = try vault.encode(["name":name,"username":user])
+            record["id"] = UUID().uuidString
+            if name == "damaged" { record["name"] = record.str("name")+"A" }
+            records.append(record)
+        }
+        mixed.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":records] as Object).json()
+        try check(Vault(mixed,key).items.map { $0.summary.str("name")+$0.summary.str("username") } == ["a9","b2","B1"])
         var update = provider
         try await update.fetch(server)
         try check(update.items.count == 500)

@@ -5,6 +5,7 @@ let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chose
 function receive(message) {
   if (message?.v !== 1) return;
   if (message.id === '' && message.result?.locked === true) return locked();
+  if (message.id === '' && message.result?.locked === false) return void refresh().catch(report);
   const call = waiting.get(message.id);
   if (!call) return;
   waiting.delete(message.id);

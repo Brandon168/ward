@@ -1,6 +1,7 @@
 """Emit an unsigned-by-default Xcode project from the local Ward checkout."""
 import hashlib
 import plistlib
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -23,6 +24,14 @@ for name in ("shared", "Safari"):
         if "<script" not in html:
             sys.exit("Missing shared Ward script")
         (dst / "index.html").write_text(html.replace("<script", '<script src="safari.js"></script>\n  <script', 1))
+
+# The native locked screen copies popup.css tokens. Fail if they drift apart.
+css = (shared / "popup.css").read_text()
+themes = [dict(re.findall(r"--([\w-]+): #(\w+)", css[css.index(rule):].split("}")[0])) for rule in (":root {", ':root[data-theme="light"]')]
+for name, *pair in re.findall(r"let (\w+) = token\(0x(\w+),0x(\w+)\)", (root / "App/Gate.swift").read_text()):
+    want = [(v * 2 if len(v) == 3 else v) for v in (theme[name] for theme in themes)]
+    if pair != want:
+        sys.exit(f"Gate.swift {name} is {pair}, popup.css has {want}")
 
 objects = {}
 refs = {}

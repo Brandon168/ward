@@ -14,6 +14,8 @@ the same object before loading the app and calls its extension-only
 In this mode `detail` confirms the selected item and returns a Summary only.
 Fill data moves directly between the native host and extension, outside the view.
 Send `window.wardReceive({v:1,id:"",result:{locked:true}})` on automatic lock.
+Send the same message with `locked:false` after the host unlocked the vault itself
+(the Apple app's native cold-start screen). The view then calls list.
 Destroy the web view when backgrounding. Native owns authorization on every
 call, server state, lock timer, clipboard clearing and any fill target checks.
 

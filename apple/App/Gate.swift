@@ -1,0 +1,113 @@
+import UIKit
+
+// The locked screen, drawn natively so a cold start never waits for WebKit.
+// It covers the shared page while that loads and leaves once the vault shows.
+// Colours are popup.css tokens (project.py checks them), the layout is .gate.
+final class Gate: UIView, UITextFieldDelegate {
+    static func token(_ dark: UInt32, _ light: UInt32) -> UIColor {
+        UIColor { traits in
+            let v = traits.userInterfaceStyle == .light ? light : dark
+            return UIColor(red:CGFloat(v >> 16 & 255)/255,green:CGFloat(v >> 8 & 255)/255,blue:CGFloat(v & 255)/255,alpha:1)
+        }
+    }
+    static let bg = token(0x14171c,0xffffff)
+    private static let panel = token(0x1b1f26,0xf6f7f9)
+    private static let raised = token(0x232831,0xeef0f3)
+    private static let fg = token(0xe8ebf0,0x14171c)
+    private static let muted = token(0x8b93a1,0x6b7280)
+    private static let line = token(0x2a303a,0xe3e6ea)
+    private static let accent = token(0x4f8cff,0x2f6fec)
+    private static let err = token(0xff6b6b,0xc62828)
+
+    private let unlock: (String?) -> Void
+    private let password = UITextField()
+    private let status = UILabel()
+    private var buttons: [UIButton] = []
+
+    init(_ unlock: @escaping (String?) -> Void) {
+        self.unlock = unlock
+        super.init(frame:.zero)
+        backgroundColor = Self.bg
+        let mark = UIImageView(image:UIImage(systemName:"lock.shield",withConfiguration:UIImage.SymbolConfiguration(pointSize:20)))
+        mark.contentMode = .center
+        mark.tintColor = .white
+        mark.backgroundColor = Self.accent
+        mark.layer.cornerRadius = 12
+        let title = label("Unlock Ward",.systemFont(ofSize:17,weight:.semibold),Self.fg)
+        title.accessibilityTraits = .header
+        let caption = label("Master password",.systemFont(ofSize:11.5),Self.muted)
+        caption.isAccessibilityElement = false
+        password.isSecureTextEntry = true
+        password.autocorrectionType = .no
+        password.autocapitalizationType = .none
+        password.returnKeyType = .go
+        password.accessibilityLabel = "Master password"
+        password.textColor = Self.fg
+        password.backgroundColor = Self.panel
+        password.layer.cornerRadius = 8
+        password.layer.borderWidth = 1
+        password.leftView = UIView(frame:CGRect(x:0,y:0,width:9,height:1))
+        password.leftViewMode = .always
+        password.delegate = self
+        status.font = .systemFont(ofSize:13)
+        status.textColor = Self.err
+        status.numberOfLines = 0
+        buttons = [button("Unlock with Face ID or Touch ID",Self.accent,.white) { [weak self] in self?.submit(nil) },
+                   button("Unlock",Self.raised,Self.fg) { [weak self] in self?.submit(self?.password.text) }]
+        let stack = UIStackView(arrangedSubviews:[mark,title,buttons[0],caption,password,buttons[1],status])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.setCustomSpacing(14,after:mark)
+        stack.setCustomSpacing(4,after:caption)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        title.textAlignment = .center
+        let center = stack.centerYAnchor.constraint(equalTo:safeAreaLayoutGuide.centerYAnchor)
+        center.priority = .defaultHigh
+        let width = stack.widthAnchor.constraint(equalTo:safeAreaLayoutGuide.widthAnchor,constant:-24)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([center,width,stack.widthAnchor.constraint(lessThanOrEqualToConstant:320),
+            stack.centerXAnchor.constraint(equalTo:safeAreaLayoutGuide.centerXAnchor),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo:keyboardLayoutGuide.topAnchor,constant:-12),
+            mark.heightAnchor.constraint(equalToConstant:44),mark.widthAnchor.constraint(equalToConstant:44),
+            password.heightAnchor.constraint(equalToConstant:44),buttons[0].heightAnchor.constraint(equalToConstant:44),
+            buttons[1].heightAnchor.constraint(equalToConstant:44)])
+        // The stack stretches its rows. Keep the mark square and centred.
+        stack.alignment = .center
+        for row in [title,buttons[0],caption,password,buttons[1],status] {
+            row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true
+        }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Gate, _: UITraitCollection) in view.border() }
+        border()
+    }
+    required init?(coder: NSCoder) { nil }
+    private func border() { password.layer.borderColor = Self.line.resolvedColor(with:traitCollection).cgColor }
+    private func label(_ text: String, _ font: UIFont, _ color: UIColor) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = font
+        label.textColor = color
+        return label
+    }
+    private func button(_ text: String, _ fill: UIColor, _ color: UIColor, _ act: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type:.system,primaryAction:UIAction(title:text) { _ in act() })
+        button.backgroundColor = fill
+        button.tintColor = color
+        button.titleLabel?.font = .systemFont(ofSize:13,weight:.semibold)
+        button.layer.cornerRadius = 8
+        return button
+    }
+    func textFieldShouldReturn(_ field: UITextField) -> Bool { submit(field.text); return false }
+    private func submit(_ value: String?) {
+        guard buttons[0].isEnabled, value?.isEmpty != true else { return }
+        status.text = nil
+        for button in buttons { button.isEnabled = false }
+        if value != nil { password.text = nil }
+        unlock(value)
+    }
+    func fail(_ message: String) {
+        for button in buttons { button.isEnabled = true }
+        status.text = message
+        UIAccessibility.post(notification:.announcement,argument:message)
+    }
+}

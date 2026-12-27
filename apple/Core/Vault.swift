@@ -125,11 +125,19 @@ struct Vault {
         self.key = key
         let sync = try state.sync.object()
         let orgs = try key.organizations(sync.obj("profile"))
-        items = try sync.rows("ciphers").compactMap {
+        items = sync.rows("ciphers").compactMap {
             if let id, $0.str("id") != id { return nil }
             if $0["deletedDate"] is String || !(1...4).contains($0["type"] as? Int ?? 0) { return nil }
-            return try Item($0,user:key,orgs:orgs)
+            // As on the desktop, one damaged record never hides the rest.
+            return try? Item($0,user:key,orgs:orgs)
         }
+        guard items.count > 1 else { return }
+        // Ward's order everywhere: by name, then username.
+        let order = items.map { ($0.summary.str("name"),$0.summary.str("username")) }
+        items = items.indices.sorted { a, b in
+            let names = order[a].0.localizedCompare(order[b].0)
+            return (names == .orderedSame ? order[a].1.localizedCompare(order[b].1) : names) == .orderedAscending
+        }.map { items[$0] }
     }
     func find(_ id: String) throws -> Item {
         guard let item = items.first(where:{ $0.id == id }) else { throw Failure.changed }
