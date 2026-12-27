@@ -75,7 +75,10 @@ for name in ("AutoFill", "Safari", "App"):
     if name != "Safari":
         entitlements["com.apple.developer.authentication-services.autofill-credential-provider"] = True
     if app:
-        info.update(UILaunchScreen={}, UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes":False,
+        info.update(UILaunchScreen={},
+                    UISupportedInterfaceOrientations=["UIInterfaceOrientation" + direction for direction in
+                        ("Portrait","PortraitUpsideDown","LandscapeLeft","LandscapeRight")],
+                    UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes":False,
                     "UISceneConfigurations":{"UIWindowSceneSessionRoleApplication":[{"UISceneDelegateClassName":"$(PRODUCT_MODULE_NAME).Scene"}]}})
     elif name == "AutoFill":
         caps = {k:True for k in ("ProvidesPasswords","ProvidesPasskeys","ProvidesOneTimeCodes","SupportsSavePasswordCredentials","SupportsGeneratePasswordCredentials")}
