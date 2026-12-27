@@ -13,7 +13,7 @@ const before = `
     runtime:{sendNativeMessage:async (name,payload)=>{
       calls.push(payload.action);
       if (payload.action === 'unlock') return {ticket:'synthetic',items:[
-        {id:'l',type:1,name:'Login fixture',username:'sample',uris:['https://example.org/']},
+        {id:'l',type:1,name:'Login fixture',username:'sample',hasTotp:true,uris:['https://example.org/']},
         {id:'c',type:3,name:'Card fixture',username:'',uris:[]},
         {id:'i',type:4,name:'Address fixture',username:'',uris:[]}
       ]};
@@ -34,7 +34,10 @@ try {
     await page.waitFor('document.querySelector(".dhead")',2000);
     const buttons = await page.eval('[...document.querySelectorAll("button")].map(b=>b.innerText)');
     assert(buttons.includes('Fill'));
-    assert.equal(buttons.includes('Edit'),false);
+    assert.equal(buttons.some(b=>['Edit','Show','Copy','Sync'].includes(b)),false);
+    assert.equal(await page.eval(`!!document.querySelector('[aria-label^="Copy"]')`),false);
+    assert.equal(await page.eval('document.body.innerText.includes("One-time code")'),false);
+    assert.deepEqual(await page.eval('calls'),['unlock']);
     assert.equal(buttons.includes('Fill password'),name === 'Login');
     if (!await page.eval('!!document.querySelector(".item")')) await page.eval('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))');
   }

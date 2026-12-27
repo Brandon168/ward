@@ -1,7 +1,9 @@
+import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {writeFileSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {makeMasterKey,passwordHash,stretch,encrypt,b64,passkeyCreate,passkeyGet,b64u,decrypt} from '../../bw.js';
+process.chdir(fileURLToPath(new URL('../',import.meta.url)));
 globalThis.hashwasm = createRequire(import.meta.url)('../../vendor/argon2.umd.min.js');
 if (process.argv[2] === 'verify') {
   const {fields,raw,key} = JSON.parse(readFileSync('.build/output.json'));

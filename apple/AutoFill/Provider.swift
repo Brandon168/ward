@@ -47,16 +47,51 @@ final class Provider: ASCredentialProviderViewController {
             }
             work = Task {
                 do {
-                    let vault = try await Task.detached {
+                    let (state, key) = try await Task.detached { () throws -> (Snapshot, VaultKey?) in
                         let store = try Storage.shared()
                         guard let state = try store.read() else { throw Failure.locked }
-                        return try Vault(state,state.biometric(store),only:id)
+                        do { return (state, try state.biometric(store)) }
+                        catch Failure.authentication { return (state,nil) } // Password renewal due.
+                        catch Failure.invalid { return (state,nil) } // No enrolled key.
+                    }.value
+                    guard !self.finished else { return }
+                    if let key {
+                        let vault = try await Task.detached { try Vault(state,key,only:id) }.value
+                        try self.validate(vault)
+                        try body(vault)
+                    } else {
+                        self.password(state,only:id,body)
+                    }
+                } catch { self.cancel(.failed) }
+            }
+        }
+    }
+    // Use a native secure field only when no biometric key is available.
+    // Cancelling an OS prompt must end the request without another prompt.
+    private func password(_ state: Snapshot, only id: String?, _ body: @escaping (Vault) throws -> Void) {
+        let alert = UIAlertController(title:"Unlock Ward",message:state.server,preferredStyle:.alert)
+        alert.addTextField { field in
+            field.placeholder = "Master password"
+            field.isSecureTextEntry = true
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+        }
+        alert.addAction(UIAlertAction(title:"Cancel",style:.cancel) { [weak self] _ in self?.cancel() })
+        alert.addAction(UIAlertAction(title:"Unlock",style:.default) { [weak self,weak alert] _ in
+            guard let self, !self.finished else { return }
+            let password = alert?.textFields?.first?.text ?? ""
+            alert?.textFields?.first?.text = nil
+            self.work = Task {
+                do {
+                    let vault = try await Task.detached {
+                        try Vault(state,state.unlock(password:password),only:id)
                     }.value
                     try self.validate(vault)
                     try body(vault)
                 } catch { self.cancel(.failed) }
             }
-        }
+        })
+        present(alert,animated:true)
     }
     private func validate(_ vault: Vault) throws {
         guard !finished, try Storage.shared().isCurrent(vault.state.version) else { throw Failure.changed }

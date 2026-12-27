@@ -24,109 +24,42 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) { (window?.rootViewController as? Host)?.close() }
 }
 
-actor Session {
-    private var vault: Vault?
-    private var pending: Login?
-    private var busy = false
-    private var generation = 0
-    private var deadline = ContinuousClock.now
-
-    func lock() {
-        generation += 1
-        pending = nil
-        vault = nil
-        try? Storage.shared().revoke()
-    }
-    func call(_ action: String, _ payload: Object) async throws -> Object {
-        if action == "lock" { lock(); return [:] }
-        guard !busy else { throw Failure.changed }
-        busy = true
-        defer { busy = false }
-        let epoch = generation
-        func check() throws {
-            try Task.checkCancellation()
-            guard generation == epoch else { throw Failure.locked }
-        }
-        let store = try Storage.shared()
-        if ContinuousClock.now >= deadline { vault = nil }
-        if action == "list", vault == nil {
-            return try ["locked":true,"signedOut":store.read() == nil,"items":[]]
-        }
-        if action == "login" || action == "twoStep" {
-            let old = try store.read()
-            if action == "login" {
-                pending = nil
-                let next = try await Login(server:Server(payload.required("server")),email:payload.required("email"),
-                                           password:payload.required("password"),previous:old)
-                try check()
-                pending = next
-            }
-            guard let login = pending else { throw Failure.authentication }
-            let pair = try await login.finish(action == "twoStep" ? payload : nil)
-            try check()
-            guard let (state,key) = pair else { return ["challenge":login.challenge,"providers":login.providers] }
-            pending = nil
-            var next = try Vault(state,key)
-            try store.commit(&next.state,replacing:old?.version)
-            try? store.enroll(state.account,key.bytes)
-            next.publish()
-            vault = next
-            deadline = ContinuousClock.now.advanced(by:.seconds(120))
-            return [:]
-        }
-        if action == "unlock" {
-            guard var state = try store.read() else { throw Failure.locked }
-            let key: VaultKey
-            if let password = payload["password"] as? String {
-                key = try state.unlock(password:password)
-                try check()
-                state.passwordAt = Date()
-                let version = state.version
-                try store.commit(&state,replacing:version)
-                try? store.enroll(state.account,key.bytes)
-            } else { key = try state.biometric(store) }
-            try check()
-            guard try store.isCurrent(state.version) else { throw Failure.changed }
-            vault = try Vault(state,key)
-            deadline = ContinuousClock.now.advanced(by:.seconds(120))
-            vault?.publish()
-            return [:]
-        }
-        guard var current = vault else { throw Failure.locked }
-        let old = current.state.version
-        if try !store.isCurrent(old) { vault = nil; throw Failure.locked }
-        switch action {
-        case "list": return ["locked":false,"items":current.items.map(\.summary)]
-        case "detail": return try current.find(payload.required("id")).detail()
-        case "copy":
-            let field = payload.str("field")
-            guard ["password","notes","username","totp"].contains(field) else { throw Failure.invalid }
-            let value = try current.find(payload.required("id")).detail().required(field)
-            let text = try field == "totp" ? otp(value) : value
-            try check()
-            await MainActor.run {
-                if !Task.isCancelled {
-                    UIPasteboard.general.setItems([["public.utf8-plain-text":text]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(30)])
-                }
-            }
-            return [:]
-        case "sync","save":
-            let server = try Server(current.state.server)
-            var result = Object()
-            if action == "sync" { try await current.fetch(server) }
-            else { result["id"] = try await current.save(payload.obj("item"),server:server) }
-            try check()
-            try store.commit(&current.state,replacing:old)
-            current.publish()
-            vault = current
-            return result
-        default: throw Failure.unsupported
-        }
-    }
-}
-
 final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
-    private let session = Session()
+    private var answer: CheckedContinuation<String,Error>?
+    private func finishPrompt(_ value: String? = nil) {
+        guard let answer else { return }
+        self.answer = nil
+        if let alert = presentedViewController as? UIAlertController {
+            alert.textFields?.first?.text = nil
+            alert.dismiss(animated:false)
+        }
+        if let value { answer.resume(returning:value) }
+        else { answer.resume(throwing:Failure.authentication) }
+    }
+    private func confirm(_ name: String) async throws -> String {
+        guard web != nil, presentedViewController == nil, !Task.isCancelled else { throw Failure.locked }
+        return try await withCheckedThrowingContinuation { continuation in
+            answer = continuation
+            let alert = UIAlertController(title:"Confirm master password",message:name,preferredStyle:.alert)
+            alert.addTextField { field in
+                field.isSecureTextEntry = true
+                field.placeholder = "Master password"
+                field.autocorrectionType = .no
+                field.autocapitalizationType = .none
+            }
+            alert.addAction(UIAlertAction(title:"Cancel",style:.cancel) { [weak self] _ in self?.finishPrompt() })
+            alert.addAction(UIAlertAction(title:"Confirm",style:.default) { [weak self,weak alert] _ in
+                self?.finishPrompt(alert?.textFields?.first?.text)
+            })
+            present(alert,animated:true)
+        }
+    }
+    private lazy var session = Session(storage:Storage.shared,publish:{ $0.publish() },prompt:{ [weak self] name in
+        guard let self else { throw Failure.locked }
+        return try await self.confirm(name)
+    }) { text in
+        UIPasteboard.general.setItems([["public.utf8-plain-text":text]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(30)])
+    }
     private let index = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
     private var initial = true
     private var web: WKWebView?
@@ -152,6 +85,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         browser.loadFileURL(index,allowingReadAccessTo:index.deletingLastPathComponent())
     }
     func close() {
+        finishPrompt()
         task?.cancel()
         timeout?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
@@ -172,7 +106,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         guard message.webView === web, web?.url == index, message.frameInfo.isMainFrame,
               let body = message.body as? Object, body["v"] as? Int == 1, let id = body["id"] as? String else { return }
         let action = body.str("action")
-        if action == "lock" { task?.cancel(); timeout?.cancel() }
+        if action == "lock" { finishPrompt(); task?.cancel(); timeout?.cancel() }
         task = Task { [weak self,session] in
             var envelope: Object = ["v":1,"id":id]
             do {
@@ -181,6 +115,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                     self?.timeout?.cancel()
                     self?.timeout = Task { [weak self] in
                         do { try await Task.sleep(for:.seconds(120)) } catch { return }
+                        self?.finishPrompt()
                         self?.task?.cancel()
                         await session.lock()
                         self?.reply(["v":1,"id":"","result":["locked":true]])

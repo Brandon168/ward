@@ -14,6 +14,7 @@ From the repository root run
 
 ```sh
 apple/build.sh
+apple/build.sh simulator
 apple/test.sh
 node apple/Tests/safari.mjs
 node apple/Tests/picker.mjs
@@ -26,8 +27,13 @@ generator consumes the complete shared bundle, fails if it is missing and
 writes `apple/Ward.xcodeproj`. Rebuild it whenever sources or resources change.
 The unsigned product is in
 `apple/.build/DerivedData/Build/Products/Release-iphoneos/Ward.app`.
-For an unsigned simulator compile use the generated scheme and the generic
-iOS Simulator destination. Neither command starts a simulator.
+The unsigned Simulator product uses Release-iphonesimulator in the same tree.
+Both commands check the packaged plists, executable files, shared resources,
+and Safari adapter. Neither starts a simulator or installs anything.
+If Node runs on another host, generate input with `node apple/Tests/fixture.mjs`,
+copy `apple/.build/input.json` to the Mac, run `apple/test.sh --native-only`,
+and copy back `apple/.build/output.json` for `node apple/Tests/fixture.mjs verify`.
+The output contains synthetic test keys. Keep both files in ignored scratch.
 
 Signing is separate. Override `WARD_ID`, `WARD_TEAM`, `WARD_GROUP`,
 `WARD_KEY_GROUP` and `WARD_APP_PROFILE`, `WARD_AUTOFILL_PROFILE`,
@@ -40,7 +46,7 @@ extension with its own expanded entitlements before signing the app.
 
 ## Boundaries
 
-* App/App.swift implements blood/host.md v1 on the bundled top-level
+* App/App.swift and App/Session.swift implement blood/host.md v1 on the bundled top-level
   index.html only. Structured replies use callAsyncJavaScript arguments.
   The app disables navigation, uses a nonpersistent store, hides inactive
   content, tears down the web view on background, and expires unlocks after
@@ -58,7 +64,10 @@ extension with its own expanded entitlements before signing the app.
   and random revision prevent stale commits. Mutations and explicit locks
   invalidate outstanding extension tickets.
 * AutoFill/Provider.swift publishes identities to the OS. It requires an
-  interactive unlock before returning a password, OTP or passkey. ES256
+  interactive unlock before returning a password, OTP or passkey. When
+  biometric enrollment is absent or password verification is due, a native
+  secure field accepts the master password. Cancelling biometrics ends the
+  request. ES256
   assertions bind the OS client data hash and RP. Registration saves a new
   encrypted entry before completing. On 26.2 and later the OS presents
   generated passwords. Saving and updating require confirmation.
@@ -77,7 +86,7 @@ extension with its own expanded entitlements before signing the app.
 
 The native test uses random synthetic keys and 500 ciphers made by bw.js,
 an in-process transport, temporary storage and an injected biometric read.
-It checks login, two-step continuation, offline unlock, provider handoff,
+It checks login, two-step cancellation and retry, offline unlock, provider handoff,
 lock revocation, stale edits, matching, MAC rejection, TOTP, passkey
 assertion and a native-to-WebCrypto round trip. It prints warm medians
 and p95 over 15 samples per operation. These are native component costs.
@@ -97,7 +106,9 @@ Block release on any slower path, safety loss or feature regression.
 This branch supports one account, explicit sync, online writes and exact
 HTTPS host/port matching with path checks for prefix and exact rules.
 Regex, Never, reprompt and hidden-password entries are withheld from fill.
-Reprompt items need further UI work. Provider use requires biometric enrollment.
+Opening a reprompt item in the app requires native master password
+confirmation. This grants access to that item for that unlocked revision
+only. Sync, save and lock clear grants. The server policy is preserved.
 Generation supports common password rules and declines unsupported constraints.
 Safari only targets the top frame. Split flows need a fresh selection on
 each page. No private API, automatic submission or silent password update.

@@ -53,7 +53,25 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let pair = try await login.finish(["challenge":login.challenge,"provider":0,"code":"123456"])!
         var state = pair.0
         let store = Storage(folder:folder,key:SymmetricKey(size:.bits256),readBiometric:{ _ in pair.1.bytes },enroll:{_,_ in})
-        try store.commit(&state,replacing:nil)
+        let session = Session(storage:{store},transport:server.send,publish:{ _ in },prompt:{ _ in password },copy:{ _ in fatalError() })
+        let credentials: Object = ["server":server.origin,"email":email,"password":password]
+        let prompt = try await session.call("login",credentials)
+        let code: Object = ["challenge":try prompt.required("challenge"),"provider":0,"code":"123456"]
+        _ = try await session.call("lock",[:])
+        do {
+            _ = try await session.call("twoStep",code)
+            fatalError("Cancelled login succeeded")
+        } catch Failure.authentication {}
+        try check(!store.hasSnapshot)
+        let retry = try await session.call("login",credentials)
+        _ = try await session.call("twoStep",["challenge":try retry.required("challenge"),"provider":0,"code":"123456"])
+        let list = try await session.call("list",[:])
+        try check(list.rows("items").count == 500)
+        _ = try await session.call("lock",[:])
+        let lockedList = try await session.call("list",[:])
+        try check(lockedList["locked"] as? Bool == true && lockedList.rows("items").isEmpty)
+        print("Native cancellation, retry and lock passed")
+        state = try store.read()!
         let archive = try Data(contentsOf:folder.appendingPathComponent("ward.cache"))
         try check(archive.range(of:Data("synthetic".utf8)) == nil && archive.range(of:pair.1.bytes) == nil)
         let offline = try measure("Open protected cache") { try store.read()! }
@@ -68,6 +86,21 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let item = try provider.find(vault.items[0].id)
         try check(item.summary["password"] == nil && item.summary["totp"] == nil && item.summary["passkeys"] == nil)
         let site = try Site("https://example.org/login")
+        var protected = item.raw
+        protected["reprompt"] = 1
+        var restrictedState = state
+        restrictedState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[protected]] as Object).json()
+        var restricted = try Vault(restrictedState,key)
+        refuses { _ = try restricted.find(item.id).detail() }
+        refuses { try restricted.verify(item.id,password:"incorrect") }
+        try restricted.verify(item.id,password:password)
+        try check(restricted.find(item.id).detail().str("password") == "password-value")
+        try check(restricted.encode(restricted.find(item.id).detail())["reprompt"] as? Int == 1)
+        refuses { _ = try Vault(restrictedState,key).find(item.id).detail() }
+        protected["viewPassword"] = false
+        restrictedState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[protected]] as Object).json()
+        restricted = try Vault(restrictedState,key)
+        refuses { try restricted.verify(item.id,password:password) }
         let filled = try measure("Fill") { try item.fill(site,mode:"password") }
         try check(filled["username"] == nil && filled.str("password") == "password-value")
         refuses { _ = try item.fill(Site("https://example.org.evil.test"),mode:"form") }

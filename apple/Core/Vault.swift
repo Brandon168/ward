@@ -28,7 +28,18 @@ struct Item {
     let uris: [String]
     let login: Object
     let summary: Object
-    var allowed: Bool { raw["viewPassword"] as? Bool != false && (raw["reprompt"] as? Int ?? 0) == 0 }
+    private var verified = false
+    var needsPassword: Bool { !verified && raw["viewPassword"] as? Bool != false && raw["reprompt"] as? Int == 1 }
+    var allowed: Bool {
+        let policy = raw["reprompt"]
+        return raw["viewPassword"] as? Bool != false &&
+            (policy == nil || policy is NSNull || policy as? Int == 0 || verified)
+    }
+    fileprivate mutating func verify(_ password: String, in snapshot: Snapshot) throws {
+        guard needsPassword else { throw Failure.authentication }
+        _ = try snapshot.unlock(password:password)
+        verified = true
+    }
     init(_ cipher: Object, user: VaultKey, orgs: [String: VaultKey]) throws {
         raw = cipher
         id = try cipher.required("id")
@@ -123,6 +134,12 @@ struct Vault {
     func find(_ id: String) throws -> Item {
         guard let item = items.first(where:{ $0.id == id }) else { throw Failure.changed }
         return item
+    }
+    // Only the app session keeps a grant, scoped to one item in this revision.
+    // Never change the encrypted record policy or publish a grant to extensions.
+    mutating func verify(_ id: String, password: String) throws {
+        guard let index = items.firstIndex(where:{ $0.id == id }) else { throw Failure.changed }
+        try items[index].verify(password,in:state)
     }
     mutating func fetch(_ server: Server) async throws {
         var tokens = try key.decrypt(state.tokens)

@@ -18,7 +18,7 @@ try {
     fields(site,'nonce',null,null);
     ${after}
     const result = fields(site,'nonce',${JSON.stringify(data)},${JSON.stringify(mode)});
-    return [result,...Array.from(document.querySelectorAll('input'),i=>i.value)];
+    return [result,...Array.from(document.querySelectorAll('input,select'),i=>i.value)];
   })()`);
   const login = {kind:'login',username:'fixture',password:'example-only'};
   const field = '<input name=odd>';
@@ -37,6 +37,12 @@ try {
     {kind:'card',fields:{number:'4111111111111111',code:'123'}}),[true,'4111111111111111','123']);
   assert.deepEqual(await test('<input autocomplete=address-line1><input autocomplete=postal-code>','form',
     {kind:'identity',fields:{address1:'Example Street',postalCode:'00000'}}),[true,'Example Street','00000']);
+  assert.deepEqual(await test('<div style="opacity:0">'+field+'</div>','password',login),[false,'']);
+  assert.deepEqual(await test('<input autocomplete=cc-number><input autocomplete=cc-number>','form',
+    {kind:'card',fields:{number:'4111111111111111'}}),[false,'','']);
+  assert.deepEqual(await test('<form><input autocomplete=cc-number><select autocomplete=cc-exp-month><option value="">Month</option><option value="4">April</option></select></form>',
+    'form',{kind:'card',fields:{number:'4111111111111111',expMonth:'04'}}),[true,'4111111111111111','4']);
+  assert.deepEqual(await test(form,'form',login,'document.querySelector("input").oninput=()=>document.querySelector("input[type=password]").name="changed"'),[true,'fixture','']);
   console.log('Safari isolated field checks passed in synthetic Chromium documents');
 } finally { await browser.close(); }
 process.exit(0);

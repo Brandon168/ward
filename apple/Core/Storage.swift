@@ -81,6 +81,7 @@ struct Storage {
             enroll: { try chain.add($0.uuidString, $1, biometric: true) })
     }
     private var file: URL { folder.appendingPathComponent("ward.cache") }
+    var hasSnapshot: Bool { FileManager.default.fileExists(atPath:file.path) }
     // A public random revision is authenticated as AAD. Cheap freshness
     // checks need only the prefix, never another full vault decode.
     func isCurrent(_ version: UUID) throws -> Bool {

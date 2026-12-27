@@ -78,7 +78,7 @@ for name in ("AutoFill", "Safari", "App"):
         info.update(UILaunchScreen={}, UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes":False,
                     "UISceneConfigurations":{"UIWindowSceneSessionRoleApplication":[{"UISceneDelegateClassName":"$(PRODUCT_MODULE_NAME).Scene"}]}})
     elif name == "AutoFill":
-        caps = {k:True for k in ("ProvidesPasskeys","ProvidesOneTimeCodes","SupportsSavePasswordCredentials","SupportsGeneratePasswordCredentials")}
+        caps = {k:True for k in ("ProvidesPasswords","ProvidesPasskeys","ProvidesOneTimeCodes","SupportsSavePasswordCredentials","SupportsGeneratePasswordCredentials")}
         caps["SupportsGeneratePasswordCredentialsWithUI"] = False
         info["NSExtension"] = dict(NSExtensionPointIdentifier="com.apple.authentication-services-credential-provider-ui",
             NSExtensionPrincipalClass="$(PRODUCT_MODULE_NAME).Provider",
