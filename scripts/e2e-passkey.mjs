@@ -211,25 +211,40 @@ try {
   assert.equal(await pop.eval(`!!document.querySelector('[data-ward-menu]')`), false, 'Esc closes the menu');
   console.log('keyboard: arrows and Enter fill from the menu; typing and Esc leave the page in charge');
 
-  // 4b. Shadow DOM web-component login form (like aa.com's <adc-text-input> + <adc-button>): autofocus does not pop
-  // the menu on its own; clicking the shadow input opens Ward's menu, picking a row fills both shadow fields and enables Submit.
-  const sh = await b.newPage('https://login.test/shadow');
-  await sh.send('DOM.enable');
-  await sleep(500);
-  assert.equal(await sh.eval(`!!document.querySelector('[data-ward-menu]')`), false, 'autofocus inside shadow DOM does not pop menu');
-  const shBox = await sh.eval(`(() => { const r = document.getElementById('username').shadowRoot.querySelector('input').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  await sh.click(shBox.x, shBox.y);
-  await sh.waitFor(`!!document.querySelector('[data-ward-menu]')`, 10000);
-  await sleep(600);
-  rows = await menuButtons(sh);
-  const shAnn = rows.find((r) => r.text.endsWith('ann'));
-  assert.ok(shAnn, `shadow DOM menu rows: ${JSON.stringify(rows.map((r) => r.text))}`);
-  await sh.click(shAnn.x, shAnn.y);
-  await sh.waitFor(`document.getElementById('password').value === 'pw-ann'`, 5000);
-  assert.deepEqual(await sh.eval(`[document.getElementById('username').value, document.getElementById('password').value, document.getElementById('submit').disabled]`),
-    ['ann', 'pw-ann', false], 'shadow DOM inputs filled and submit button enabled');
-  await sh.close();
-  console.log('shadow DOM web-component login fills from the menu');
+  // 4b. Shadow DOM web components. Page focus may show only the inert hint.
+  // Exercise both opening it and dismissing it to click the real input.
+  for (const viaHint of [true, false]) {
+    const sh = await b.newPage('https://login.test/shadow');
+    await sh.send('DOM.enable');
+    const menu = `!!document.querySelector('[data-ward-menu]')`;
+    await sh.waitFor(menu, 10000);
+    await sleep(600); // same click guard as the full menu
+    const hint = await menuButtons(sh);
+    assert.deepEqual(hint.map((r) => r.text), ['Fill with Ward'], 'autofocus names no login');
+    await sh.key('Enter', 'Enter', 13);
+    assert.deepEqual(await sh.eval(`[document.getElementById('username').value, document.getElementById('password').value,
+      document.getElementById('submit').disabled]`), ['', '', true], 'Enter on the hint fills nothing');
+    assert.deepEqual((await menuButtons(sh)).map((r) => r.text), ['Fill with Ward']);
+    if (viaHint) await sh.click(hint[0].x, hint[0].y);
+    else {
+      await sh.key('Escape', 'Escape', 27);
+      await sh.waitFor('!' + menu, 3000);
+      const box = await sh.eval(`(() => { const r = document.getElementById('username').shadowRoot.querySelector('input').getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await sh.click(box.x, box.y);
+    }
+    await sh.waitFor(menu, 10000);
+    await sleep(600);
+    rows = await menuButtons(sh);
+    const shAnn = rows.find((r) => r.text.endsWith('ann'));
+    assert.ok(shAnn, `shadow DOM menu rows: ${JSON.stringify(rows.map((r) => r.text))}`);
+    await sh.click(shAnn.x, shAnn.y);
+    await sh.waitFor(`document.getElementById('password').value === 'pw-ann'`, 5000);
+    assert.deepEqual(await sh.eval(`[document.getElementById('username').value, document.getElementById('password').value, document.getElementById('submit').disabled]`),
+      ['ann', 'pw-ann', false], 'shadow DOM inputs filled and submit button enabled');
+    await sh.close();
+  }
+  console.log('shadow DOM login fills through the hint and a direct field click');
 
   // 5. A billing form like Skipify's paylink (floating labels, autocomplete="off", a state <select>): the menu under
   // "First name" lists the identity and a click fills the address; under "Card number" the card, and a click fills it.

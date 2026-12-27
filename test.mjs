@@ -1604,7 +1604,8 @@ console.log('background cache, write, RP, and save-scope checks ok');
 const popupSource = await readFile('./popup.js', 'utf8');
 const popupProgram = popupSource
   .replace(/^import[^\n]*\n/gm, '')
-  .replace(/\nstart\(\)\.catch\([\s\S]*\);\s*$/, '\n')
+  // The harness starts each popup itself. A bundled popup can have declarations after this call.
+  .replace(/^start\(\)\.catch\(.*\);$/m, '')
   + `\nthis.__popup = { start, move, adoptAccounts, closeSave, loginView, settingsView, lockAll, getAccounts: () => accounts, getPk: () => pk, getSv: () => sv, getApp: () => app };\n`;
 
 function popupStorage(name, initial, notify) {
@@ -1730,7 +1731,7 @@ function makePopup(hash, initial = {}, options = {}) {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
     bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes, touch, pin, storeSync, strip, fillFormTab: async () => 0, formFrameAllowed,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
-    crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
+    crypto: globalThis.crypto || nodeCrypto.webcrypto, TextEncoder, TextDecoder, URL, Intl, structuredClone, innerWidth: 380,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
     addEventListener: () => {}, ResizeObserver: class { observe() {} }, screen: { availHeight: 900 }, innerHeight: 600,
   };

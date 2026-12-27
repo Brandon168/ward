@@ -10,14 +10,16 @@ Reply once with `window.wardReceive({v:1,id,result})` or
 `window.wardReceive({v:1,id,error:"Safe message"})`. Use structured arguments,
 never interpolate values into code. IDs are opaque strings. Safari installs
 the same object before loading the app and calls its extension-only
-`browser.runtime.sendNativeMessage` internally. Its list sets `fillOnly:true` to hide edit, copy and sync controls.
+`browser.runtime.sendNativeMessage` internally. Its list sets `fillOnly:true` to hide edit, copy, reveal and sync controls.
+In this mode `detail` confirms the selected item and returns a Summary only.
+Fill data moves directly between the native host and extension, outside the view.
 Send `window.wardReceive({v:1,id:"",result:{locked:true}})` on automatic lock.
 Destroy the web view when backgrounding. Native owns authorization on every
 call, server state, lock timer, clipboard clearing and any fill target checks.
 
 | action | payload | result |
 |---|---|---|
-| list | {} | {locked:boolean,items:Summary[],site?:string,canFill?:boolean,signedOut?:boolean} |
+| list | {} | {locked:boolean,items:Summary[],site?:string,canFill?:boolean,fillOnly?:boolean,signedOut?:boolean} |
 | unlock | {} for biometric or {password} | {} then UI calls list |
 | login | {server,email,password} | {} then list or TwoStep |
 | twoStep | {challenge,provider,code} | {} then list or TwoStep |
@@ -47,3 +49,4 @@ TwoStep is `{challenge:string,providers:number[]}`. The challenge is an opaque
 short-lived handle to native login state. Provider 0 is an authenticator,
 1 is email (native sends the code), 3 is YubiKey OTP and -1 verifies a new device. Return another challenge
 to retry. Clear the pending state on success, timeout, lock or dismissal.
+Cancel and Escape send `lock` to discard a pending challenge.
