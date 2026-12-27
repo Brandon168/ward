@@ -21,8 +21,7 @@ function request(action, payload = {}) {
     waiting.set(id, {resolve, reject, timer:setTimeout(fail, 60000)});
     try {
       const host = window.webkit?.messageHandlers?.ward;
-      if (host) host.postMessage(message);
-      else browser.runtime.sendNativeMessage('ward', message).then(receive, fail);
+      host.postMessage(message);
     } catch { fail(); }
   });
 }
@@ -99,7 +98,7 @@ async function refresh(id) {
   if (epoch !== generation) return;
   if (result?.locked !== false || result.signedOut) return locked(!!result?.signedOut);
   context = result;
-  vault = result.items;
+  vault = result.items.map(i => ({...i, a:i.id}));
   chosen = vault.find(i => i.id === id);
   current = editing = null;
   showList();
@@ -124,7 +123,7 @@ function showList() {
   const detail = split && h('div', {className:'detail'});
   const pane = split && h('div', {className:'pane'}, detail);
   const used = Object.create(null), ranks = new Map();
-  for (const i of vault) { i.a = i.id; used[i.a + ':' + i.id] = i.used || 0; ranks.set(i.a, i.rank || 0); }
+  for (const i of vault) { used[i.a + ':' + i.id] = i.used || 0; ranks.set(i.a, i.rank || 0); }
   const site = context.site;
   const here = site ? bw.suggestions(vault, site, () => null, a => ranks.get(a), used) : [];
   const recent = vault.filter(i => i.used && !here.includes(i)).sort((a,b) => b.used - a.used).slice(0,5);
@@ -139,7 +138,7 @@ function showList() {
   const list = h('div', {className:'list'});
   const status = alertLine();
   const tool = (name, title, fn) => h('button', {title, ariaLabel:title, onclick:e => run(e.currentTarget, fn)}, icon(name, 17));
-  const buttons = [tool('plus', 'New login', () => edit({type:1})),
+  const buttons = context.fillOnly ? [tool('lock', 'Lock vault', lock)] : [tool('plus', 'New item', () => edit({type:kind || 1})),
     tool('sync', 'Sync now', async () => { await request('sync'); await refresh(chosen?.id); }),
     tool('lock', 'Lock vault', lock)];
   let rows = [], drawn, selected;
@@ -210,6 +209,7 @@ function showList() {
 }
 
 function facts(i) {
+  const actions = bw.ward().actions(typeOf(i), !!context.canFill, !!context.fillOnly);
   const cells = [];
   function value(label, text, key, secret = false) {
     if (!text && key !== 'totp') return;
@@ -220,7 +220,7 @@ function facts(i) {
       val.textContent = visible ? text : '••••••••';
       b.textContent = visible ? 'Hide' : 'Show';
     }, 'quiet');
-    const copy = key && button(icon('copy'), async b => {
+    const copy = !context.fillOnly && key && button(icon('copy'), async b => {
       await request('copy', {id:i.id, field:key});
       b.classList.add('done');
     }, 'quiet');
@@ -230,15 +230,15 @@ function facts(i) {
   }
   value('Username', i.username, 'username');
   value('Password', i.password, 'password', true);
-  if (i.hasTotp || i.totp) value('One-time code', '', 'totp', true);
+  if (!context.fillOnly && (i.hasTotp || i.totp)) value('One-time code', '', 'totp', true);
   for (const url of i.uris || []) value('Website', url);
-  for (const [key,v] of Object.entries(i.card || i.identity || {})) value(key, v, null, true);
+  for (const [key,v] of Object.entries(i.card || i.identity || {})) value(caption(key), v, null, true);
   value('Notes', i.notes, 'notes', true);
   const fill = mode => request('fill', {id:i.id, mode});
-  return [h('div', {className:'bar dhead'}, avatar(i,true), title(i.name || '(no name)'),
-    button('Edit', () => edit(i))), context.canFill && typeOf(i) === 1 &&
+  return [detailHead(i,
+    (actions & 2) && button('Edit', () => edit(i))), (actions & 1) &&
     h('div', {className:'inline wrap'}, button('Fill', () => fill('form'), 'primary'),
-      button('Fill username', () => fill('username')), button('Fill password', () => fill('password'))),
+      (actions & 4) && button('Fill username', () => fill('username')), (actions & 8) && button('Fill password', () => fill('password'))),
     h('div', {className:'details card'}, ...cells), alertLine()].filter(Boolean);
 }
 function back() {
@@ -253,6 +253,9 @@ function single() {
   render(h('div', {className:'bar'}, button('Back', back, 'link'), button('Lock', lock)), ...facts(current));
   app.querySelector('button').focus();
 }
+function caption(key) {
+  return key[0].toUpperCase() + key.slice(1).replace(/[A-Z]/g, c => ' ' + c.toLowerCase());
+}
 function edit(i) {
   ++epoch;
   editing = i;
@@ -260,10 +263,26 @@ function edit(i) {
   const notes = h('textarea', {value:i.notes || '', rows:4}), totp = input('password', i.totp);
   name.required = true;
   const urls = (i.uris?.length ? i.uris : ['']).map(url => input('text', url));
-  const login = typeOf(i) === 1;
-  render(h('div', {className:'bar'}, title(i.id ? 'Edit item' : 'New login'), button('Lock', lock)),
+  const fields = bw.ward().fields(typeOf(i));
+  const login = fields === 1;
+  const section = fields === 2 ? 'card' : fields === 4 ? 'identity' : null;
+  const keys = fields === 2 ? CARD_FIELDS : fields === 4 ? IDENTITY_FIELDS : [];
+  const extras = keys.map(key => {
+    const masked = ['ssn','number','code','passportNumber','licenseNumber'].includes(key);
+    return [key, input(masked ? 'password' : 'text', i[section]?.[key])];
+  });
+  const urlRows = h('div', {className:'urls'}, urls.map(u => field('Website',u)));
+  const add = button('Add URL', () => {
+    const url = input();
+    urls.push(url);
+    urlRows.append(field('Website',url));
+    url.focus();
+  }, 'link');
+  const itemKind = KINDS.find(([k]) => k === typeOf(i))[2];
+  render(h('div', {className:'bar'}, title(i.id ? 'Edit item' : 'New ' + itemKind), button('Lock', lock)),
     form(async () => {
       const item = {...i, name:name.value, notes:notes.value};
+      if (section) item[section] = Object.fromEntries(extras.map(([key, control]) => [key,control.value]));
       if (login) {
         const entries = urls.map((u,n) => [u.value.trim(), i.m?.[n] ?? null]).filter(([url]) => url);
         Object.assign(item, {username:user.value, password:password.value, totp:totp.value,
@@ -273,7 +292,8 @@ function edit(i) {
       query = ''; kind = 0;
       await refresh(result.id);
     }, field('Name', name), login && field('Username', user), login && field('Password', password),
-    login && urls.map(u => field('Website', u)), login && field('One-time code secret', totp),
+    login && urlRows, login && add, login && field('One-time code secret', totp),
+    extras.map(([key, control]) => field(caption(key),control)),
     field('Notes', notes), submit('Save'), button('Cancel', back, 'link')));
   name.focus();
 }

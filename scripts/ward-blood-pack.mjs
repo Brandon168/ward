@@ -39,13 +39,26 @@ popup = replace(popup, '        const next = rows[Math.max', '\n', '        cons
 popup = replace(popup, '  here = matchUrl ?', '\n', '  here = matchUrl ? bw.suggestions(vault, matchUrl, (i) => equiv.get(i.a), rank, st.used) : [];');
 popup = replace(popup, '  const draw = () => {\n    kinds.replaceChildren', '    rows = [];', `  const groupsFor = project(vault, here, recentAll.filter(i => !hereSet.has(i)).slice(0, 5), textOf, siteHost);
   const draw = () => {
-    kinds.replaceChildren(...chips(kind, t => { kind = t; kindPicked = true; selectedKey = null; draw(); remember(); q.focus(); }));
+    if (!typing) kinds.replaceChildren(...chips(kind, t => { kind = t; kindPicked = true; selectedKey = null; draw(); remember(); q.focus(); }));
     const s = q.value.trim().toLowerCase();
     const groups = groupsFor(kind, s);
 `);
 popup = replace(popup, '  if (split) render(', '  // A checkout-looking', '  vaultLayout(pane, search, btns, kinds, list, statusLine, update, foot);\n');
-popup = popup.replace("const CHUNK = 30;", "const CHUNK = 16;");
+// Only visible rows get buttons. Reuse row nodes still in the viewport
+// when a keystroke narrows a list. Never keep a node across vault views.
+popup = replace(popup, '      const el = itemRow(next.item);', '\n', '      const el = retained?.get(next.item) || itemRow(next.item);');
+popup = replace(popup, '    rows = [];\n    queue = [];', '    qi = 0;', `    retained = rows.length ? new Map(rows.slice(0, CHUNK).map(r => [r.item, r.el])) : null;
+    rows = [];
+    queue = [];
+`);
+popup = replace(popup, '  const CHUNK = 30;', '\n', '  let retained; const CHUNK = selectedKey ? 30 : 16;');
+popup = replace(popup, "      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name)", '\n',
+  '      detailHead(i, fillBtn, editBtn),');
+popup = replace(popup, '  const byKey = new Map(vault.map', '\n', '  const byKey = st.used && Object.keys(st.used).length ? new Map(vault.map(i => [keyOf(i), i])) : null;');
 popup = popup.replace("id: 'search', type: 'search'", "id: 'search', ariaLabel: 'Search Ward', type: 'search'");
+popup = replace(popup, '  const fillable = (i) => canFill', '\n',
+  '  const fillable = i => !!(bw.ward().actions(typeOf(i), canFill && (typeOf(i) === 1 ? here.includes(i) : formPage), false) & 1);');
+popup = popup.replace("if (t !== 1) return otherEditView", "if (!(bw.ward().fields(t) & 1)) return otherEditView");
 put('chromium/popup.js', compact(popup + '\n' + view));
 
 // Exercise the original guard against the actual candidate including all
@@ -60,7 +73,7 @@ try {
 // Classic scripts work with WKWebView's file URLs, without relaxing file
 // origin protections for ES module imports or fetching the WASM over HTTP.
 const plain = s => s.replace(/^export /gm, '');
-const common = popupPart('const typeOf =', 'const kindName =') +
+const common = plain(cut(read('bw.js'), 'export const CARD_FIELDS =', 'const nonEmpty =')) + popupPart('const typeOf =', 'const kindName =') +
   popupPart('function h(tag,', '// Who is signing in:') +
   popupPart('const ICONS =', '// Windows background.js opens') +
   popupPart('const searchText =', 'function vaultView()');

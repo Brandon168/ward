@@ -8,9 +8,13 @@ pub fn panes(width: f32, selected: bool) -> u32 {
 
 @export("find")
 pub fn find(text: [u8], query: [u8]) -> bool {
+    if query.len() == 0 { return true }
     if query.len() > text.len() { return false }
     for i in 0..(text.len() - query.len() + 1) {
-        if text[i..(i + query.len())] == query { return true }
+        if text[i] != query[0] { continue }
+        let j = 1u64
+        while j < query.len() && text[i+j] == query[j] { j += 1 }
+        if j == query.len() { return true }
     }
     false
 }
@@ -71,4 +75,31 @@ pub fn section(filter: i32, kind: i32, here: bool, recent: bool, searching: bool
     if here { return 1 }
     if !searching && filter == 0 && recent { return 2 }
     3
+}
+
+// Detail toolbar. Bit 1 fills a whole form, 2 edits, 4 and 8 fill
+// focused login fields. The browser/native host independently authorizes
+// each operation. A Safari picker never has vault editing capability.
+@export("actions")
+pub fn actions(kind: i32, can_fill: bool, picker: bool) -> i32 {
+    let edit = if picker { 0 } else { 2 }
+    if !can_fill { return edit }
+    match kind {
+        1 => if picker { 13 } else { edit + 1 }
+        3 => edit + 1
+        4 => edit + 1
+        _ => edit
+    }
+}
+
+// Which controls compose an editor. The host renders real password and
+// text inputs so composition, keyboard navigation and autofill still work.
+@export("fields")
+pub fn fields(kind: i32) -> i32 {
+    match kind {
+        1 => 1 // login
+        3 => 2 // card
+        4 => 4 // identity
+        _ => 0 // name and notes
+    }
 }
