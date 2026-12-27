@@ -20,17 +20,31 @@ struct Server {
         return URLSession(configuration: config, delegate: Direct(), delegateQueue: nil)
     }()
     init(_ address: String, transport: Transport? = nil) throws {
-        guard let u = URL(string: address), u.scheme == "https", let host = u.host, !host.isEmpty,
-              u.user == nil, u.password == nil, u.query == nil, u.fragment == nil, u.path == "/" || u.path.isEmpty else { throw Failure.invalid }
+        // Accept what people type: a bare host gets https://, and spaces or a
+        // trailing slash are trimmed. Only HTTPS is ever allowed.
+        var clean = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.range(of: "://") == nil { clean = "https://" + clean }
+        while clean.hasSuffix("/") { clean.removeLast() }
+        guard let u = URL(string: clean), u.scheme?.lowercased() == "https", let host = u.host, !host.isEmpty,
+              u.user == nil, u.password == nil, u.query == nil, u.fragment == nil, u.path == "/" || u.path.isEmpty else {
+            wardAuth.error("server address rejected")
+            throw Failure.address
+        }
         origin = "https://" + host.lowercased() + (u.port.map { ":\($0)" } ?? "")
         if ["https://vault.bitwarden.com", "https://vault.bitwarden.eu"].contains(origin) {
             api = origin.replacingOccurrences(of: "vault.", with: "api.")
             identity = origin.replacingOccurrences(of: "vault.", with: "identity.")
         } else { api = origin + "/api"; identity = origin + "/identity" }
         send = transport ?? { request in
-            let (data, response) = try await Self.session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw Failure.network }
-            return (http.statusCode, (try? data.object()) ?? [:])
+            do {
+                let (data, response) = try await Self.session.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw Failure.network }
+                return (http.statusCode, (try? data.object()) ?? [:])
+            } catch let error as Failure { throw error } catch {
+                // URLError codes (DNS, TLS, timeout) are not secret.
+                wardAuth.error("transport failed: \(Int((error as NSError).code), privacy: .public)")
+                throw Failure.network
+            }
         }
     }
     func post(_ path: String, _ obj: Object, form: Bool = false, email: String? = nil) async throws -> (Int,Object) {
@@ -49,11 +63,20 @@ struct Server {
         return try await send(req)
     }
     func prelogin(_ email: String) async throws -> KDF {
+        var last = 0
         for base in [identity, api] {
             let (status, json) = try await post(base + "/accounts/prelogin", ["email":email])
-            if status == 200 { return try JSONDecoder().decode(KDF.self, from: json.json()) }
+            wardAuth.info("prelogin status \(status, privacy: .public)")
+            if status == 200 {
+                do { return try JSONDecoder().decode(KDF.self, from: json.json()) }
+                catch {
+                    wardAuth.error("prelogin: unexpected KDF answer")
+                    throw Failure.address
+                }
+            }
+            last = status
         }
-        throw Failure.network
+        throw Failure.server(last)
     }
     func request(_ path: String, tokens: inout Data, method: String = "GET", body: Object? = nil) async throws -> Object {
         guard let url = URL(string: api + path) else { throw Failure.invalid }
@@ -70,10 +93,18 @@ struct Server {
             let (status, obj) = try await send(req)
             if (200..<300).contains(status) { return obj }
             if status == 409 { throw Failure.conflict }
-            guard status == 401, attempt == 0 else { throw Failure.network }
+            guard status == 401, attempt == 0 else {
+                wardAuth.error("api status \(status, privacy: .public)")
+                if status == 401 { throw Failure.authentication }
+                throw Failure.server(status)
+            }
             let (code, fresh) = try await post(identity + "/connect/token",
                 ["grant_type":"refresh_token", "client_id":"mobile","refresh_token":try t.required("refresh_token")], form:true)
-            guard code == 200 else { throw Failure.authentication }
+            wardAuth.info("refresh status \(code, privacy: .public)")
+            guard code == 200 else {
+                if code == 400 || code == 401 { throw Failure.authentication }
+                throw Failure.server(code)
+            }
             tokens = try Self.tokenPair(fresh.merging(["refresh_token":try t.required("refresh_token")]) { value,_ in value })
         }
         throw Failure.authentication
@@ -110,24 +141,50 @@ final class Login {
         }
         let (status, json) = try await server.post(server.identity + "/connect/token", form, form:true, email:email)
         if status != 200 {
+            // A server asking for two-step names its methods in
+            // TwoFactorProviders2 (object keyed by provider id) and/or
+            // TwoFactorProviders (array). Either may hold methods Ward cannot
+            // finish here, such as WebAuthn (7) or Duo (2).
             let offered = json.obj("TwoFactorProviders2").merging(json.obj("twoFactorProviders2")) { a,_ in a }
+            let listed = (json["TwoFactorProviders"] as? [Any] ?? json["twoFactorProviders"] as? [Any] ?? []).compactMap { $0 as? Int }
+            var candidates = Set(listed)
+            for key in offered.keys { if let n = Int(key) { candidates.insert(n) } }
+            let said = [json.str("error_description"), json.str("error"), json.obj("ErrorModel").str("Message")]
+                .joined(separator: " ").lowercased()
             let first = providers.isEmpty
-            if !offered.isEmpty { providers = [0,1,3].filter { offered[String($0)] != nil } }
-            if String(describing: json).lowercased().contains("new device") { providers = [-1] }
-            guard !providers.isEmpty, status == 400 else { throw Failure.rejected }
+            if !candidates.isEmpty { providers = [0,1,3].filter { candidates.contains($0) } }
+            if said.contains("new device") || candidates.contains(-1) { providers = [-1] }
+            wardAuth.notice("token status \(status, privacy: .public), methods \(candidates.count, privacy: .public), supported \(providers.count, privacy: .public), code \(continuation != nil, privacy: .public)")
+            if continuation != nil { throw Failure.twoStepCode }
+            guard !providers.isEmpty else {
+                if !candidates.isEmpty { throw Failure.twoStepUnsupported }
+                if status == 400 || status == 401 { throw Failure.rejected }
+                throw Failure.server(status)
+            }
+            guard status == 400 else { throw Failure.server(status) }
             if first && providers.contains(1) {
                 let (code,_) = try await server.post(server.api + "/two-factor/send-email-login", ["email":email,"masterPasswordHash":hash,"deviceIdentifier":device])
+                wardAuth.notice("two-factor email status \(code, privacy: .public)")
                 if code != 200 { providers.removeAll { $0 == 1 } }
-                if providers.isEmpty { throw Failure.network }
+                if providers.isEmpty { throw Failure.server(code) }
             }
             challenge = UUID().uuidString
             return nil
         }
         let wrapped = json["Key"] as? String ?? json.str("key")
-        let key = try VaultKey(master.decrypt(wrapped))
+        guard !wrapped.isEmpty else {
+            wardAuth.error("token ok but no vault key")
+            throw Failure.server(status)
+        }
+        let key: VaultKey
+        do { key = try VaultKey(master.decrypt(wrapped)) } catch {
+            wardAuth.error("vault key decrypt failed")
+            throw Failure.decrypt
+        }
         var tokens = try Server.tokenPair(json)
         let sync = try await server.request("/sync", tokens:&tokens)
         try validateSync(sync, wrapped:wrapped)
+        wardAuth.info("login sync ok")
         return try (Snapshot(account:UUID(), server:server.origin, email:email, device:device, protectedKey:wrapped,
                              kdf:kdf, passwordAt:Date(), tokens:key.encrypt(tokens), sync:sync.json()), key)
     }

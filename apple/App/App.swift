@@ -62,10 +62,55 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         UIPasteboard.general.setItems([["public.utf8-plain-text":text]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(30)])
     }
     private static let failed = "Ward couldn't complete this request. Check your details and connection."
-    // In order, off the path that shows the vault.
+    // A plain message for each failure kind. Never built from server text, so
+    // nothing a server sends can reach the screen or the log.
+    private static func message(_ error: Error) -> String {
+        guard let failure = error as? Failure else { return failed }
+        switch failure {
+        case .conflict: return "This item changed. Sync and try again."
+        case .locked: return "Unlock Ward again."
+        case .address: return "Check the server address. Use an address like https://vault.example.com."
+        case .kdfUnsupported: return "This server uses a key derivation setting Ward can't use."
+        case .twoStepUnsupported: return "This server asks for a two-step method Ward can't finish here, such as a security key or Duo. Use an authenticator app, email code or YubiKey OTP."
+        case .twoStepCode: return "That two-step code wasn't accepted. Try again."
+        case .rejected: return "The server rejected that email or master password."
+        case .network: return "Ward couldn't reach the server. Check the address and your connection."
+        case .keychain: return "Ward couldn't open its secure storage. Check that the App Group and Keychain are available."
+        case .decrypt: return "Ward couldn't decrypt the vault. Check the master password and try again."
+        case .authentication: return "Ward couldn't unlock. Check your master password, or sign in again."
+        case .invalid: return "Check the server address, email and master password."
+        case .server(let code): return "The server answered with HTTP \(code). Check the address and try again."
+        default: return failed
+        }
+    }
+    // The error kind only: no associated values that could carry data.
+    private static func kind(_ error: Error) -> String {
+        guard let failure = error as? Failure else { return "unexpected" }
+        switch failure {
+        case .conflict: return "conflict"
+        case .locked: return "locked"
+        case .address: return "address"
+        case .kdfUnsupported: return "kdf"
+        case .twoStepUnsupported: return "two-step unsupported"
+        case .twoStepCode: return "two-step code"
+        case .rejected: return "rejected"
+        case .network: return "network"
+        case .keychain: return "keychain"
+        case .decrypt: return "decrypt"
+        case .authentication: return "authentication"
+        case .invalid: return "invalid"
+        case .unsupported: return "unsupported"
+        case .changed: return "changed"
+        case .server(let code): return "http \(code)"
+        default: return "unexpected"
+        }
+    }
     private static let publishing = DispatchQueue(label:"Ward.identities",qos:.utility)
     private var gate: Gate?
     private let index = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
+    // /var and /private/var are the same file on a device. Compare the
+    // standardized, symlink-free path so a message is never dropped.
+    private lazy var entry: URL? = index?.resolvingSymlinksInPath().standardizedFileURL
     private var initial = true
     private var web: WKWebView?
     private var timeout: Task<Void,Never>?
@@ -107,7 +152,12 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 guard !Task.isCancelled else { return }
                 self?.expire()
                 self?.reply(["v":1,"id":"","result":["locked":false]])
-            } catch { if !Task.isCancelled { self?.gate?.fail(Self.failed) } }
+            } catch {
+                if !Task.isCancelled {
+                    wardAuth.error("unlock failed: \(Self.kind(error), privacy: .public)")
+                    self?.gate?.fail(Self.message(error))
+                }
+            }
         }
     }
     private func expire() {
@@ -138,7 +188,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard initial, action.targetFrame?.isMainFrame == true, action.request.url == index else { decisionHandler(.cancel); return }
+        let target = action.request.url?.resolvingSymlinksInPath().standardizedFileURL
+        guard initial, action.targetFrame?.isMainFrame == true, target != nil, target == entry else { decisionHandler(.cancel); return }
         initial = false
         decisionHandler(.allow)
     }
@@ -155,8 +206,12 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         }
     }
     func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage) {
-        guard message.webView === web, web?.url == index, message.frameInfo.isMainFrame,
-              let body = message.body as? Object, body["v"] as? Int == 1, let id = body["id"] as? String else { return }
+        guard message.webView === web, message.webView?.url?.resolvingSymlinksInPath().standardizedFileURL == entry,
+              entry != nil, message.frameInfo.isMainFrame,
+              let body = message.body as? Object, body["v"] as? Int == 1, let id = body["id"] as? String else {
+            wardAuth.error("script message dropped")
+            return
+        }
         let action = body.str("action")
         if action == "lock" { finishPrompt(); task?.cancel(); timeout?.cancel() }
         task = Task { [weak self,session] in
@@ -166,11 +221,14 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 if ["login","unlock","twoStep"].contains(action), !Task.isCancelled {
                     self?.expire()
                 }
-            } catch Failure.conflict { envelope["error"] = "This item changed. Sync and try again." }
+            } catch Failure.conflict { envelope["error"] = Self.message(Failure.conflict) }
             catch Failure.locked {
                 self?.reply(["v":1,"id":"","result":["locked":true]])
-                envelope["error"] = "Unlock Ward again."
-            } catch { envelope["error"] = Self.failed }
+                envelope["error"] = Self.message(Failure.locked)
+            } catch {
+                wardAuth.error("\(action, privacy: .public) failed: \(Self.kind(error), privacy: .public)")
+                envelope["error"] = Self.message(error)
+            }
             if !Task.isCancelled { self?.reply(envelope,open:action == "list" && envelope.obj("result")["locked"] as? Bool == false) }
         }
     }

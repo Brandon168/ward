@@ -1,6 +1,7 @@
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {writeFileSync,readFileSync} from 'node:fs';
+import {generateKeyPairSync,publicEncrypt,constants as rsa} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {makeMasterKey,passwordHash,stretch,encrypt,b64,passkeyCreate,passkeyGet,b64u,decrypt,matches as match} from '../../bw.js';
 process.chdir(fileURLToPath(new URL('../',import.meta.url)));
@@ -29,5 +30,18 @@ const pages=['https://app.example.com/login','https://example.com/','https://exa
 const uris=['example.com','https://example.com','http://example.com/','https://example.com:8443','EXAMPLE.com/a','https://app.example.com/login','app.example.com','evilexample.com','https://example.com.evil.test',
  'https://github.io','b.github.io','a.github.io','city.kobe.jp','other.kobe.jp','bar.ck','a.foo.bar.ck','www.ck','192.0.2.7','192.0.2.8','http://localhost','localhost:8443','https://bücher.de','ftp://example.com','','app\\.example\\.com','('];
 const matches=pages.flatMap(page=>uris.flatMap(uri=>[null,0,1,2,3,4,5].map(mode=>({page,uri,mode,ok:!!uri&&!uri.startsWith('ftp:')&&match({uris:[uri],m:[mode]},page)}))));
-writeFileSync('.build/input.json',JSON.stringify({matches,password,email,kdf,argon,auth:await passwordHash(mk,password),wrapped,
+// A real organization RSA key as Bitwarden/Vaultwarden stores it: profile.privateKey
+// is the user-key-encrypted PKCS#8 PrivateKeyInfo DER, and each organization key
+// is "4." + base64 RSA-OAEP-SHA1 with the organization's public key.
+const pair=generateKeyPairSync('rsa',{modulusLength:2048});
+const pkcs8=pair.privateKey.export({type:'pkcs8',format:'der'}), pkcs1=pair.privateKey.export({type:'pkcs1',format:'der'});
+const orgId=crypto.randomUUID(), orgKey=crypto.getRandomValues(new Uint8Array(64));
+const orgWrapped='4.'+publicEncrypt({key:pair.publicKey,padding:rsa.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha1'},Buffer.from(orgKey)).toString('base64');
+const orgEnc=s=>encrypt(s,orgKey);
+const org={pkcs8:b64(pkcs8),pkcs1:b64(pkcs1),
+ id:orgId,key:orgWrapped,
+ profile:{id:crypto.randomUUID(),key:wrapped,privateKey:await enc(pkcs8),organizations:[{id:orgId,key:orgWrapped}]},
+ cipher:{type:1,id:crypto.randomUUID(),organizationId:orgId,name:await orgEnc('Organization item'),
+  login:{username:await orgEnc('org-fixture'),password:await orgEnc('org-password'),uris:[{uri:await orgEnc('https://org.example.org')}]}}};
+writeFileSync('.build/input.json',JSON.stringify({matches,password,email,kdf,argon,auth:await passwordHash(mk,password),wrapped,org,
  argonKey:b64(await makeMasterKey(password,email,argon)), sync:{profile:{id:crypto.randomUUID(),key:wrapped},ciphers}}));

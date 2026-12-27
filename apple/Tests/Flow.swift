@@ -51,6 +51,21 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let pending = try await login.finish()
         try check(pending == nil && login.providers == [0])
         let pair = try await login.finish(["challenge":login.challenge,"provider":0,"code":"123456"])!
+        // A PKCS#8 organization RSA key (what Vaultwarden stores in
+        // profile.privateKey) unwraps to PKCS#1 and decrypts "4." org keys.
+        let org = fixture.obj("org")
+        let pkcs8 = try Data(url64: org.str("pkcs8")), pkcs1 = try Data(url64: org.str("pkcs1"))
+        try check(pkcs8 != pkcs1 && VaultKey.pkcs1(pkcs8) == pkcs1 && VaultKey.pkcs1(pkcs1) == pkcs1)
+        let orgs = try pair.1.organizations(org.obj("profile"))
+        try check(orgs.count == 1)
+        let orgKey = orgs[org.str("id")]!
+        try check(try orgKey.text(org.obj("cipher").str("name")) == "Organization item")
+        var orgState = pair.0
+        orgState.sync = try (["profile":org.obj("profile"),"ciphers":[org.obj("cipher")]] as Object).json()
+        let orgVault = try Vault(orgState, pair.1)
+        try check(orgVault.items.count == 1 && orgVault.items[0].summary.str("username") == "org-fixture"
+                    && orgVault.items[0].summary["password"] == nil)
+        print("Native PKCS#8 organization key decrypt passed")
         var state = pair.0
         let store = Storage(folder:folder,key:SymmetricKey(size:.bits256),readBiometric:{ _ in pair.1.bytes },enroll:{_,_ in})
         let session = Session(storage:{store},transport:server.send,publish:{ _ in },prompt:{ _ in password },copy:{ _ in fatalError() })

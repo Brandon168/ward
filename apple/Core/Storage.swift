@@ -45,7 +45,11 @@ struct Keychain {
         var value: CFTypeRef?
         let result = SecItemCopyMatching(q as CFDictionary, &value)
         if result == errSecItemNotFound { throw Failure.invalid }
-        guard result == errSecSuccess, let data = value as? Data else { throw Failure.locked }
+        guard result == errSecSuccess, let data = value as? Data else {
+            // OSStatus is not secret. Biometric prompts are the user's call.
+            wardAuth.error("keychain load OSStatus \(Int(result), privacy: .public), biometric \(biometric, privacy: .public)")
+            throw biometric ? Failure.locked : Failure.keychain
+        }
         return data
     }
     func add(_ name: String, _ data: Data, biometric: Bool = false) throws {
@@ -53,17 +57,25 @@ struct Keychain {
         q[kSecValueData as String] = data
         if biometric {
             guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-                                                            .biometryCurrentSet, nil) else { throw Failure.authentication }
+                                                            .biometryCurrentSet, nil) else {
+                wardAuth.error("keychain acl unavailable")
+                throw Failure.keychain
+            }
             q[kSecAttrAccessControl as String] = acl
         } else {
             q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         }
-        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw Failure.authentication }
+        let result = SecItemAdd(q as CFDictionary, nil)
+        guard result == errSecSuccess else {
+            wardAuth.error("keychain add OSStatus \(Int(result), privacy: .public)")
+            throw Failure.keychain
+        }
     }
     func deviceKey() throws -> SymmetricKey {
         do { return SymmetricKey(data: try load("cache")) }
         catch Failure.invalid {
-            try add("cache", Data.random(32))
+            // Another process may create the shared key at the same moment.
+            try? add("cache", Data.random(32))
             return SymmetricKey(data: try load("cache"))
         }
     }
@@ -82,7 +94,10 @@ struct Storage {
     static func shared() throws -> Storage {
         let info = Bundle.main.infoDictionary ?? [:]
         guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")),
-              let group = info["WardKeyGroup"] as? String, !group.isEmpty else { throw Failure.locked }
+              let group = info["WardKeyGroup"] as? String, !group.isEmpty else {
+            wardAuth.error("app group container or key group missing")
+            throw Failure.keychain
+        }
         let chain = Keychain(group: group)
         return try Storage(folder: folder, key: chain.deviceKey(),
             readBiometric: { try chain.load($0.uuidString, biometric: true) },
@@ -107,9 +122,15 @@ struct Storage {
     }
     func commit(_ snapshot: inout Snapshot, replacing old: UUID?) throws {
         let fd = open(folder.appendingPathComponent("ward.lock").path, O_CREAT | O_RDWR, 0o600)
-        guard fd >= 0 else { throw Failure.locked }
+        guard fd >= 0 else {
+            wardAuth.error("app group lock open failed: \(Int(errno), privacy: .public)")
+            throw Failure.keychain
+        }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw Failure.locked }
+        guard flock(fd, LOCK_EX) == 0 else {
+            wardAuth.error("app group lock failed: \(Int(errno), privacy: .public)")
+            throw Failure.keychain
+        }
         if let old {
             guard try isCurrent(old) else { throw Failure.changed }
         } else if FileManager.default.fileExists(atPath:file.path) { throw Failure.changed }

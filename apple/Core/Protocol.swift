@@ -1,10 +1,20 @@
 import Foundation
 import CryptoKit
 import CommonCrypto
+import OSLog
 import Security
 
 typealias Object = [String: Any]
-enum Failure: Error { case invalid, locked, changed, network, rejected, unsupported, conflict, authentication }
+enum Failure: Error {
+    case invalid, locked, changed, network, rejected, unsupported, conflict, authentication
+    // Distinct login and storage failures so the UI can say what went wrong.
+    // Never carries a secret: only a kind or a public HTTP status.
+    case address, kdfUnsupported, twoStepUnsupported, twoStepCode, keychain, decrypt, server(Int)
+}
+
+// Non-secret diagnostics: stages, HTTP status codes, OSStatus values and error
+// kinds. Never log passwords, hashes, tokens, keys or email addresses.
+let wardAuth = Logger(subsystem: "org.7ven.ward", category: "auth")
 
 extension Dictionary where Key == String, Value == Any {
     func str(_ key: String) -> String { self[key] as? String ?? "" }
@@ -48,13 +58,13 @@ struct KDF: Codable {
         guard !secret.isEmpty, !salt.isEmpty else { throw Failure.invalid }
         if let p = pinned {
             guard kdf >= p.kdf, kdf != p.kdf || (kdfIterations >= p.kdfIterations &&
-                (kdfMemory ?? 0) >= (p.kdfMemory ?? 0) && (kdfParallelism ?? 0) >= (p.kdfParallelism ?? 0)) else { throw Failure.rejected }
+                (kdfMemory ?? 0) >= (p.kdfMemory ?? 0) && (kdfParallelism ?? 0) >= (p.kdfParallelism ?? 0)) else { throw Failure.kdfUnsupported }
         }
         if kdf == 0 && (100_000...2_000_000).contains(kdfIterations) {
             return try Self.pbkdf(secret, salt, UInt32(kdfIterations))
         }
         guard kdf == 1, (2...10).contains(kdfIterations), let mem = kdfMemory, (16...1024).contains(mem),
-              let lanes = kdfParallelism, (1...16).contains(lanes) else { throw Failure.rejected }
+              let lanes = kdfParallelism, (1...16).contains(lanes) else { throw Failure.kdfUnsupported }
         var out = Data(count: 32)
         let status = secret.withUnsafeBytes { p in salt.digest.withUnsafeBytes { s in out.withUnsafeMutableBytes { result in
             argon2id_hash_raw(UInt32(kdfIterations), UInt32(mem * 1024), UInt32(lanes), p.baseAddress, p.count, s.baseAddress, s.count, result.baseAddress, result.count)
@@ -122,19 +132,66 @@ struct VaultKey {
         return try encrypt(Data(value.utf8))
     }
 
+    // One DER element starting at `at`: its tag, the range of its contents and
+    // the offset just past it. Definite lengths only, as DER requires.
+    private static func der(_ bytes: [UInt8], _ at: Int) -> (tag: UInt8, body: Range<Int>, next: Int)? {
+        guard at >= 0, at + 1 < bytes.count else { return nil }
+        let tag = bytes[at]
+        var cursor = at + 2, length = Int(bytes[at + 1])
+        if length >= 0x80 {
+            let count = length & 0x7f
+            guard count > 0, count <= 4, cursor + count <= bytes.count else { return nil }
+            length = 0
+            for _ in 0..<count { length = length << 8 | Int(bytes[cursor]); cursor += 1 }
+        }
+        guard length >= 0, cursor + length <= bytes.count else { return nil }
+        return (tag, cursor..<(cursor + length), cursor + length)
+    }
+    // Bitwarden and Vaultwarden store the account's organization RSA key as
+    // PKCS#8 PrivateKeyInfo DER. SecKeyCreateWithData rejects that with
+    // OSStatus -50; it wants the PKCS#1 RSAPrivateKey inside. A key that is
+    // already PKCS#1 passes through untouched.
+    static func pkcs1(_ der: Data) -> Data? {
+        let bytes = [UInt8](der)
+        guard let outer = Self.der(bytes, 0), outer.tag == 0x30,
+              let version = Self.der(bytes, outer.body.lowerBound), version.tag == 0x02,
+              let algorithm = Self.der(bytes, version.next), algorithm.tag == 0x30,
+              let key = Self.der(bytes, algorithm.next), key.tag == 0x04 else { return nil }
+        // rsaEncryption OID 1.2.840.113549.1.1.1. Only RSA decrypts "4." org keys.
+        let oid: [UInt8] = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]
+        guard bytes[algorithm.body.lowerBound..<algorithm.next].starts(with: oid) else { return nil }
+        let inner = Array(bytes[key.body])
+        guard let head = Self.der(inner, 0), head.tag == 0x30, head.next == inner.count else { return nil }
+        return Data(inner)
+    }
     func organizations(_ profile: Object) throws -> [String: VaultKey] {
         let orgs = profile.rows("organizations").filter { !$0.str("key").isEmpty }
         guard !orgs.isEmpty else { return [:] }
-        let der = try decrypt(profile.required("privateKey"))
+        let der: Data
+        do { der = try decrypt(profile.required("privateKey")) } catch {
+            wardAuth.error("org key: profile privateKey unreadable")
+            throw Failure.decrypt
+        }
+        let body = Self.pkcs1(der) ?? der
         let attrs = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPrivate] as CFDictionary
-        guard let rsa = SecKeyCreateWithData(der as CFData, attrs, nil) else { throw Failure.unsupported }
+        guard let rsa = SecKeyCreateWithData(body as CFData, attrs, nil) else {
+            wardAuth.error("org key: import failed, pkcs8 \(Self.pkcs1(der) != nil, privacy: .public)")
+            throw Failure.decrypt
+        }
         var result = [String: VaultKey]()
         for org in orgs {
             let wrapped = org.str("key")
-            guard wrapped.hasPrefix("4."), let body = Data(base64Encoded: String(wrapped.dropFirst(2))),
-                  let key = SecKeyCreateDecryptedData(rsa, .rsaEncryptionOAEPSHA1, body as CFData, nil) else { throw Failure.invalid }
-            result[try org.required("id")] = try VaultKey(key as Data)
+            guard wrapped.hasPrefix("4."), let cipher = Data(base64Encoded: String(wrapped.dropFirst(2))),
+                  let plain = SecKeyCreateDecryptedData(rsa, .rsaEncryptionOAEPSHA1, cipher as CFData, nil) else {
+                wardAuth.error("org key: RSA-OAEP decrypt failed")
+                throw Failure.decrypt
+            }
+            do { result[try org.required("id")] = try VaultKey(plain as Data) } catch {
+                wardAuth.error("org key: decrypted key has the wrong size")
+                throw Failure.decrypt
+            }
         }
+        wardAuth.info("org key: decrypted \(result.count, privacy: .public)")
         return result
     }
 }

@@ -72,10 +72,19 @@ function reset() {
 }
 function locked(signedOut = false) {
   reset();
-  const server = input('url'), email = input('email'), password = input('password');
+  // type=url silently blocks form submission in WKWebView when a bare host
+  // like bw.example.org is typed. A text field with a URL keyboard accepts it
+  // and Ward adds https:// before sending it to the server layer.
+  const server = input('text'), email = input('email'), password = input('password');
+  server.inputMode = 'url';
+  server.placeholder = 'https://vault.example.com';
   password.required = true;
+  const address = () => {
+    const value = server.value.trim();
+    return value && !value.includes('://') ? 'https://' + value : value;
+  };
   const login = () => authenticate(signedOut ? 'login' : 'unlock', signedOut
-    ? {server:server.value.trim(), email:email.value.trim(), password:password.value} : {password:password.value});
+    ? {server:address(), email:email.value.trim(), password:password.value} : {password:password.value});
   const touch = button('Unlock with Face ID or Touch ID', () => authenticate('unlock', {}), 'primary block');
   const go = submit(signedOut ? 'Log in' : 'Unlock');
   if (!signedOut) go.className = 'block';
