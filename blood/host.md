@@ -19,13 +19,14 @@ call, server state, lock timer, clipboard clearing and any fill target checks.
 |---|---|---|
 | list | {} | {locked:boolean,items:Summary[],site?:string,canFill?:boolean,signedOut?:boolean} |
 | unlock | {} for biometric or {password} | {} then UI calls list |
-| login | {server,email,password} | {} then list |
+| login | {server,email,password} | {} then list or TwoStep |
+| twoStep | {challenge,provider,code} | {} then list or TwoStep |
 | lock | {} | {} |
 | sync | {} | {} then list |
 | detail | {id} | Detail |
 | save | {item:Detail} (omit id for new) | {id:string} |
 | copy | {id,field} (username, password, totp or notes) | {} |
-| fill | {id} | {} |
+| fill | {id,mode?} | {} |
 
 Summary is `{id:string,name:string,username:string,type?:number,uris?:string[],m?:(number|null)[],used?:number,rank?:number,hasTotp?:boolean}`.
 ID uniquely identifies a vault and item together, type defaults to 1 (login),
@@ -36,3 +37,13 @@ Detail adds optional strings password, notes, totp and revision. Send only
 after authorization including any re-prompt. Save merges editable fields
 with the existing record, preserving unknown fields and match modes, and
 rejects stale revisions. Never use a display match as permission to fill.
+
+Fill mode defaults to `"form"`. Modes `"username"` and `"password"` target
+only the explicitly focused input in Safari. The extension records the tab
+and frame at selection and rechecks them before filling. No URL or field
+selector ever comes from a page message.
+
+TwoStep is `{challenge:string,providers:number[]}`. The challenge is an opaque
+short-lived handle to native login state. Provider 0 is an authenticator,
+1 is email (native sends the code), 3 is YubiKey OTP. Return another challenge
+to retry. Clear the pending state on success, timeout, lock or dismissal.
