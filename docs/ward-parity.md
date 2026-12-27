@@ -7,7 +7,7 @@ nothing about feature coverage, security or another platform.
 
 ## Run
 
-Use a quiet machine, Node 24+, Chromium with unpacked extensions, Git with the reference commit available,
+Use a quiet machine, Node 24+, Chromium or Chrome for Testing with unpacked extensions, Git with the reference commit available,
 tar, zip and OpenSSL. Linux also needs read access to the test browser's own `/proc/<pid>/smaps_rollup`.
 Set `CHROMIUM` if the binary is elsewhere. Reserve a free `FRONT_PORT` (default 8443) for the local TLS front.
 Run one comparison at a time. Build the candidate first.
@@ -82,6 +82,8 @@ reference in a fresh temporary directory. Its sorted file names and SHA-256 hash
 package digest in [ward-parity-gate.mjs](../scripts/ward-parity-gate.mjs). The candidate is snapshotted once.
 Build hashes are checked again at the end. The runner never reads previous timings or uses a working tree as the
 reference. It loads the pinned `cdp.mjs`, `testfront.mjs`, `perf.mjs --make-vault` and `bw.js` for both sides.
+Workers are selected by extension ID and manifest path. The ID comes from the manifest's public key or, for
+keyless builds on Linux and macOS, the canonical path of the copy. Only the test extension's worker is stopped.
 
 At each of **500 and 2,000 logins** the arms share one verified fixture, including a unique site username. The
 runner rechecks the server's cipher IDs and revisions after every arm. Pair 1 runs reference then candidate,

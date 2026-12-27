@@ -8,7 +8,7 @@ import { availableParallelism, cpus, loadavg, platform, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { BASE, PACKAGE, SIZES, KEYS, schedule, validate, judge } from './ward-parity-gate.mjs';
+import { BASE, PACKAGE, SIZES, KEYS, extensionId, schedule, validate, judge } from './ward-parity-gate.mjs';
 import { measure } from './ward-parity-probe.mjs';
 
 const root = dirname(import.meta.dirname);
@@ -37,7 +37,7 @@ function build(dir) {
   const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   const worker = m.background?.service_worker, popup = m.action?.default_popup;
   assert(m.manifest_version === 3 && worker && popup && m.version, 'expected an unpacked MV3 build with an action popup and worker');
-  return { name: m.name, version: m.version, worker, popup, sha256: digest(dir) };
+  return { id: extensionId(m.key, realpathSync(dir)), name: m.name, version: m.version, worker, popup, sha256: digest(dir) };
 }
 
 async function prepare(tmp, source) {

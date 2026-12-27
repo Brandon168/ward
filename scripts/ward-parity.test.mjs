@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { BASE, PACKAGE, DIRECT, KEYS, MOTION, PATHS, directMetrics, schedule, judge } from './ward-parity-gate.mjs';
+import { BASE, PACKAGE, DIRECT, KEYS, MOTION, PATHS, extensionId, directMetrics, schedule, judge } from './ward-parity-gate.mjs';
 
 function example(pairs = 4) {
   const run = {
     id: 'new', base: BASE, pairs, browser: 'Chromium', system: { os: 'linux' }, pss: true, fixtures: { 500: 'small', 2000: 'large' },
-    builds: { base: { sha256: PACKAGE, version: '0.25.6' }, candidate: { sha256: 'b', version: '0.26' } },
+    builds: { base: { id: 'ward', sha256: PACKAGE, version: '0.25.6' }, candidate: { id: 'ward', sha256: 'b', version: '0.26' } },
   };
   const samples = schedule(pairs).map((slot, i) => ({
     slot, position: i + 1, run: run.id, fixture: run.fixtures[slot.items], digest: run.builds[slot.side].sha256,
@@ -29,6 +29,15 @@ function example(pairs = 4) {
   }
   return { run, samples };
 }
+
+test('target the intended extension even if Chrome runs another background.js', () => {
+  const m = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url)));
+  assert.equal(extensionId(m.key, '/any/build'), 'nnejaecbmnadljdpinaljbdpfcoocain');
+  assert.notEqual(extensionId(undefined, '/build/a'), extensionId(undefined, '/build/b'));
+  const { run, samples } = example();
+  samples[1].state.extensionId = 'other';
+  assert.throws(() => judge(run, samples), /wrong extension/);
+});
 
 test('balanced order restarts at each size, exact ties pass', () => {
   for (const n of [0, -2, 1, 3, 0.5, NaN, Infinity]) assert.throws(() => schedule(n));

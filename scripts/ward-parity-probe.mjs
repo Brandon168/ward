@@ -170,7 +170,7 @@ async function stopWorker(b, pg, old) {
   });
   const timer = setTimeout(() => destroyed.reject(Error('worker did not stop')), 10000);
   try {
-    const stop = b.toolbarClick ? b.send('Target.closeTarget', { targetId: old.targetId }) : pg.send('ServiceWorker.stopAllWorkers');
+    const stop = b.send('Target.closeTarget', { targetId: old.targetId });
     await Promise.all([stop, destroyed.promise]);
   } finally {
     clearTimeout(timer);
@@ -220,8 +220,10 @@ async function menu(b, isWorker, fixture, { PAGE, sleep, shadowButtons }, state,
 
 export async function measure(ward, front, build, fixture, { pss, vivaldi }) {
   const { sleep, PAGE, VAULT } = ward;
-  const matches = t => t.type === 'service_worker' && t.url.startsWith('chrome-extension://') &&
-    new URL(build.worker, new URL('/', t.url)).href === t.url;
+  const origin = new URL(`chrome-extension://${build.id}/`);
+  const workerUrl = new URL(build.worker, origin).href, popupUrl = new URL(build.popup, origin).href;
+  assert(workerUrl.startsWith(origin.href) && popupUrl.startsWith(origin.href), 'expected local extension worker and popup');
+  const matches = t => t.type === 'service_worker' && t.url === workerUrl;
   const launch = vivaldi ? vivaldiLaunch(ward.launch, matches, build.name) : ward.launch;
   const args = [...front.args, '--no-proxy-server'];
   const b = await launch({ extensions: [build.dir], args });
@@ -229,13 +231,7 @@ export async function measure(ward, front, build, fixture, { pss, vivaldi }) {
   try {
     state.browser = (await b.send('Browser.getVersion')).product;
     const first = await b.waitTarget(matches);
-    const isWorker = t => t.type === 'service_worker' && t.url === first.url;
-    const origin = new URL('/', first.url);
-    assert.equal(first.url, new URL(build.worker, origin).href);
-    const popup = new URL(build.popup, origin);
-    assert(popup.href.startsWith(origin.href), 'expected local extension popup');
-    const popupUrl = popup.href;
-    state.extensionId = origin.host;
+    state.extensionId = new URL(first.url).host;
     await login(b, popupUrl, fixture, VAULT, values);
     await sleep(1000);
     const site = await b.newPage(null, { before: s => s.send('Performance.enable') });
@@ -245,12 +241,12 @@ export async function measure(ward, front, build, fixture, { pss, vivaldi }) {
     await costs(b, 'page', before, site, values, pss);
     values['page.loadMs'] = await site.eval('performance.getEntriesByType("navigation")[0].loadEventEnd');
     assert(await site.eval(`location.href === '${PAGE}' && !!document.querySelector('#u')`), 'login fixture did not load');
-    const q = await toolbar(b, await b.waitTarget(isWorker), popupUrl, fixture, sleep, state, values, pss);
+    const q = await toolbar(b, await b.waitTarget(matches), popupUrl, fixture, sleep, state, values, pss);
     state.version = await q.eval('chrome.runtime.getManifest().version');
     state.items = fixture.items; // the visible total was verified by the popup binding
     await interact(q, fixture, state, values);
     await site.close();
-    for (const cold of [false, true]) await menu(b, isWorker, fixture, ward, state, values, cold);
+    for (const cold of [false, true]) await menu(b, matches, fixture, ward, state, values, cold);
     await pageBytes(b, PAGE, sleep, state, values);
     // CDP durations have microsecond resolution. Strip only floating-point subtraction noise.
     for (const key of Object.keys(values)) if (key.endsWith('Ms')) values[key] = Math.round(values[key] * 1000) / 1000;

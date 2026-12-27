@@ -1,5 +1,6 @@
 // A separate, zero-margin comparison. Never infer the set of paths from what a run happened to return.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 
 export const BASE = 'f7c2521c991938307d3e4f2a61d3b81846138487';
 export const PACKAGE = '5a68d42a0f9205443445512ce29bb6f3cc351bee5bb75271902acc4f24f49ec0';
@@ -24,6 +25,14 @@ export const PATHS = [
 ];
 const zero = new Set(['popup.cls', 'popup.longFrames', ...MOTION.map(p => p + '.dropped')]);
 const canBeZero = path => zero.has(path) || path.endsWith('.cls') || path === 'popup.longestMs';
+
+// Chromium encodes the first 128 bits of the public key digest (or the absolute unpacked path for
+// keyless builds) with a..p for 0..f. Browser components can also have a worker named background.js.
+export function extensionId(key, canonicalPath) {
+  const input = key ? Buffer.from(key, 'base64') : canonicalPath;
+  return createHash('sha256').update(input).digest('hex').slice(0, 32)
+    .replace(/[0-9a-f]/g, digit => String.fromCharCode(97 + Number.parseInt(digit, 16)));
+}
 
 export function schedule(pairs) {
   assert(Number.isSafeInteger(pairs) && pairs >= 2 && pairs % 2 === 0, 'use a positive even number of pairs (at least two)');
@@ -55,7 +64,7 @@ export function validate(run, slot, sample) {
   const { values, state } = sample;
   assert.equal(state.items, items, 'wrong vault size');
   assert.equal(state.browser, run.browser, 'browser changed');
-  assert(state.extensionId && state.version === run.builds[side].version, 'wrong extension');
+  assert(state.extensionId && state.extensionId === run.builds[side].id && state.version === run.builds[side].version, 'wrong extension');
   assert(Array.isArray(state.wasm), 'no module audit');
   if (run.expectedWasm && side === 'candidate') assert(state.wasm.includes(run.expectedWasm), 'expected WASM missing from real popup');
   assert(state.warmWorker && state.coldWorker && state.warmWorker !== state.coldWorker && state.stopped === true,
