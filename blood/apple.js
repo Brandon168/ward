@@ -1,0 +1,284 @@
+// Only the bundled top-level Apple application owns this channel. Web pages
+// never receive a bridge, vault data or an event handler.
+const waiting = new Map();
+let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing;
+function receive(message) {
+  if (message?.v !== 1) return;
+  if (message.id === '' && message.result?.locked === true) return locked();
+  const call = waiting.get(message.id);
+  if (!call) return;
+  waiting.delete(message.id);
+  clearTimeout(call.timer);
+  if (message.error) call.reject(new Error(String(message.error)));
+  else call.resolve(message.result);
+}
+window.wardReceive = receive;
+
+function request(action, payload = {}) {
+  const id = String(++serial), message = {v:1, id, action, payload};
+  return new Promise((resolve, reject) => {
+    const fail = () => receive({v:1, id, error:'Ward could not reach the vault. Try again.'});
+    waiting.set(id, {resolve, reject, timer:setTimeout(fail, 60000)});
+    try {
+      const host = window.webkit?.messageHandlers?.ward;
+      if (host) host.postMessage(message);
+      else browser.runtime.sendNativeMessage('ward', message).then(receive, fail);
+    } catch { fail(); }
+  });
+}
+const theme = matchMedia('(prefers-color-scheme: light)');
+const appearance = () => document.documentElement.dataset.theme = theme.matches ? 'light' : 'dark';
+appearance();
+theme.addEventListener('change', appearance);
+const alertLine = () => h('p', {className:'err', role:'alert'});
+const button = (label, fn, cls = '') => h('button', {type:'button', className:cls, onclick:e => run(e.currentTarget, fn)}, label);
+const input = (type = 'text', value = '') => h('input', {type, value, autocomplete:'off', spellcheck:false, autocapitalize:'none'});
+const submit = label => h('button', {className:'primary block', type:'submit'}, label);
+function form(fn, ...fields) {
+  return h('form', {autocomplete:'off', onsubmit:e => {
+    e.preventDefault();
+    run(e.currentTarget.querySelector('[type=submit]'), fn);
+  }}, ...fields, alertLine());
+}
+function report(error) {
+  const line = app.querySelector('.err');
+  if (line) line.textContent = error.message;
+}
+async function run(control, fn) {
+  if (control.disabled) return;
+  control.disabled = true;
+  try { await fn(control); } catch (e) { if (control.isConnected) report(e); }
+  finally { control.disabled = false; }
+}
+function reset() {
+  ++epoch;
+  for (const call of waiting.values()) {
+    clearTimeout(call.timer);
+    call.reject(new Error('Vault locked.'));
+  }
+  waiting.clear();
+  vault = [];
+  context = {};
+  query = '';
+  kind = 0;
+  chosen = current = editing = null;
+  app.replaceChildren();
+}
+function locked(signedOut = false) {
+  reset();
+  const server = input('url'), email = input('email'), password = input('password');
+  password.required = true;
+  const login = () => authenticate(signedOut ? 'login' : 'unlock', signedOut
+    ? {server:server.value.trim(), email:email.value.trim(), password:password.value} : {password:password.value});
+  const touch = button('Unlock with Face ID or Touch ID', () => authenticate('unlock', {}), 'primary block');
+  const go = submit(signedOut ? 'Log in' : 'Unlock');
+  if (!signedOut) go.className = 'block';
+  render(gate(signedOut ? 'Log in to Ward' : 'Unlock Ward', '',
+    !signedOut && touch, form(login, signedOut && field('Server', server), signedOut && field('Email', email),
+      field('Master password', password), go)));
+}
+async function authenticate(action, payload) {
+  const generation = epoch;
+  const result = await request(action, payload);
+  if (epoch !== generation) return;
+  if (!result?.challenge) return refresh();
+  const ways = {'-1':'New device email', 0:'Authenticator', 1:'Email', 3:'YubiKey OTP'};
+  const provider = h('select', {}, ...result.providers.map(n => h('option', {value:String(n)}, ways[n])));
+  const code = input();
+  code.required = true;
+  code.autocomplete = 'one-time-code';
+  render(gate('Two-step login', '', form(() => authenticate('twoStep', {
+    challenge:result.challenge, provider:Number(provider.value), code:code.value.trim()
+  }), field('Method', provider), field('One-time code', code), submit('Log in'),
+  button('Cancel', () => locked(true), 'link'))));
+  code.focus();
+}
+async function refresh(id) {
+  const generation = ++epoch;
+  const result = await request('list');
+  if (epoch !== generation) return;
+  if (result?.locked !== false || result.signedOut) return locked(!!result?.signedOut);
+  context = result;
+  vault = result.items;
+  chosen = vault.find(i => i.id === id);
+  current = editing = null;
+  showList();
+}
+function lock() {
+  locked();
+  request('lock').catch(report);
+}
+window.addEventListener('pagehide', reset);
+window.addEventListener('pageshow', e => { if (e.persisted) refresh().catch(report); });
+
+const width = matchMedia('(min-width: 600px)');
+const screen = () => bw.ward().screen(innerWidth, !!current, !!editing);
+width.addEventListener('change', () => {
+  if (context.locked === false && !editing) {
+    if (screen() === 2) single();
+    else showList();
+  }
+});
+function showList() {
+  const split = screen() === 3;
+  const detail = split && h('div', {className:'detail'});
+  const pane = split && h('div', {className:'pane'}, detail);
+  const used = Object.create(null), ranks = new Map();
+  for (const i of vault) { i.a = i.id; used[i.a + ':' + i.id] = i.used || 0; ranks.set(i.a, i.rank || 0); }
+  const site = context.site;
+  const here = site ? bw.suggestions(vault, site, () => null, a => ranks.get(a), used) : [];
+  const recent = vault.filter(i => i.used && !here.includes(i)).sort((a,b) => b.used - a.used).slice(0,5);
+  const groupsFor = project(vault, here, recent, i => {
+    if (!searchText.has(i)) searchText.set(i, [i.name, i.username, ...(i.uris || [])].filter(Boolean).join(' ').toLowerCase());
+    return searchText.get(i);
+  }, site && new URL(site).host);
+  const q = input('search', query);
+  q.id = 'search';
+  q.placeholder = q.ariaLabel = 'Search Ward';
+  const kinds = h('nav', {className:'kinds', ariaLabel:'Item type'});
+  const list = h('div', {className:'list'});
+  const status = alertLine();
+  const tool = (name, title, fn) => h('button', {title, ariaLabel:title, onclick:e => run(e.currentTarget, fn)}, icon(name, 17));
+  const buttons = [tool('plus', 'New login', () => edit({type:1})),
+    tool('sync', 'Sync now', async () => { await request('sync'); await refresh(chosen?.id); }),
+    tool('lock', 'Lock vault', lock)];
+  let rows = [], drawn, selected;
+  function select(item, open) {
+    chosen = item;
+    selected?.classList.remove('sel');
+    selected?.removeAttribute('aria-current');
+    selected = rows.find(r => r.item === item)?.el;
+    if (selected) {
+      selected.classList.add('sel');
+      selected.setAttribute('aria-current', 'true');
+      selected.scrollIntoView({block:'nearest'});
+    }
+    if (!open) return;
+    current = null;
+    const target = ++epoch;
+    if (detail) detail.replaceChildren();
+    if (!item) return;
+    request('detail', {id:item.id}).then(full => {
+      if (target !== epoch || !list.isConnected || chosen !== item || full.id !== item.id) return;
+      current = full;
+      if (screen() === 2) single();
+      else detail.replaceChildren(...facts(full));
+    }).catch(e => { if (target === epoch) report(e); });
+  }
+  function more() {
+    const end = Math.min(rows.length, drawn + 24);
+    while (drawn < end) {
+      const row = rows[drawn++], i = row.item;
+      if (row.group) list.append(h('div', {className:'group'}, row.group));
+      const sub = i.username || i.uris?.[0] || '';
+      row.el = h('button', {className:'item', onclick:() => select(i, true)}, avatar(i),
+        h('span', {className:'info'}, h('b', {title:i.name}, i.name || '(no name)'), h('small', {title:sub}, sub)));
+      list.append(row.el);
+    }
+  }
+  function draw() {
+    kinds.replaceChildren(...chips(kind, t => { kind = t; chosen = null; draw(); }));
+    rows = [];
+    drawn = 0;
+    ++epoch;
+    current = null;
+    status.textContent = '';
+    for (const [label, items] of groupsFor(kind, query.trim().toLowerCase())) {
+      for (const [n, item] of items.entries()) rows.push({item, group:n === 0 ? label : ''});
+    }
+    list.replaceChildren();
+    if (!rows.length) list.append(h('p', {className:'empty'}, query ? 'Nothing matches.' : 'No items yet.'));
+    const keep = rows.findIndex(r => r.item === chosen);
+    do { more(); } while (drawn <= keep);
+    select(rows[Math.max(0, keep)]?.item, split);
+  }
+  list.onscroll = () => { if (list.scrollTop + list.clientHeight + 200 >= list.scrollHeight) more(); };
+  q.oninput = () => { query = q.value; chosen = null; draw(); };
+  q.onkeydown = e => {
+    if (e.isComposing || !rows.length) return;
+    if (e.key === 'Enter') select(chosen, true);
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const next = moveRow(rows.findIndex(r => r.item === chosen), rows, e.key);
+    if (!next.el) more();
+    select(next.item, split);
+  };
+  vaultLayout(pane, h('header', {}, icon('search'), q), buttons, kinds, list, status);
+  draw();
+  if (matchMedia('(pointer:fine)').matches) q.focus();
+  performance.mark('ward:list');
+}
+
+function facts(i) {
+  const cells = [];
+  function value(label, text, key, secret = false) {
+    if (!text && key !== 'totp') return;
+    const val = h('div', {className:'val' + (secret ? ' mono' : '')}, secret ? '••••••••' : text);
+    let visible = false;
+    const eye = secret && text && button('Show', b => {
+      visible = !visible;
+      val.textContent = visible ? text : '••••••••';
+      b.textContent = visible ? 'Hide' : 'Show';
+    }, 'quiet');
+    const copy = key && button(icon('copy'), async b => {
+      await request('copy', {id:i.id, field:key});
+      b.classList.add('done');
+    }, 'quiet');
+    if (copy) copy.title = copy.ariaLabel = 'Copy ' + label.toLowerCase();
+    cells.push(h('div', {className:'kv'}, h('div', {className:'info'}, h('small', {}, label), val),
+      h('div', {className:'actions'}, eye, copy)));
+  }
+  value('Username', i.username, 'username');
+  value('Password', i.password, 'password', true);
+  if (i.hasTotp || i.totp) value('One-time code', '', 'totp', true);
+  for (const url of i.uris || []) value('Website', url);
+  for (const [key,v] of Object.entries(i.card || i.identity || {})) value(key, v, null, true);
+  value('Notes', i.notes, 'notes', true);
+  const fill = mode => request('fill', {id:i.id, mode});
+  return [h('div', {className:'bar dhead'}, avatar(i,true), title(i.name || '(no name)'),
+    button('Edit', () => edit(i))), context.canFill && typeOf(i) === 1 &&
+    h('div', {className:'inline wrap'}, button('Fill', () => fill('form'), 'primary'),
+      button('Fill username', () => fill('username')), button('Fill password', () => fill('password'))),
+    h('div', {className:'details card'}, ...cells), alertLine()].filter(Boolean);
+}
+function back() {
+  if (editing) {
+    editing = null;
+    if (current && screen() === 2) return single();
+  }
+  current = null;
+  showList();
+}
+function single() {
+  render(h('div', {className:'bar'}, button('Back', back, 'link'), button('Lock', lock)), ...facts(current));
+  app.querySelector('button').focus();
+}
+function edit(i) {
+  ++epoch;
+  editing = i;
+  const name = input('text', i.name), user = input('text', i.username), password = input('password', i.password);
+  const notes = h('textarea', {value:i.notes || '', rows:4}), totp = input('password', i.totp);
+  name.required = true;
+  const urls = (i.uris?.length ? i.uris : ['']).map(url => input('text', url));
+  const login = typeOf(i) === 1;
+  render(h('div', {className:'bar'}, title(i.id ? 'Edit item' : 'New login'), button('Lock', lock)),
+    form(async () => {
+      const item = {...i, name:name.value, notes:notes.value};
+      if (login) {
+        const entries = urls.map((u,n) => [u.value.trim(), i.m?.[n] ?? null]).filter(([url]) => url);
+        Object.assign(item, {username:user.value, password:password.value, totp:totp.value,
+          uris:entries.map(([url]) => url), m:entries.map(([,mode]) => mode)});
+      }
+      const result = await request('save', {item});
+      query = ''; kind = 0;
+      await refresh(result.id);
+    }, field('Name', name), login && field('Username', user), login && field('Password', password),
+    login && urls.map(u => field('Website', u)), login && field('One-time code secret', totp),
+    field('Notes', notes), submit('Save'), button('Cancel', back, 'link')));
+  name.focus();
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (editing || screen() === 2)) back();
+});
+render(alertLine());
+refresh().catch(report);

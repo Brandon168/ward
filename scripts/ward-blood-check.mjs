@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {launch} from './cdp.mjs';
+import * as base from '../bw.js';
+import * as candidate from '../dist/chromium/bw.js';
+
+for (const file of ['manifest.json','popup.html','page.js','bridge.js','menu.js','inpage.js','autofill.js','sync.js','pin.js','touch.js','otp.js','savebar.js']) {
+  assert.deepEqual(readFileSync('dist/chromium/' + file), readFileSync(file), file);
+}
+const urls = ['https://example.com/a','http://example.com','https://example.com.evil.test',
+  'https://example.com:8443','https://shop.example.com/','https://example.org/','https://a.github.io',
+  'https://b.github.io','http://localhost:1234','http://localhost:12345','https://bücher.example','bad'];
+const equiv = base.equivalents([['example.com','example.org']]);
+const cases = [...urls, 'example.com', 'localhost:1234', '^https://example', '['].flatMap((u,i) =>
+  [null,0,1,2,3,4,5].map((m,n) => ({id:String(i * 7 + n), a:String(i%3), uris:[u], m:[m]})));
+const rank = a => +a, used = {'0:0':123, '1:9':123, '0:1':456};
+for (const m of [0,1,2,3]) {
+  base.setDefaultMatch(m);
+  candidate.setDefaultMatch(m);
+  for (const url of urls) assert.deepEqual(candidate.suggestions(cases, url, () => equiv, rank, used), base.forSite(cases, url, equiv, rank, used));
+}
+const core = candidate.ward();
+for (let bits = 0; bits < 16; ++bits) {
+  const [named, any, same, dup] = [1,2,4,8].map(i => !!(bits & i));
+  assert.equal(core.offer(named, any, same, dup), dup || (!named && !same && any) ? 0 : same ? 2 : 1);
+}
+console.log('Ward match, rank and capture parity ok');
+
+const fixture = `window.calls = []; window.signedOut = true;
+window.items = [{id:'a',name:'Alpine',username:'tester',uris:['https://example.com'],hasTotp:true},
+  {id:'b',name:'Bank',username:'demo',uris:['https://bank.example.com']},
+  {id:'c',name:'Notebook',type:2,username:'',uris:[]}];
+window.webkit = {messageHandlers:{ward:{postMessage({v,id,action,payload}) {
+  calls.push(action);
+  let result = {};
+  if (action === 'list') result = {locked:signedOut,signedOut,items:signedOut?[]:items,site:'https://bank.example.com',canFill:true};
+  if (action === 'login') result = {challenge:'once',providers:[0,1]};
+  if (action === 'twoStep' || action === 'unlock') signedOut = false;
+  if (action === 'detail') result = {...items.find(i => i.id === payload.id),password:'sample',revision:'r1'};
+  if (action === 'fill') window.mode = payload.mode;
+  if (action === 'save') { result.id = payload.item.id; items.find(i => i.id === result.id).name = payload.item.name; }
+  if (action === 'detail' && window.delay) {window.late = {v,id,result};return;}
+  queueMicrotask(() => wardReceive({v,id,result}));
+}}}};`;
+const size = (p, width, height = 700) => p.send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:false});
+const scheme = (p,value) => p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
+const shot = async (p, name) => writeFileSync('dist/' + name + '.png', Buffer.from((await p.send('Page.captureScreenshot')).data,'base64'));
+const errors = [];
+function listen(p) {
+  p.on('Runtime.exceptionThrown', ({exceptionDetails:d}) => { errors.push(d.exception?.description || d.text); console.error(errors.at(-1)); });
+}
+async function apple(b) {
+  const p = await b.newPage(pathToFileURL(resolve('dist/shared/index.html')).href, {before:async p => {
+    listen(p);
+    await size(p,380);
+    await scheme(p,'light');
+    await p.send('Page.addScriptToEvaluateOnNewDocument',{source:fixture});
+  }});
+  const click = label => p.eval(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(label)}).click()`);
+  const submit = () => p.eval("document.querySelector('form').dispatchEvent(new Event('submit',{cancelable:true})),0");
+  await p.waitFor('!!document.querySelector("form")',3000);
+  await submit();
+  await p.waitFor('!!document.querySelector("select")',2000);
+  await submit();
+  await p.waitFor('!!document.querySelector("#search")',2000);
+  assert.deepEqual(await p.eval('calls'), ['list','login','twoStep','list']);
+  await shot(p,'apple-list');
+  await p.eval(`document.querySelector('#search').focus()`);
+  await p.type('bank');
+  await p.eval("document.querySelector('#search').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'})),0");
+  await p.waitFor("document.querySelector('.dhead h1')?.textContent === 'Bank'",2000);
+  assert.equal(await p.eval("document.body.innerText.includes('sample')"), false);
+  await click('Fill password');
+  assert.equal(await p.eval('mode'), 'password');
+  await click('Edit');
+  await p.eval("document.querySelector('form input').value='Bank updated'");
+  await click('Save');
+  await p.waitFor("document.body.innerText.includes('Bank updated')",2000);
+  await size(p,680,580);
+  await scheme(p,'dark');
+  await p.waitFor("!!document.querySelector('.pane .kv')",2000);
+  await shot(p,'apple-wide');
+  await p.eval("window.delay=true; document.querySelector('.item').click()");
+  await p.eval("wardReceive({v:1,id:'',result:{locked:true}});wardReceive(late)");
+  assert.equal(await p.eval("!!document.querySelector('.gate') && !document.querySelector('.item')"),true);
+  await p.close();
+  console.log('Local host login, two-step, list, detail, fill, edit, fold and lock ok');
+}
+
+async function desktop(path) {
+  const b = await launch({extensions:[resolve(path)]});
+  try {
+    const sw = await b.waitTarget(t=>t.type==='service_worker' && t.url.includes("nnejaecbmnadljdpinaljbdpfcoocain"));
+    const url = new URL('popup.html',sw.url).href;
+    const seed = await b.newPage(url);
+    await seed.waitFor("!!document.querySelector('form')",3000);
+    await seed.eval(`(async () => {
+      const list = Array.from({length:2000}, (_,n) => ({a:'v', id:String(n), name: n%10 ? 'Mail '+n : 'Bank '+n,
+        username:'user'+String(n).padStart(4,'0'), password:'test', uris:['https://example.com/']} ));
+      await chrome.storage.local.set({accounts:[{id:'v',server:'https://vault.example',label:'Test',email:'demo@example.com',lastSync:Date.now()}]});
+      await chrome.storage.session.set({'v:key':btoa(String.fromCharCode(...new Uint8Array(64))), 'v:list':JSON.stringify(list)});
+    })()`);
+    const p = await b.newPage(url, {before:async p => {listen(p); await size(p,680,580);}});
+    await p.waitFor("!!document.querySelector('#search')",4000).catch(async e => {console.log(await p.eval("document.body.innerText.slice(0,160)"));throw e;});
+    assert.equal(await p.eval('document.activeElement.id'),'search');
+    const results = await p.eval(`(() => {
+      const q=document.querySelector('#search'), out = {};
+      for (let n=0;n<9;n++) for (const s of ['b','bank','user0042','zzz','']) {
+        const start=performance.now(); q.value=s;q.dispatchEvent(new Event('input'));
+        document.querySelector('.list').offsetHeight;
+        (out[s]??=[]).push(performance.now()-start);
+        if ((s==='zzz') !== !document.querySelector('.item')) throw Error('search mismatch');
+      }
+      return {listed:performance.getEntriesByName('ward:list')[0].startTime,ms:Object.fromEntries(Object.entries(out).map(([k,v])=>[k,v.sort((a,b)=>a-b)[4]]))};
+    })()`);
+    console.log(path, 'synthetic 2000', JSON.stringify(results));
+    await p.eval("document.querySelector('#search').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'})),0");
+    assert.equal(await p.eval("document.querySelector('.sel b').textContent"),'Mail 1');
+    await p.waitFor("document.querySelector('.dhead h1')?.textContent==='Mail 1'",3000);
+    if (path !== '.') {
+      await shot(p,'desktop');
+      await p.clickSel('button[title="Settings"]');
+      await p.waitFor("!!document.querySelector('h1')",2000);
+      assert.ok(await p.eval("document.body.innerText.includes('Settings')"));
+      await apple(b);
+    }
+  } finally { await b.close(); }
+}
+if (process.argv.includes('--compare')) await desktop('.');
+await desktop('dist/chromium');
+assert.deepEqual(errors, []);
+console.log('Chromium popup ok');
+process.exit(0);
