@@ -57,6 +57,19 @@ to exercise a local file with touch input. Screenshots go to dist.
 With a disposable Vaultwarden configured as in scripts/e2e-passkey.mjs,
 set SERVER to its loopback HTTP URL. Use `node scripts/ward-blood-e2e.mjs`
 to check the candidate's security key, passkey and window flows. Select
-individual flows by passing `twostep`, `passkey` or `windows`. The passkey
-check uses the autofocus hint introduced in 0.25.2, as in e2e-fields.
-The unmodified 0.25.6 test still expects an absent menu container.
+individual flows by passing `twostep`, `passkey` or `windows`. The same
+tests run on both builds. In shadow DOM, autofocus must show only
+the inert hint. Test both pressing it and dismissing it before clicking
+the field. The windows test uses six ports starting at FRONT_PORT.
+
+Pass `integration` to run the original offline and Vaultwarden suite
+on a temporary copy of the package. Set MAILPIT to the disposable local
+Mailpit URL for email two-step login. Keep both services on loopback.
+
+For Vivaldi, load the unpacked package in a disposable profile and
+open Ward by clicking its toolbar icon. Check search focus, a nonempty
+list beside the detail pane and the arrow keys after a search. Vivaldi
+8.3 on Linux can keep keyboard focus in the address bar even with
+the search outline showing, on both builds. Click inside Ward before
+typing. The toolbar is a webview in Vivaldi. Its action.openPopup API
+can report that the window has no toolbar.

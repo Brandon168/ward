@@ -25,7 +25,7 @@ import { startFront, register, VAULT } from './testfront.mjs';
 const PARTS = ['views', 'toolbar', 'page', 'here', 'back', 'save'], PART = process.env.PART;
 if (!PART) {
   const codes = await Promise.all(PARTS.map((part, n) => new Promise((done) => {
-    const c = spawn('xvfb-run', ['-a', '-n', String(200 + n * 10), process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, PART: part, FRONT_PORT: 8460 + n } });
+    const c = spawn('xvfb-run', ['-a', '-n', String(200 + n * 10), process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, PART: part, FRONT_PORT: +(process.env.FRONT_PORT || 8460) + n } });
     let out = '';
     for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d; });
     c.on('close', (code, signal) => (console.log(`--- ${part}: ${code === 0 ? 'ok' : `FAILED (${signal || code})`}\n${out.trim()}`), done(code === 0)));
@@ -98,8 +98,10 @@ try {
     ['unlock-window', {}, '', [380, 560]],
   ];
   if (PART === 'views') for (const [name, handoff, hash, [width, height]] of views) {
+    // The original login tab has the same URL as unlock-window. Never measure or close that tab.
+    const before = new Set((await b.targets()).map((x) => x.targetId));
     await sw.eval(`chrome.storage.session.set(${JSON.stringify(handoff)}).then(() => chrome.windows.create({ url: 'popup.html${hash && '#' + hash}', type: 'popup', width: ${width}, height: ${height - FRAME}, left: 100, top: 80 })).then(() => 0)`);
-    const t = await b.waitTarget((x) => x.type === 'page' && x.url === `chrome-extension://${ext}/popup.html${hash && '#' + hash}`);
+    const t = await b.waitTarget((x) => !before.has(x.targetId) && x.type === 'page' && x.url === `chrome-extension://${ext}/popup.html${hash && '#' + hash}`);
     const w = await b.attach(t.targetId);
     await w.send('Runtime.enable');
     await sleep(2500); // render, then the window fits itself
@@ -109,7 +111,7 @@ try {
     m.window = [bounds.width, bounds.height];
     console.log(name, JSON.stringify(m));
     writeFileSync(join(OUT, `${name}.png`), await w.screenshot());
-        assert.ok(m.buttons > 0 && m.lowest <= m.inner[1], `${name}: the lowest control (${m.lowest}px) is inside the window (${m.inner[1]}px)`);
+    assert.ok(m.buttons > 0 && m.lowest <= m.inner[1], `${name}: the lowest control (${m.lowest}px) is inside the window (${m.inner[1]}px)`);
     assert.ok(!m.scrolls, `${name}: nothing to scroll to`);
     if (name.startsWith('save-login')) assert.equal(await w.eval(`!!document.querySelector('main select')?.selectedOptions[0]?.textContent`), name !== 'save-login', `${name}: names the vault only when it is not the one the login was typed with`);
     await w.send('Page.close').catch(() => {});

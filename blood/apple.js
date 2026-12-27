@@ -31,7 +31,13 @@ appearance();
 theme.addEventListener('change', appearance);
 const alertLine = () => h('p', {className:'err', role:'alert'});
 const button = (label, fn, cls = '') => h('button', {type:'button', className:cls, onclick:e => run(e.currentTarget, fn)}, label);
-const input = (type = 'text', value = '') => h('input', {type, value, autocomplete:'off', spellcheck:false, autocapitalize:'none'});
+function vaultField(tag, props) {
+  const el = h(tag, {...props, autocomplete:'off', autocapitalize:'none'});
+  el.spellcheck = false;
+  el.setAttribute('autocorrect', 'off');
+  return el;
+}
+const input = (type = 'text', value = '') => vaultField('input', {type, value});
 const submit = label => h('button', {className:'primary block', type:'submit'}, label);
 function form(fn, ...fields) {
   return h('form', {autocomplete:'off', onsubmit:e => {
@@ -89,7 +95,7 @@ async function authenticate(action, payload) {
   render(gate('Two-step login', '', form(() => authenticate('twoStep', {
     challenge:result.challenge, provider:Number(provider.value), code:code.value.trim()
   }), field('Method', provider), field('One-time code', code), submit('Log in'),
-  button('Cancel', () => locked(true), 'link'))));
+  button('Cancel', () => lock(true), 'link'))));
   code.focus();
 }
 async function refresh(id) {
@@ -103,8 +109,8 @@ async function refresh(id) {
   current = editing = null;
   showList();
 }
-function lock() {
-  locked();
+function lock(signedOut = false) {
+  locked(signedOut === true);
   request('lock').catch(report);
 }
 window.addEventListener('pagehide', reset);
@@ -159,9 +165,11 @@ function showList() {
     if (!item) return;
     request('detail', {id:item.id}).then(full => {
       if (target !== epoch || !list.isConnected || chosen !== item || full.id !== item.id) return;
-      current = full;
+      // Safari confirms selection with detail. Only the list summary may
+      // reach the picker, even if a host returns extra fields in its reply.
+      current = context.fillOnly ? item : full;
       if (screen() === 2) single();
-      else detail.replaceChildren(...facts(full));
+      else detail.replaceChildren(...facts(current));
     }).catch(e => { if (target === epoch) report(e); });
   }
   function more() {
@@ -229,11 +237,15 @@ function facts(i) {
       h('div', {className:'actions'}, eye, copy)));
   }
   value('Username', i.username, 'username');
-  value('Password', i.password, 'password', true);
-  if (!context.fillOnly && (i.hasTotp || i.totp)) value('One-time code', '', 'totp', true);
+  if (!context.fillOnly) {
+    value('Password', i.password, 'password', true);
+    if (i.hasTotp || i.totp) value('One-time code', '', 'totp', true);
+  }
   for (const url of i.uris || []) value('Website', url);
-  for (const [key,v] of Object.entries(i.card || i.identity || {})) value(caption(key), v, null, true);
-  value('Notes', i.notes, 'notes', true);
+  if (!context.fillOnly) {
+    for (const [key,v] of Object.entries(i.card || i.identity || {})) value(caption(key), v, null, true);
+    value('Notes', i.notes, 'notes', true);
+  }
   const fill = mode => request('fill', {id:i.id, mode});
   return [detailHead(i,
     (actions & 2) && button('Edit', () => edit(i))), (actions & 1) &&
@@ -260,7 +272,7 @@ function edit(i) {
   ++epoch;
   editing = i;
   const name = input('text', i.name), user = input('text', i.username), password = input('password', i.password);
-  const notes = h('textarea', {value:i.notes || '', rows:4}), totp = input('password', i.totp);
+  const notes = vaultField('textarea', {value:i.notes || '', rows:4}), totp = input('password', i.totp);
   name.required = true;
   const urls = (i.uris?.length ? i.uris : ['']).map(url => input('text', url));
   const fields = bw.ward().fields(typeOf(i));
@@ -298,7 +310,9 @@ function edit(i) {
   name.focus();
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && (editing || screen() === 2)) back();
+  if (e.key !== 'Escape' || e.isComposing) return;
+  if (app.querySelector('input[autocomplete="one-time-code"]')) lock(true);
+  else if (editing || screen() === 2) back();
 });
 render(alertLine());
 refresh().catch(report);

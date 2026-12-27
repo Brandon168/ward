@@ -46,7 +46,12 @@ window.webkit = {messageHandlers:{ward:{postMessage({v,id,action,payload}) {
 }}}};`;
 const size = (p, width, height = 700) => p.send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:false});
 const scheme = (p,value) => p.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
-const shot = async (p, name) => writeFileSync('dist/' + name + '.png', Buffer.from((await p.send('Page.captureScreenshot')).data,'base64'));
+async function shot(p, name) {
+  // Capture the settled view, including overflow after the entry animation.
+  await p.eval('Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))).then(() => true)');
+  assert.ok(await p.eval('document.documentElement.scrollWidth <= innerWidth'), name + ' fits the viewport');
+  writeFileSync('dist/' + name + '.png', await p.screenshot());
+}
 const errors = [];
 function listen(p) {
   p.on('Runtime.exceptionThrown', ({exceptionDetails:d}) => { errors.push(d.exception?.description || d.text); console.error(errors.at(-1)); });
@@ -63,9 +68,16 @@ async function apple(b) {
   await p.waitFor('!!document.querySelector("form")',3000);
   await submit();
   await p.waitFor('!!document.querySelector("select")',2000);
+  await p.key('Escape','Escape',27);
+  assert.deepEqual(await p.eval('calls'), ['list','login','lock']);
+  await submit();
+  await p.waitFor('!!document.querySelector("select")',2000);
+  await click('Cancel');
+  await submit();
+  await p.waitFor('!!document.querySelector("select")',2000);
   await submit();
   await p.waitFor('!!document.querySelector("#search")',2000);
-  assert.deepEqual(await p.eval('calls'), ['list','login','twoStep','list']);
+  assert.deepEqual(await p.eval('calls'), ['list','login','lock','login','lock','login','twoStep','list']);
   await shot(p,'apple-list');
   await p.eval(`document.querySelector('#search').focus()`);
   await p.type('bank');
@@ -75,6 +87,8 @@ async function apple(b) {
   await click('Fill');
   assert.equal(await p.eval('mode'), 'form');
   await click('Edit');
+  assert.ok(await p.eval(`[...document.querySelectorAll('input,textarea')].every(x =>
+    !x.spellcheck && x.getAttribute('autocorrect') === 'off')`));
   await p.eval("document.querySelector('form input').value='Bank updated'");
   await click('Save');
   await p.waitFor("document.body.innerText.includes('Bank updated')",2000);
@@ -88,7 +102,12 @@ async function apple(b) {
   await p.eval('window.delay=false; window.picker=true');
   await click('Unlock with Face ID or Touch ID');
   await p.waitFor("!!document.querySelector('.pane .kv')",2000);
-  assert.equal(await p.eval("document.body.innerText.includes('Edit')"), false);
+  assert.equal(await p.eval(`[...document.querySelectorAll('button')].some(b =>
+    /^(Show|Copy|Edit|Sync|New item)/.test(b.title || b.textContent))`), false);
+  assert.ok(!(await p.eval("document.querySelector('.details').innerText.includes('Password')")));
+  await shot(p,'apple-picker');
+  await click('Fill username');
+  assert.equal(await p.eval('mode'), 'username');
   await click('Fill password');
   assert.equal(await p.eval('mode'), 'password');
   await p.close();
@@ -108,7 +127,7 @@ async function desktop(path) {
       await chrome.storage.local.set({accounts:[{id:'v',server:'https://vault.example',label:'Test',email:'demo@example.com',lastSync:Date.now()}]});
       await chrome.storage.session.set({'v:key':btoa(String.fromCharCode(...new Uint8Array(64))), 'v:list':JSON.stringify(list)});
     })()`);
-    const p = await b.newPage(url, {before:async p => {listen(p); await size(p,680,580);}});
+    const p = await b.newPage(url, {before:async p => {listen(p); await size(p,680,580); await scheme(p,'light');}});
     await p.waitFor("!!document.querySelector('#search')",4000).catch(async e => {console.log(await p.eval("document.body.innerText.slice(0,160)"));throw e;});
     assert.equal(await p.eval('document.activeElement.id'),'search');
     const results = await p.eval(`(() => {
@@ -126,7 +145,20 @@ async function desktop(path) {
     assert.equal(await p.eval("document.querySelector('.sel b').textContent"),'Mail 1');
     await p.waitFor("document.querySelector('.dhead h1')?.textContent==='Mail 1'",3000);
     if (path !== '.') {
+      assert.equal(await p.eval("document.documentElement.dataset.theme"), 'light');
       await shot(p,'desktop');
+      // theme.js reads the system preference once, before the first paint.
+      await scheme(p,'dark');
+      await p.goto(url);
+      await p.waitFor("!!document.querySelector('.list .item')",4000);
+      assert.ok(await p.eval("document.documentElement.dataset.theme !== 'light'"));
+      await shot(p,'desktop-dark');
+      for (const width of [380,500,680]) {
+        await size(p,width,560);
+        await p.waitFor(`!!document.querySelector('.split') === ${width >= 600}`,2000);
+        assert.ok(await p.eval("document.querySelector('.list').clientHeight > 100"));
+        await shot(p,'desktop-' + width);
+      }
       await p.clickSel('button[title="Settings"]');
       await p.waitFor("!!document.querySelector('h1')",2000);
       assert.ok(await p.eval("document.body.innerText.includes('Settings')"));
