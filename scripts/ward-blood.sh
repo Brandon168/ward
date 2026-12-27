@@ -13,3 +13,5 @@ sed '/^\/\/\/ The columns of an app/,$d' "$v/pkg/vein/shell/split.blood" >.sdk/s
 sed '/^\/\/\/ The lines of a /,$d' "$v/pkg/vein/bare/list.blood" >.sdk/bare/list.blood
 if [[ ${1:-} == test ]]; then exec blood test core.blood core_tests.blood --all-reaching; fi
 blood build ward --emit cdylib --target wasm32-unknown-unknown --release --opt s --lto full -o ../dist/ward.wasm
+export VEIN_HOME="$v"
+node ../scripts/ward-blood-pack.mjs
