@@ -1,0 +1,131 @@
+import Foundation
+import CryptoKit
+import LocalAuthentication
+import Security
+
+struct Snapshot: Codable {
+    let account: UUID
+    let server, email, device, protectedKey: String
+    let kdf: KDF
+    var passwordAt: Date
+    var tokens: String
+    var sync: Data
+    var version = UUID()
+
+    func unlock(password: String) throws -> VaultKey {
+        let master = try kdf.derive(password, email: email)
+        return try VaultKey(VaultKey(master: master).decrypt(protectedKey))
+    }
+    func biometric(_ store: Storage) throws -> VaultKey {
+        guard (0..<14*86400).contains(Date().timeIntervalSince(passwordAt)) else { throw Failure.authentication }
+        return try VaultKey(store.readBiometric(account))
+    }
+}
+
+struct Keychain {
+    let group: String
+    private func query(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Ward.v1",
+         kSecAttrAccount as String: name, kSecAttrAccessGroup as String: group]
+    }
+    func load(_ name: String, biometric: Bool = false) throws -> Data {
+        var q = query(name)
+        q[kSecReturnData as String] = true
+        if biometric {
+            let context = LAContext()
+            context.localizedReason = "Unlock Ward"
+            q[kSecUseAuthenticationContext as String] = context
+        }
+        var value: CFTypeRef?
+        let result = SecItemCopyMatching(q as CFDictionary, &value)
+        if result == errSecItemNotFound { throw Failure.invalid }
+        guard result == errSecSuccess, let data = value as? Data else { throw Failure.locked }
+        return data
+    }
+    func add(_ name: String, _ data: Data, biometric: Bool = false) throws {
+        var q = query(name)
+        q[kSecValueData as String] = data
+        if biometric {
+            guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+                                                            .biometryCurrentSet, nil) else { throw Failure.authentication }
+            q[kSecAttrAccessControl as String] = acl
+        } else {
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
+        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw Failure.authentication }
+    }
+    func deviceKey() throws -> SymmetricKey {
+        do { return SymmetricKey(data: try load("cache")) }
+        catch Failure.invalid {
+            try add("cache", Data.random(32))
+            return SymmetricKey(data: try load("cache"))
+        }
+    }
+}
+
+// The app and both extensions are separate processes. Keep the lock only over the
+// compare-and-swap, never over networking, key derivation or a biometric prompt.
+struct Storage {
+    let folder: URL
+    let key: SymmetricKey
+    let readBiometric: (UUID) throws -> Data
+    let enroll: (UUID, Data) throws -> Void
+
+    static func shared() throws -> Storage {
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")),
+              let group = info["WardKeyGroup"] as? String, !group.isEmpty else { throw Failure.locked }
+        let chain = Keychain(group: group)
+        return try Storage(folder: folder, key: chain.deviceKey(),
+            readBiometric: { try chain.load($0.uuidString, biometric: true) },
+            enroll: { try chain.add($0.uuidString, $1, biometric: true) })
+    }
+    private var file: URL { folder.appendingPathComponent("ward.cache") }
+    // A public random revision is authenticated as AAD. Cheap freshness
+    // checks need only the prefix, never another full vault decode.
+    func isCurrent(_ version: UUID) throws -> Bool {
+        let handle = try FileHandle(forReadingFrom:file)
+        defer { try? handle.close() }
+        return try handle.read(upToCount:36) == Data(version.uuidString.utf8)
+    }
+    func read() throws -> Snapshot? {
+        do {
+            let data = try Data(contentsOf:file)
+            let box = try AES.GCM.SealedBox(combined:Data(data.dropFirst(36)))
+            let plain = try AES.GCM.open(box,using:key,authenticating:data.prefix(36))
+            return try PropertyListDecoder().decode(Snapshot.self,from:plain)
+        } catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+    func commit(_ snapshot: inout Snapshot, replacing old: UUID?) throws {
+        let fd = open(folder.appendingPathComponent("ward.lock").path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { throw Failure.locked }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw Failure.locked }
+        if let old {
+            guard try isCurrent(old) else { throw Failure.changed }
+        } else if FileManager.default.fileExists(atPath:file.path) { throw Failure.changed }
+        var next = snapshot
+        next.version = UUID()
+        let prefix = Data(next.version.uuidString.utf8)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let box = try AES.GCM.seal(encoder.encode(next),using:key,authenticating:prefix)
+        guard let body = box.combined else { throw Failure.invalid }
+        let data = prefix + body
+        #if os(iOS)
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: file, options: .atomic)
+        #endif
+        var url = file, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        snapshot = next
+    }
+    func revoke() throws {
+        if var state = try read() {
+            let old = state.version
+            try commit(&state, replacing: old)
+        }
+    }
+}

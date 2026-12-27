@@ -1,0 +1,117 @@
+import Foundation
+import CryptoKit
+
+func check(_ test: @autoclosure () throws -> Bool, line: Int = #line) throws {
+    if try !test() { fatalError("Check failed at \(line)") }
+}
+func refuses(_ fn: () throws -> Void, line: Int = #line) {
+    do { try fn(); fatalError("Expected refusal at \(line)") } catch {}
+}
+func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
+    var times = [Double]()
+    var result = try block()
+    for _ in 0..<15 {
+        let start = DispatchTime.now().uptimeNanoseconds
+        result = try block()
+        times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+    }
+    times.sort()
+    print(name, "median ms", times[7], "p95 ms", times[14])
+    return result
+}
+
+@main struct Flow {
+    static func main() async throws {
+        let generated = try generate(["maxlength: 20; required: digit; allowed: upper, lower, digit; max-consecutive: 1;"],symbols:false)
+        try check(generated.count == 20 && generated.contains(where: { $0.isNumber }) && generated.allSatisfy { $0.isNumber || $0.isLetter })
+        refuses { _ = try generate(["maxlength: 4"],symbols:true) }
+        let folder = URL(fileURLWithPath:".build").appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let fixture = try Data(contentsOf:URL(fileURLWithPath:".build/input.json")).object()
+        let argon = try JSONDecoder().decode(KDF.self,from:fixture.obj("argon").json())
+        let password = fixture.str("password"), email = fixture.str("email")
+        try check(argon.derive(password,email:email).base64EncodedString() == fixture.str("argonKey"))
+        let kdf = try JSONDecoder().decode(KDF.self,from:fixture.obj("kdf").json())
+        refuses { _ = try kdf.derive(password,email:email,pinned:argon) }
+        refuses { _ = try Server("https://fake@other.example") }
+        let server = try Server("https://vault.example.org") { req in
+            switch req.url?.path {
+            case "/identity/accounts/prelogin": return (200, fixture.obj("kdf"))
+            case "/identity/connect/token":
+                let form = String(decoding:req.httpBody!,as:UTF8.self).removingPercentEncoding!
+                try check(form.contains("password="+fixture.str("auth")))
+                if !form.contains("twoFactorToken=123456") { return (400,["TwoFactorProviders2":["0":NSNull()]]) }
+                return (200,["Key":fixture.str("wrapped"),"access_token":"synthetic","refresh_token":"synthetic"])
+            case "/api/sync": return (200,fixture.obj("sync"))
+            default: throw Failure.network
+            }
+        }
+        let login = try await Login(server:server,email:email,password:password,previous:nil)
+        let pending = try await login.finish()
+        try check(pending == nil && login.providers == [0])
+        let pair = try await login.finish(["challenge":login.challenge,"provider":0,"code":"123456"])!
+        var state = pair.0
+        let store = Storage(folder:folder,key:SymmetricKey(size:.bits256),readBiometric:{ _ in pair.1.bytes },enroll:{_,_ in})
+        try store.commit(&state,replacing:nil)
+        let archive = try Data(contentsOf:folder.appendingPathComponent("ward.cache"))
+        try check(archive.range(of:Data("synthetic".utf8)) == nil && archive.range(of:pair.1.bytes) == nil)
+        let offline = try measure("Open protected cache") { try store.read()! }
+        refuses { _ = try offline.unlock(password:"wrong") }
+        let key = try measure("Password unlock") { try offline.unlock(password:password) }
+        let vault = try measure("List 500") { try Vault(offline,key) }
+        try check(vault.items.count == 500)
+        let provider = try measure("Provider handoff (synthetic biometrics)") {
+            let saved = try store.read()!
+            return try Vault(saved,saved.biometric(store),only:vault.items[0].id)
+        }
+        let item = try provider.find(vault.items[0].id)
+        try check(item.summary["password"] == nil && item.summary["totp"] == nil && item.summary["passkeys"] == nil)
+        let site = try Site("https://example.org/login")
+        let filled = try measure("Fill") { try item.fill(site,mode:"password") }
+        try check(filled["username"] == nil && filled.str("password") == "password-value")
+        refuses { _ = try item.fill(Site("https://example.org.evil.test"),mode:"form") }
+        refuses { _ = try item.fill(Site("https://example.org:8443"),mode:"form") }
+        refuses { _ = try item.fill(site,mode:"unknown") }
+        refuses { _ = try Site("http://example.org") }
+        refuses { _ = try key.decrypt(item.login.str("password")+"A") }
+        try check(otp("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8",now:59) == "94287082")
+        let pk = try item.passkeys()[0], hash = Data("challenge".utf8).digest
+        let assertion = try measure("Passkey") { try pk.sign(rp:site.host,hash:hash) }
+        let secret = try key.text(item.login.rows("fido2Credentials")[0].str("keyValue"))
+        let pub = try P256.Signing.PrivateKey(derRepresentation:Data(url64:secret)).publicKey
+        try check(pub.isValidSignature(P256.Signing.ECDSASignature(derRepresentation:assertion.signature),for:assertion.auth+hash))
+        refuses { _ = try pk.sign(rp:"other.test",hash:hash) }
+        let registration = try Passkey.register(rp:site.host,user:"fixture",handle:Data([1,2,3]))
+        var edit = try item.detail()
+        edit["password"] = "new-value"
+        let raw = try vault.encode(edit)
+        try check(raw.str("extra") == "keep" && raw.obj("login").rows("fido2Credentials").count == 1)
+        edit["revision"] = "stale"
+        refuses { _ = try vault.encode(edit) }
+        let output: Object = ["fields":registration.fields,"raw":raw,"key":key.bytes.base64EncodedString()]
+        try output.json().write(to:URL(fileURLWithPath:".build/output.json"))
+        let ticket = try Selection(target:site.url.absoluteString,tab:1,version:state.version,key:key.bytes,
+                                   until:Date().addingTimeInterval(60),uptime:ProcessInfo.processInfo.systemUptime).seal(store)
+        func open(_ snapshot: Snapshot, _ tab: Int = 1, _ address: String = "https://example.org/login") throws -> Data {
+            try Selection.open(ticket,storage:store,state:snapshot,target:address,tab:tab).bytes
+        }
+        try check(open(state) == key.bytes)
+        refuses { _ = try open(state,2) }
+        refuses { _ = try open(state,1,"https://other.example.org") }
+        let encrypted = try vault.encode(["type":4,"name":"Identity","identity":["address1":"Street","ssn":"never-fill"]])
+        var identity = encrypted
+        identity["id"] = UUID().uuidString
+        let info = try Item(identity,user:key,orgs:[:]).fill(site,mode:"form",tokens:["address-line1"])
+        try check(info.obj("fields").count == 1 && info.obj("fields").str("address1") == "Street")
+        var update = provider
+        try await update.fetch(server)
+        try check(update.items.count == 500)
+        try store.revoke()
+        try check(!store.isCurrent(offline.version))
+        let locked = try store.read()!
+        refuses { _ = try open(locked) }
+        refuses { try store.commit(&state,replacing:offline.version) }
+        print("Synthetic native flow passed")
+    }
+}
