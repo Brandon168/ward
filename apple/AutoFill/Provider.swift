@@ -127,6 +127,7 @@ final class Provider: ASCredentialProviderViewController {
     private func list(_ ids: [ASCredentialServiceIdentifier], code: Bool = false, params: ASPasskeyCredentialRequestParameters? = nil) {
         let sites = ids.compactMap(\.site)
         open { [self] vault in
+            let sites = try sites.map(vault.widen)
             var choices: [(String,() throws -> Void)] = []
             for item in vault.items where item.allowed {
                 if let p = params {
@@ -212,9 +213,10 @@ final class Provider: ASCredentialProviderViewController {
     override func prepareInterface(for request: ASSavePasswordRequest) {
         guard let site = request.serviceIdentifier.site, !request.credential.password.isEmpty else { cancel(.failed); return }
         open { [self] vault in
+            let pages = try vault.widen(site)
             let user = request.credential.user
             var choices: [(String,() throws -> Void)] = []
-            for item in vault.items where item.matches(site) && item.summary.str("username") == user && item.raw["edit"] as? Bool != false {
+            for item in vault.items where item.matches(pages) && item.summary.str("username") == user && item.raw["edit"] as? Bool != false {
                 choices.append(("Update "+item.summary.str("name"), { [self] in
                     try save(vault,["id":item.id,"revision":item.raw.str("revisionDate"),"password":request.credential.password]) { [self] in
                         extensionContext.completeSavePasswordRequest()

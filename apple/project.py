@@ -33,6 +33,10 @@ for name, *pair in re.findall(r"let (\w+) = token\(0x(\w+),0x(\w+)\)", (root / "
     if pair != want:
         sys.exit(f"Gate.swift {name} is {pair}, popup.css has {want}")
 
+lists = dict(re.findall(r"export const PSL_(EXACT|WILDCARD|EXCEPTION) = `\n(.*?)`;", (root.parent / "vendor/public_suffix_list.js").read_text(), re.S))
+(build / "psl.txt").write_text("\n" + "".join(mark + rule + "\n" for kind, mark in (("EXACT", ""), ("WILDCARD", "*."), ("EXCEPTION", "!"))
+                                          for rule in lists[kind].split()))
+
 objects = {}
 refs = {}
 def obj(isa, **kwargs):
@@ -107,7 +111,7 @@ for name in ("AutoFill", "Safari", "App"):
                     SKIP_INSTALL="NO" if app else "YES", LD_RUNPATH_SEARCH_PATHS="$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks")
     own = [file(str(p.relative_to(root)), "sourcecode.swift") for p in sorted((root/name).glob("*.swift"))]
     shutil.copyfile(build / "argon/LICENSE", build / "Argon2-LICENSE")
-    assets = [file(".build/Argon2-LICENSE","text")]
+    assets = [file(".build/Argon2-LICENSE","text"), file(".build/psl.txt","text")]
     if app:
         assets.append(file(".build/shared","folder"))
     elif name == "Safari":

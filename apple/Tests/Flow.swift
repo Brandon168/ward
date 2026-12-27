@@ -137,6 +137,17 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         identity["id"] = UUID().uuidString
         let info = try Item(identity,user:key,orgs:[:]).fill(site,mode:"form",tokens:["address-line1"])
         try check(info.obj("fields").count == 1 && info.obj("fields").str("address1") == "Street")
+        // Same answers as matchesPage in bw.js.
+        let differ = try fixture.rows("matches").filter {
+            try Site($0.str("page")).matches($0.str("uri"),mode:$0["mode"]) != ($0["ok"] as? Bool)
+        }
+        if !differ.isEmpty { fatalError("Matches differ from bw.js: \(differ.map { "\($0.str("page")) \($0.str("uri")) \($0["mode"] ?? "")" })") }
+        var grouped = state
+        grouped.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[Any](),
+            "domains":["equivalentDomains":[["one.example","two.example"]],
+                       "globalEquivalentDomains":[["domains":["two.example","three.example"],"excluded":false],["domains":["one.example","four.example"],"excluded":true]]]] as Object).json()
+        let wide = try Vault(grouped,key).widen(Site("https://www.one.example/"))
+        try check(wide.matches("login.three.example",mode:nil) && !wide.matches("four.example",mode:nil) && !wide.matches("three.example",mode:1))
         // Listed by name then username. A damaged record is skipped, not fatal.
         var mixed = state, records = [Object]()
         for (name,user) in [("b","2"),("B","1"),("a","9"),("damaged","")] {

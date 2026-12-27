@@ -126,7 +126,7 @@ final class Login {
         let wrapped = json["Key"] as? String ?? json.str("key")
         let key = try VaultKey(master.decrypt(wrapped))
         var tokens = try Server.tokenPair(json)
-        let sync = try await server.request("/sync?excludeDomains=true", tokens:&tokens)
+        let sync = try await server.request("/sync", tokens:&tokens)
         try validateSync(sync, wrapped:wrapped)
         return try (Snapshot(account:UUID(), server:server.origin, email:email, device:device, protectedKey:wrapped,
                              kdf:kdf, passwordAt:Date(), tokens:key.encrypt(tokens), sync:sync.json()), key)

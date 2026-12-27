@@ -49,8 +49,11 @@ extension with its own expanded entitlements before signing the app.
 * App/App.swift and App/Session.swift implement blood/host.md v1 on the bundled top-level
   index.html only. Structured replies use callAsyncJavaScript arguments.
   The app disables navigation, uses a nonpersistent store, hides inactive
-  content, tears down the web view on background, and expires unlocks after
-  two minutes. Copies are local to the device and expire after 30 seconds.
+  content, replaces the web view with a fresh locked one on background, and
+  expires unlocks after two minutes. App/Gate.swift draws the locked screen
+  natively over the loading page, so a cold start never waits for WebKit. It
+  goes once the page shows the open vault. A page process ended by iOS is
+  replaced the same way. Copies are local to the device and expire after 30 seconds.
 * Core/Server.swift uses HTTPS, ephemeral direct requests and a short-lived
   two-step challenge. It supports the two public cloud origins and self-hosted
   origins. Login requires network. Password unlock uses the cached protected
@@ -103,9 +106,11 @@ cancellation, background, biometric changes, duplicate prompts, wrong RP,
 swapped fields, app-group isolation, light/dark and narrow/wide layouts.
 Block release on any slower path, safety loss or feature regression.
 
-This branch supports one account, explicit sync, online writes and exact
-HTTPS host/port matching with path checks for prefix and exact rules.
-Regex, Never, reprompt and hidden-password entries are withheld from fill.
+This branch supports one account, explicit sync and online writes. Saved
+addresses match as on the desktop: base domain with the server's equivalent
+domains, host, starts with, exact, regular expression and never. The native
+test compares every rule with bw.js. Pages must be HTTPS.
+Reprompt and hidden-password entries are withheld from fill.
 Opening a reprompt item in the app requires native master password
 confirmation. This grants access to that item for that unlocked revision
 only. Sync, save and lock clear grants. The server policy is preserved.

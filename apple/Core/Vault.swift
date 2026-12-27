@@ -3,20 +3,40 @@ import Foundation
 struct Site {
     let url: URL
     let host: String
+    // The registrable domain, plus those the server lists as the same site.
+    fileprivate(set) var domains: Set<String>
     init(_ address: String) throws {
         guard let u = URL(string: address), u.scheme == "https", let h = u.host, !h.isEmpty,
               u.user == nil, u.password == nil else { throw Failure.invalid }
         url = u
         host = h.lowercased()
+        domains = [Suffixes.registrable(host)]
     }
+    // A saved address as the desktop reads it: any case, scheme optional.
+    static func saved(_ uri: String) -> URL? {
+        let full = uri.range(of:"^[a-z][a-z0-9_+.-]*://",options:[.regularExpression,.caseInsensitive]) == nil ? "https://"+uri : uri
+        guard let u = URL(string:full), let scheme = u.scheme?.lowercased(), ["http","https"].contains(scheme),
+              let h = u.host, !h.isEmpty else { return nil }
+        return u
+    }
+    private static func port(_ url: URL) -> Int? {
+        url.port == (url.scheme?.lowercased() == "http" ? 80 : 443) ? nil : url.port
+    }
+    // The same rules as matchesPage in bw.js. Pages are always HTTPS here.
     func matches(_ uri: String, mode: Any?) -> Bool {
-        guard let saved = try? Site(uri), saved.host == host, (saved.url.port ?? 443) == (url.port ?? 443) else { return false }
-        switch mode as? Int ?? (mode == nil || mode is NSNull ? 0 : -1) {
-        case 0,1: return true
-        case 2: return url.absoluteString.hasPrefix(uri)
-        case 3: return url.absoluteString == uri
-        default: return false
+        let kind = mode as? Int ?? (mode == nil || mode is NSNull ? 0 : -1)
+        let page = url.absoluteString
+        if kind == 3 { return page == uri }
+        if kind == 4 {
+            let rule = try? NSRegularExpression(pattern:uri,options:.caseInsensitive)
+            return rule?.firstMatch(in:page,range:NSRange(page.startIndex...,in:page)) != nil
         }
+        guard (0...2).contains(kind), let saved = Self.saved(uri), let name = saved.host?.lowercased() else { return false }
+        if kind == 0 {
+            return name == host || domains.contains { name == $0 || name.hasSuffix("."+$0) } && domains.contains(Suffixes.registrable(name))
+        }
+        guard name == host, Self.port(saved) == Self.port(url) else { return false }
+        return kind == 1 || saved.scheme?.lowercased() == "https" && (page.hasPrefix(uri) || page.hasPrefix(saved.absoluteString))
     }
 }
 
@@ -139,6 +159,21 @@ struct Vault {
             return (names == .orderedSame ? order[a].1.localizedCompare(order[b].1) : names) == .orderedAscending
         }.map { items[$0] }
     }
+    // Domain groups from the server's settings, joined when they overlap.
+    func widen(_ site: Site) throws -> Site {
+        let rules = try state.sync.object().obj("domains")
+        var groups = rules["equivalentDomains"] as? [[String]] ?? []
+        groups += rules.rows("globalEquivalentDomains").filter { $0["excluded"] as? Bool != true }.compactMap { $0["domains"] as? [String] }
+        var site = site, joined = true
+        while joined {
+            joined = false
+            for group in groups where !site.domains.isDisjoint(with:group) && !site.domains.isSuperset(of:group) {
+                site.domains.formUnion(group)
+                joined = true
+            }
+        }
+        return site
+    }
     func find(_ id: String) throws -> Item {
         guard let item = items.first(where:{ $0.id == id }) else { throw Failure.changed }
         return item
@@ -151,7 +186,7 @@ struct Vault {
     }
     mutating func fetch(_ server: Server) async throws {
         var tokens = try key.decrypt(state.tokens)
-        let sync = try await server.request("/sync?excludeDomains=true", tokens:&tokens)
+        let sync = try await server.request("/sync", tokens:&tokens)
         state.tokens = try key.encrypt(tokens)
         try validateSync(sync, wrapped:state.protectedKey)
         guard try state.sync.object().obj("profile").str("id") == sync.obj("profile").str("id") else { throw Failure.changed }
