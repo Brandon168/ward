@@ -1,0 +1,38 @@
+# Ward local host v1
+
+Bundle **all** of `dist/shared/` together. Open `index.html` as a top-level
+document with relative local assets and local WASM enabled. Only install the
+bridge for that document. Reject subframes and navigations, including remote
+content. Do not inject the bridge into websites. No URL parameters required.
+
+Requests go to `window.webkit.messageHandlers.ward.postMessage({v:1,id,action,payload})`.
+Reply once with `window.wardReceive({v:1,id,result})` or
+`window.wardReceive({v:1,id,error:"Safe message"})`. Use structured arguments,
+never interpolate values into code. IDs are opaque strings. Safari may install
+the same object before loading the app, or provide an extension-only
+`browser.runtime.sendNativeMessage("ward", request)` returning the reply.
+Send `window.wardReceive({v:1,id:"",result:{locked:true}})` on automatic lock.
+Destroy the web view when backgrounding. Native owns authorization on every
+call, server state, lock timer, clipboard clearing and any fill target checks.
+
+| action | payload | result |
+|---|---|---|
+| list | {} | {locked:boolean,items:Summary[],site?:string,canFill?:boolean,signedOut?:boolean} |
+| unlock | {} for biometric or {password} | {} then UI calls list |
+| login | {server,email,password} | {} then list |
+| lock | {} | {} |
+| sync | {} | {} then list |
+| detail | {id} | Detail |
+| save | {item:Detail} (omit id for new) | {id:string} |
+| copy | {id,field} (username, password, totp or notes) | {} |
+| fill | {id} | {} |
+
+Summary is `{id:string,name:string,username:string,type?:number,uris?:string[],m?:(number|null)[],used?:number,rank?:number,hasTotp?:boolean}`.
+ID uniquely identifies a vault and item together, type defaults to 1 (login),
+then 2 note, 3 card, 4 identity. used is a Unix timestamp in ms, rank starts
+at zero. site is a trusted full page URL. No passwords, OTP seeds, notes,
+private keys or tokens in summaries. Return an empty array when locked.
+Detail adds optional strings password, notes, totp and revision. Send only
+after authorization including any re-prompt. Save merges editable fields
+with the existing record, preserving unknown fields and match modes, and
+rejects stale revisions. Never use a display match as permission to fill.
