@@ -50,7 +50,7 @@ extension with its own expanded entitlements before signing the app.
   index.html only. Structured replies use callAsyncJavaScript arguments.
   The app disables navigation, uses a nonpersistent store, hides inactive
   content, replaces the web view with a fresh locked one on background, and
-  expires unlocks after two minutes. App/Gate.swift draws the locked screen
+  expires unlocks after two minutes. UI/Gate.swift draws the locked screen
   natively over the loading page, so a cold start never waits for WebKit. It
   goes once the page shows the open vault. A page process ended by iOS is
   replaced the same way. Copies are local to the device and expire after 30 seconds.
@@ -69,8 +69,10 @@ extension with its own expanded entitlements before signing the app.
 * AutoFill/Provider.swift publishes identities to the OS. It requires an
   interactive unlock before returning a password, OTP or passkey. When
   biometric enrollment is absent or password verification is due, a native
-  secure field accepts the master password. Cancelling biometrics ends the
-  request. ES256
+  secure field accepts the master password, and a wrong one can be retried.
+  Cancelling biometrics ends the request. UI/Gate.swift and UI/Picker.swift
+  replace each other in one view. Alerts would add their closing animations
+  to every fill. ES256
   assertions bind the OS client data hash and RP. Registration saves a new
   encrypted entry before completing. On 26.2 and later the OS presents
   generated passwords. Saving and updating require confirmation.

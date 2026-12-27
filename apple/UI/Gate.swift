@@ -1,7 +1,8 @@
 import UIKit
 
 // The locked screen, drawn natively so a cold start never waits for WebKit.
-// It covers the shared page while that loads and leaves once the vault shows.
+// In the app it covers the shared page while that loads and leaves once the
+// vault shows. AutoFill uses it when the master password is needed.
 // Colours are popup.css tokens (project.py checks them), the layout is .gate.
 final class Gate: UIView, UITextFieldDelegate {
     static func token(_ dark: UInt32, _ light: UInt32) -> UIColor {
@@ -11,12 +12,12 @@ final class Gate: UIView, UITextFieldDelegate {
         }
     }
     static let bg = token(0x14171c,0xffffff)
-    private static let panel = token(0x1b1f26,0xf6f7f9)
+    static let panel = token(0x1b1f26,0xf6f7f9)
     private static let raised = token(0x232831,0xeef0f3)
-    private static let fg = token(0xe8ebf0,0x14171c)
-    private static let muted = token(0x8b93a1,0x6b7280)
+    static let fg = token(0xe8ebf0,0x14171c)
+    static let muted = token(0x8b93a1,0x6b7280)
     private static let line = token(0x2a303a,0xe3e6ea)
-    private static let accent = token(0x4f8cff,0x2f6fec)
+    static let accent = token(0x4f8cff,0x2f6fec)
     private static let err = token(0xff6b6b,0xc62828)
 
     private let unlock: (String?) -> Void
@@ -24,7 +25,7 @@ final class Gate: UIView, UITextFieldDelegate {
     private let status = UILabel()
     private var buttons: [UIButton] = []
 
-    init(_ unlock: @escaping (String?) -> Void) {
+    init(biometrics: Bool = true, note: String? = nil, cancel: (() -> Void)? = nil, _ unlock: @escaping (String?) -> Void) {
         self.unlock = unlock
         super.init(frame:.zero)
         backgroundColor = Self.bg
@@ -53,8 +54,15 @@ final class Gate: UIView, UITextFieldDelegate {
         status.textColor = Self.err
         status.numberOfLines = 0
         buttons = [button("Unlock with Face ID or Touch ID",Self.accent,.white) { [weak self] in self?.submit(nil) },
-                   button("Unlock",Self.raised,Self.fg) { [weak self] in self?.submit(self?.password.text) }]
-        let stack = UIStackView(arrangedSubviews:[mark,title,buttons[0],caption,password,buttons[1],status])
+                   button("Unlock",biometrics ? Self.raised : Self.accent,biometrics ? Self.fg : .white) { [weak self] in self?.submit(self?.password.text) }]
+        let rows: [UIView] = [mark,title] + (biometrics ? [buttons[0]] : []) + [caption,password,buttons[1],status]
+        let stack = UIStackView(arrangedSubviews:rows)
+        if let note {
+            let server = label(note,.systemFont(ofSize:13),Self.muted)
+            server.textAlignment = .center
+            stack.insertArrangedSubview(server,at:2)
+        }
+        if let cancel { stack.addArrangedSubview(button("Cancel",Self.raised,Self.fg,cancel)) }
         stack.axis = .vertical
         stack.spacing = 10
         stack.setCustomSpacing(14,after:mark)
@@ -72,9 +80,10 @@ final class Gate: UIView, UITextFieldDelegate {
             mark.heightAnchor.constraint(equalToConstant:44),mark.widthAnchor.constraint(equalToConstant:44),
             password.heightAnchor.constraint(equalToConstant:44),buttons[0].heightAnchor.constraint(equalToConstant:44),
             buttons[1].heightAnchor.constraint(equalToConstant:44)])
+        if cancel != nil { stack.arrangedSubviews.last?.heightAnchor.constraint(equalToConstant:44).isActive = true }
         // The stack stretches its rows. Keep the mark square and centred.
         stack.alignment = .center
-        for row in [title,buttons[0],caption,password,buttons[1],status] {
+        for row in stack.arrangedSubviews where row != mark {
             row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Gate, _: UITraitCollection) in view.border() }
@@ -97,6 +106,7 @@ final class Gate: UIView, UITextFieldDelegate {
         button.layer.cornerRadius = 8
         return button
     }
+    func focus() { password.becomeFirstResponder() }
     func textFieldShouldReturn(_ field: UITextField) -> Bool { submit(field.text); return false }
     private func submit(_ value: String?) {
         guard buttons[0].isEnabled, value?.isEmpty != true else { return }

@@ -14,23 +14,48 @@ private extension ASCredentialServiceIdentifier {
 }
 
 final class Provider: ASCredentialProviderViewController {
-    private var start: (() -> Void)?
     private var work: Task<Void,Never>?
     private var expiry: Task<Void,Never>?
     private var finished = false
+    private var shown = false
+    private var appearing: CheckedContinuation<Void,Never>?
+    private var content: UIView?
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Gate.bg
+    }
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        (content as? Gate)?.focus()
+    }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        let begin = start
-        start = nil
-        begin?()
+        appear()
+    }
+    private func appear() {
+        shown = true
+        appearing?.resume()
+        appearing = nil
+    }
+    // Face ID and cancelling wait for the sheet. Nothing else does.
+    private func appeared() async {
+        if !shown { await withCheckedContinuation { appearing = $0 } }
+    }
+    private func show(_ next: UIView) {
+        content?.removeFromSuperview()
+        content = next
+        next.frame = view.bounds
+        next.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        view.addSubview(next)
+        if next.window != nil { (next as? Gate)?.focus() }
     }
     private func cancel(_ code: ASExtensionError.Code = .userCanceled) {
         guard !finished else { return }
-        start = nil
         finished = true
         work?.cancel()
         expiry?.cancel()
+        appear()
         extensionContext.cancelRequest(withError:NSError(domain:ASExtensionErrorDomain,code:code.rawValue))
     }
     private func requireUI() { cancel(.userInteractionRequired) }
@@ -39,72 +64,65 @@ final class Provider: ASCredentialProviderViewController {
     override func performWithoutUserInteractionIfPossible(passkeyRegistration: ASPasskeyCredentialRequest) { requireUI() }
 
     private func open(only id: String? = nil, _ body: @escaping (Vault) throws -> Void) {
-        start = { [weak self] in
-            guard let self else { return }
-            expiry = Task { [weak self] in
-                do { try await Task.sleep(for:.seconds(60)) } catch { return }
-                self?.cancel()
-            }
-            work = Task {
-                do {
-                    let (state, key) = try await Task.detached { () throws -> (Snapshot, VaultKey?) in
-                        let store = try Storage.shared()
-                        guard let state = try store.read() else { throw Failure.locked }
-                        do { return (state, try state.biometric(store)) }
-                        catch Failure.authentication { return (state,nil) } // Password renewal due.
-                        catch Failure.invalid { return (state,nil) } // No enrolled key.
-                    }.value
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(60)) } catch { return }
+            self?.cancel()
+        }
+        work = Task {
+            do {
+                let (state,ask) = try await Task.detached { () throws -> (Snapshot,Bool) in
+                    guard let state = try Storage.shared().read() else { throw Failure.locked }
+                    return (state,Storage.biometrics)
+                }.value
+                var key: VaultKey?
+                if ask {
+                    await self.appeared()
                     guard !self.finished else { return }
-                    if let key {
-                        let vault = try await Task.detached { try Vault(state,key,only:id) }.value
-                        try self.validate(vault)
-                        try body(vault)
-                    } else {
-                        self.password(state,only:id,body)
-                    }
-                } catch { self.cancel(.failed) }
+                    key = try await Task.detached { () throws -> VaultKey? in
+                        do { return try state.biometric(Storage.shared()) }
+                        catch Failure.authentication { return nil } // Password renewal due.
+                        catch Failure.invalid { return nil } // No enrolled key.
+                    }.value
+                }
+                guard !self.finished else { return }
+                guard let key else { return self.password(state,only:id,body) }
+                let vault = try await Task.detached { try Vault(state,key,only:id) }.value
+                try self.validate(vault)
+                try body(vault)
+            } catch {
+                await self.appeared()
+                self.cancel(.failed)
             }
         }
     }
-    // Use a native secure field only when no biometric key is available.
+    // Ask for the password only when no biometric key is available.
     // Cancelling an OS prompt must end the request without another prompt.
     private func password(_ state: Snapshot, only id: String?, _ body: @escaping (Vault) throws -> Void) {
-        let alert = UIAlertController(title:"Unlock Ward",message:state.server,preferredStyle:.alert)
-        alert.addTextField { field in
-            field.placeholder = "Master password"
-            field.isSecureTextEntry = true
-            field.autocorrectionType = .no
-            field.autocapitalizationType = .none
-        }
-        alert.addAction(UIAlertAction(title:"Cancel",style:.cancel) { [weak self] _ in self?.cancel() })
-        alert.addAction(UIAlertAction(title:"Unlock",style:.default) { [weak self,weak alert] _ in
+        show(Gate(biometrics:false,note:state.server,cancel:{ [weak self] in self?.cancel() }) { [weak self] password in
             guard let self, !self.finished else { return }
-            let password = alert?.textFields?.first?.text ?? ""
-            alert?.textFields?.first?.text = nil
             self.work = Task {
                 do {
-                    let vault = try await Task.detached {
-                        try Vault(state,state.unlock(password:password),only:id)
-                    }.value
+                    let key: VaultKey
+                    do { key = try await Task.detached { try state.unlock(password:password ?? "") }.value }
+                    catch {
+                        guard !self.finished, let gate = self.content as? Gate else { return }
+                        gate.fail("Couldn't unlock. Check your master password.")
+                        return gate.focus()
+                    }
+                    let vault = try await Task.detached { try Vault(state,key,only:id) }.value
                     try self.validate(vault)
                     try body(vault)
                 } catch { self.cancel(.failed) }
             }
         })
-        present(alert,animated:true)
     }
     private func validate(_ vault: Vault) throws {
         guard !finished, try Storage.shared().isCurrent(vault.state.version) else { throw Failure.changed }
     }
-    private func choose(_ title: String, _ choices: [(String,() throws -> Void)]) {
-        let alert = UIAlertController(title:title,message:choices.isEmpty ? "No matching credentials in Ward." : nil,preferredStyle:.alert)
-        for (name,action) in choices {
-            alert.addAction(UIAlertAction(title:name,style:.default) { [weak self] _ in
-                do { try action() } catch { self?.cancel(.failed) }
-            })
-        }
-        alert.addAction(UIAlertAction(title:"Cancel",style:.cancel) { [weak self] _ in self?.cancel() })
-        present(alert,animated:true)
+    private func choose(_ title: String, _ choices: [Choice]) {
+        show(Picker(title,choices,cancel:{ [weak self] in self?.cancel() }) { [weak self] choice in
+            do { try choice.run() } catch { self?.cancel(.failed) }
+        })
     }
     private func complete(_ item: Item, vault: Vault, code: Bool) throws {
         try validate(vault)
@@ -128,19 +146,20 @@ final class Provider: ASCredentialProviderViewController {
         let sites = ids.compactMap(\.site)
         open { [self] vault in
             let sites = try sites.map(vault.widen)
-            var choices: [(String,() throws -> Void)] = []
+            var choices: [Choice] = []
             for item in vault.items where item.allowed {
                 if let p = params {
                     for pk in try item.passkeys() where pk.rp == p.relyingPartyIdentifier &&
                         (p.allowedCredentials.isEmpty || p.allowedCredentials.contains(pk.id)) {
-                        choices.append(("Passkey · "+pk.user,{ [self] in
+                        choices.append(Choice(name:pk.user,detail:"Passkey") { [self] in
                             try assertKey(pk,vault:vault,rp:p.relyingPartyIdentifier,hash:p.clientDataHash)
-                        }))
+                        })
                     }
                 }
                 if sites.contains(where:item.matches), !item.login.str(code ? "totp" : "password").isEmpty {
-                    choices.append((item.summary.str("name")+" · "+item.summary.str("username"),
-                                    { [self] in try complete(item,vault:vault,code:code) }))
+                    choices.append(Choice(name:item.summary.str("name"),detail:item.summary.str("username")) { [self] in
+                        try complete(item,vault:vault,code:code)
+                    })
                 }
             }
             choose(params?.relyingPartyIdentifier ?? sites.first?.host ?? "Ward",choices)
@@ -198,13 +217,13 @@ final class Provider: ASCredentialProviderViewController {
                     throw Failure.conflict
                 }
             }
-            choose("Create a passkey for "+rp+"?",[(identity.userName,{ [self] in
+            choose("Create a passkey for "+rp+"?",[Choice(name:identity.userName,detail:"New passkey") { [self] in
                 let registration = try Passkey.register(rp:rp,user:identity.userName,handle:identity.userHandle)
                 try save(vault,["name":rp,"username":identity.userName,"uris":[site.url.absoluteString]],fields:registration.fields) { [self] in
                     extensionContext.completeRegistrationRequest(using:ASPasskeyRegistrationCredential(relyingParty:rp,
                         clientDataHash:request.clientDataHash,credentialID:registration.id,attestationObject:registration.attestation))
                 }
-            })])
+            }])
         }
     }
     @available(iOS 26.2, *)
@@ -215,19 +234,19 @@ final class Provider: ASCredentialProviderViewController {
         open { [self] vault in
             let pages = try vault.widen(site)
             let user = request.credential.user
-            var choices: [(String,() throws -> Void)] = []
+            var choices: [Choice] = []
             for item in vault.items where item.matches(pages) && item.summary.str("username") == user && item.raw["edit"] as? Bool != false {
-                choices.append(("Update "+item.summary.str("name"), { [self] in
+                choices.append(Choice(name:item.summary.str("name"),detail:"Update password") { [self] in
                     try save(vault,["id":item.id,"revision":item.raw.str("revisionDate"),"password":request.credential.password]) { [self] in
                         extensionContext.completeSavePasswordRequest()
                     }
-                }))
+                })
             }
-            choices.append(("Save new login", { [self] in
+            choices.append(Choice(name:site.host,detail:"Save as a new login") { [self] in
                 try save(vault,["name":site.host,"uris":[site.url.absoluteString],"username":user,"password":request.credential.password]) { [self] in
                     extensionContext.completeSavePasswordRequest()
                 }
-            }))
+            })
             choose("Save "+user+" for "+site.host+"?",choices)
         }
     }

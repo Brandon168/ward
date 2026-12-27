@@ -104,7 +104,9 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let filled = try measure("Fill") { try item.fill(site,mode:"password") }
         try check(filled["username"] == nil && filled.str("password") == "password-value")
         refuses { _ = try item.fill(Site("https://example.org.evil.test"),mode:"form") }
-        refuses { _ = try item.fill(Site("https://example.org:8443"),mode:"form") }
+        // Base domain (the default) ignores the port, as on the desktop. Host does not.
+        try check(item.fill(Site("https://example.org:8443"),mode:"form").str("password") == "password-value")
+        try check(!site.matches("https://example.org:8443",mode:1) && !Site("https://example.org:8443").matches("https://example.org",mode:1))
         refuses { _ = try item.fill(site,mode:"unknown") }
         refuses { _ = try Site("http://example.org") }
         refuses { _ = try key.decrypt(item.login.str("password")+"A") }

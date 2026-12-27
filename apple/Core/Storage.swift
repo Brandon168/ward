@@ -77,6 +77,8 @@ struct Storage {
     let readBiometric: (UUID) throws -> Data
     let enroll: (UUID, Data) throws -> Void
 
+    // Whether Face ID or Touch ID could answer now. Never prompts.
+    static var biometrics: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil) }
     static func shared() throws -> Storage {
         let info = Bundle.main.infoDictionary ?? [:]
         guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")),

@@ -28,10 +28,14 @@ for name in ("shared", "Safari"):
 # The native locked screen copies popup.css tokens. Fail if they drift apart.
 css = (shared / "popup.css").read_text()
 themes = [dict(re.findall(r"--([\w-]+): #(\w+)", css[css.index(rule):].split("}")[0])) for rule in (":root {", ':root[data-theme="light"]')]
-for name, *pair in re.findall(r"let (\w+) = token\(0x(\w+),0x(\w+)\)", (root / "App/Gate.swift").read_text()):
+for name, *pair in re.findall(r"let (\w+) = token\(0x(\w+),0x(\w+)\)", (root / "UI/Gate.swift").read_text()):
     want = [(v * 2 if len(v) == 3 else v) for v in (theme[name] for theme in themes)]
     if pair != want:
         sys.exit(f"Gate.swift {name} is {pair}, popup.css has {want}")
+
+palette = re.search(r"const PALETTE = \[(.*?)\]", (root.parent / "popup.js").read_text())[1]
+if re.findall(r"#(\w{6})", palette) != re.findall(r"0x(\w{6})", (root / "UI/Picker.swift").read_text()):
+    sys.exit("Picker.swift and popup.js differ on the avatar palette")
 
 lists = dict(re.findall(r"export const PSL_(EXACT|WILDCARD|EXCEPTION) = `\n(.*?)`;", (root.parent / "vendor/public_suffix_list.js").read_text(), re.S))
 (build / "psl.txt").write_text("\n" + "".join(mark + rule + "\n" for kind, mark in (("EXACT", ""), ("WILDCARD", "*."), ("EXCEPTION", "!"))
@@ -88,7 +92,7 @@ for name in ("AutoFill", "Safari", "App"):
     if name != "Safari":
         entitlements["com.apple.developer.authentication-services.autofill-credential-provider"] = True
     if app:
-        info.update(UILaunchScreen={},
+        info.update(UILaunchScreen={"UIColorName":"Launch"},
                     UISupportedInterfaceOrientations=["UIInterfaceOrientation" + direction for direction in
                         ("Portrait","PortraitUpsideDown","LandscapeLeft","LandscapeRight")],
                     UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes":False,
@@ -110,10 +114,13 @@ for name in ("AutoFill", "Safari", "App"):
                     MARKETING_VERSION="0.1.0", APPLICATION_EXTENSION_API_ONLY="NO" if app else "YES",
                     SKIP_INSTALL="NO" if app else "YES", LD_RUNPATH_SEARCH_PATHS="$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks")
     own = [file(str(p.relative_to(root)), "sourcecode.swift") for p in sorted((root/name).glob("*.swift"))]
+    if name != "Safari":
+        own += [file(str(p.relative_to(root)), "sourcecode.swift") for p in sorted((root/"UI").glob("*.swift"))]
     shutil.copyfile(build / "argon/LICENSE", build / "Argon2-LICENSE")
     assets = [file(".build/Argon2-LICENSE","text"), file(".build/psl.txt","text")]
     if app:
-        assets.append(file(".build/shared","folder"))
+        settings["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
+        assets += [file(".build/shared","folder"), file("Assets.xcassets","folder.assetcatalog")]
     elif name == "Safari":
         for p in sorted((build/"Safari").iterdir()):
             assets.append(file(str(p.relative_to(root)), "folder" if p.is_dir() else "text"))

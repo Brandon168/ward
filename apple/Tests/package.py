@@ -39,4 +39,6 @@ for source, destination in ((Path('../dist/shared'),app/'shared'),(Path('.build/
             assert src.read_bytes() == (destination / src.relative_to(source)).read_bytes(), src
 assert (app/'shared/ward.js').read_bytes() == (safari/'ward.js').read_bytes()
 assert (safari/'safari.js').read_bytes() == Path('Web/safari.js').read_bytes()
+assert base['UILaunchScreen']['UIColorName'] == 'Launch' and (app/'Assets.car').is_file()
+assert base['CFBundleIcons']['CFBundlePrimaryIcon']['CFBundleIconName'] == 'AppIcon'
 print('Verified embedded app, AutoFill, Safari and local UI assets', app)
