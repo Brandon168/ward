@@ -33,6 +33,12 @@ struct Keychain {
         q[kSecReturnData as String] = true
         if biometric {
             let context = LAContext()
+            // A simulator without enrollment can return an ACL-protected
+            // item without authenticating. Require a usable authenticator
+            // before asking Keychain to enforce the current-set ACL.
+            guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil) else {
+                throw Failure.authentication
+            }
             context.localizedReason = "Unlock Ward"
             q[kSecUseAuthenticationContext as String] = context
         }
