@@ -37,9 +37,11 @@ actor Session {
         guard try store.isCurrent(version) else { throw Failure.locked }
         let server = try Server(current.state.server,transport:transport)
         var tokens = try current.key.decrypt(current.state.tokens)
-        let before = tokens
+        let before = tokens, expires = deadline
         let result: Result<[WardSend],Error>
-        do { result = .success(try await server.sends(action,owner:current.key,tokens:&tokens)) }
+        do { result = .success(try await server.sends(action,owner:current.key,tokens:&tokens) {
+            guard ContinuousClock.now < expires, try store.isCurrent(version) else { throw Failure.locked }
+        }) }
         catch { result = .failure(error) }
         guard epoch == generation, ContinuousClock.now < deadline, try store.isCurrent(version) else { throw Failure.locked }
         if tokens != before {

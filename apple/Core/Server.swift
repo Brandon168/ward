@@ -11,6 +11,7 @@ struct Server {
     let origin, api, identity: String
     typealias Transport = (URLRequest) async throws -> (Int, Object)
     let send: Transport
+    private let uploadFile: (URLRequest,URL) async throws -> (Int,Object)
     // Vaultwarden 1.37.5 rejects requests without the client headers
     // (version_header_missing), so every call carries them.
     private static let clientHeaders = ["Device-Type": "1", "Bitwarden-Client-Name": "mobile",
@@ -42,6 +43,16 @@ struct Server {
             api = origin.replacingOccurrences(of: "vault.", with: "api.")
             identity = origin.replacingOccurrences(of: "vault.", with: "identity.")
         } else { api = origin + "/api"; identity = origin + "/identity" }
+        uploadFile = { request, url in
+            if let transport {
+                var fixture = request
+                fixture.httpBodyStream = InputStream(url:url)
+                return try await transport(fixture)
+            }
+            let (data,response) = try await Self.session.upload(for:request,fromFile:url)
+            guard let http = response as? HTTPURLResponse else { throw Failure.network }
+            return (http.statusCode,(try? data.object()) ?? [:])
+        }
         send = transport ?? { request in
             do {
                 let (data, response) = try await Self.session.data(for: request)
@@ -88,14 +99,13 @@ struct Server {
         }
         throw Failure.server(last, reason)
     }
-    func request(_ path: String, tokens: inout Data, method: String = "GET", body: Object? = nil, upload: (boundary:String, data:Data)? = nil) async throws -> Object {
+    func request(_ path: String, tokens: inout Data, method: String = "GET", body: Object? = nil, upload: SendUpload? = nil, check: () throws -> Void = {}) async throws -> Object {
         guard let url = URL(string: api + path) else { throw Failure.invalid }
         var req = URLRequest(url: url)
         req.httpMethod = method
         Self.stamp(&req)
         if let upload {
             req.setValue("multipart/form-data; boundary=" + upload.boundary, forHTTPHeaderField:"Content-Type")
-            req.httpBody = upload.data
         } else if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try body.json()
@@ -104,7 +114,10 @@ struct Server {
             try Task.checkCancellation()
             let t = try tokens.object()
             req.setValue("Bearer " + (try t.required("access_token")), forHTTPHeaderField: "Authorization")
-            let (status, obj) = try await send(req)
+            try check()
+            let (status, obj): (Int,Object)
+            if let upload { (status,obj) = try await uploadFile(req,upload.url) }
+            else { (status,obj) = try await send(req) }
             if (200..<300).contains(status) { return obj }
             if status == 409 { throw Failure.conflict }
             guard status == 401, attempt == 0 else {
@@ -113,6 +126,7 @@ struct Server {
                 if status == 401 { throw Failure.authentication }
                 throw Failure.server(status, why)
             }
+            try check()
             let (code, fresh) = try await post(identity + "/connect/token",
                 ["grant_type":"refresh_token", "client_id":"mobile","refresh_token":try t.required("refresh_token")], form:true)
             let why = safeReason(fresh)

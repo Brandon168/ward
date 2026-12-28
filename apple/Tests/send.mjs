@@ -57,7 +57,10 @@ for (const file of [false,true]) {
     assert.equal(bytes.length,body.fileLength);
     assert.equal(bytes[0],2);
     const enc = '2.'+[bytes.subarray(1,17),bytes.subarray(49),bytes.subarray(17,49)].map(x=>x.toString('base64')).join('|');
-    assert.deepEqual([...await decrypt(enc,key)],[0,255,1]);
+    const plain = Buffer.from(await decrypt(enc,key));
+    assert.equal(plain.length,11*1024*1024+3);
+    assert.ok(plain.subarray(0,-3).every(x => x === 42));
+    assert.deepEqual([...plain.subarray(-3)],[0,255,1]);
   } else {
     assert.equal(await text(view.text.text),'synthetic note 🔐');
     assert.equal(view.text.hidden,true);

@@ -2,11 +2,10 @@ import CryptoKit
 import Foundation
 
 struct SendDraft {
-    static let fileLimit = 10 * 1024 * 1024
     var name = "", text = "", password = ""
     var days = 7, limit = 0
     var hidden = true, hideEmail = false
-    var file: (name:String, data:Data)?
+    var file: SendFile?
 
     // Bitwarden Send uses HKDF-SHA256 with different salt and info
     // from the account key stretch. Only the seed goes in the fragment.
@@ -17,7 +16,7 @@ struct SendDraft {
         return try VaultKey(key.withUnsafeBytes { Data($0) })
     }
 
-    func seal(_ owner: VaultKey, seed: Data) throws -> (Object, Data?) {
+    func seal(_ owner: VaultKey, seed: Data, check: () throws -> Void) throws -> (Object, SendUpload?) {
         guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               (1...30).contains(days), limit >= 0 else { throw Failure.invalid }
         let key = try Self.derive(seed)
@@ -32,14 +31,14 @@ struct SendDraft {
             body["password"] = try KDF.pbkdf(Data(password.utf8),seed,100_000).base64EncodedString()
         }
         if let file {
-            guard !file.data.isEmpty, file.data.count <= Self.fileLimit, !file.name.isEmpty else { throw Failure.invalid }
-            let (iv, ciphertext, mac) = try key.sealedParts(file.data)
-            let binary = Data([2]) + iv + mac + ciphertext
-            body["file"] = ["fileName":try key.field(file.name)]
-            body["fileLength"] = binary.count
-            return (body, binary)
+            guard !file.name.isEmpty else { throw Failure.invalid }
+            let filename = try key.field(file.name)
+            let upload = try file.seal(key,filename:filename,check:check)
+            body["file"] = ["fileName":filename]
+            body["fileLength"] = upload.length
+            return (body, upload)
         }
-        guard !text.isEmpty, text.utf8.count <= 100_000 else { throw Failure.invalid }
+        guard !text.isEmpty else { throw Failure.invalid }
         body["text"] = ["text":try key.field(text), "hidden":hidden] as Object
         return (body,nil)
     }
@@ -72,21 +71,21 @@ enum SendAction {
 }
 
 extension Server {
-    func sends(_ action: SendAction, owner: VaultKey, tokens: inout Data) async throws -> [WardSend] {
+    func sends(_ action: SendAction, owner: VaultKey, tokens: inout Data, check: () throws -> Void = {}) async throws -> [WardSend] {
         switch action {
         case .list:
-            let response = try await request("/sends", tokens:&tokens)
+            let response = try await request("/sends", tokens:&tokens,check:check)
             guard let rows = response["data"] as? [Object] else { throw Failure.invalid }
             return try rows.filter { [0,1].contains($0["type"] as? Int ?? -1) }
                 .map { try WardSend($0,owner:owner,server:self) }
         case .delete(let id):
-            _ = try await request("/sends/" + id.uuidString.lowercased(), tokens:&tokens, method:"DELETE")
+            _ = try await request("/sends/" + id.uuidString.lowercased(), tokens:&tokens, method:"DELETE",check:check)
             return []
         case .create(let draft):
             let seed = try Data.random(16)
-            let (body, binary) = try draft.seal(owner, seed:seed)
+            let (body, binary) = try draft.seal(owner, seed:seed,check:check)
             let response = try await request(binary == nil ? "/sends" : "/sends/file/v2",
-                                             tokens:&tokens, method:"POST", body:body)
+                                             tokens:&tokens, method:"POST", body:body,check:check)
             let raw = binary == nil ? response : response.obj("sendResponse")
             guard let id = UUID(uuidString:raw.str("id")) else { throw Failure.invalid }
             let path = "/sends/" + id.uuidString.lowercased()
@@ -98,12 +97,7 @@ extension Server {
                     let fileID = try raw.obj("file").required("id")
                     guard response["fileUploadType"] as? Int == 0,
                           fileID.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { throw Failure.unsupported }
-                    let filename = try body.obj("file").required("fileName")
-                    let boundary = UUID().uuidString
-                    var data = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"data\"; filename=\"\(filename)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8)
-                    data.append(binary)
-                    data.append(Data("\r\n--\(boundary)--\r\n".utf8))
-                    _ = try await request(path + "/file/" + fileID, tokens:&tokens, method:"POST", upload:(boundary,data))
+                    _ = try await request(path + "/file/" + fileID, tokens:&tokens, method:"POST", upload:binary,check:check)
                 }
                 return [item]
             } catch {

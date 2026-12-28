@@ -62,7 +62,7 @@ struct SendScreen: View {
                     else if composing {
                         Button("Create") { run(.create(draft)) }
                             .disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
-                                      (draft.file == nil && !(1...100_000).contains(draft.text.utf8.count)))
+                                      (draft.file == nil && draft.text.isEmpty))
                     }
                 }
             }
@@ -85,8 +85,7 @@ struct SendScreen: View {
                 } else {
                     TextField("Text",text:$draft.text,axis:.vertical).lineLimit(3...10)
                     Toggle("Hide text until revealed",isOn:$draft.hidden)
-                    if draft.text.isEmpty { Button("Choose file (up to 10 MB)") { importing = true } }
-                    if draft.text.utf8.count > 100_000 { Text("Shorten the text to 100 KB or less.") }
+                    if draft.text.isEmpty { Button("Choose file") { importing = true } }
                 }
             } footer: { Text("Recipients can see the name and content. This is a separate copy.") }
             Section("Access") {
@@ -99,31 +98,9 @@ struct SendScreen: View {
         .autocorrectionDisabled()
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
             guard case .success(let url) = result else { return }
-            busy = true
-            operation = Task {
-                defer { busy = false }
-                do {
-                    let data = try await Self.read(url)
-                    draft.file = (url.lastPathComponent,data)
-                    if draft.name.isEmpty { draft.name = url.lastPathComponent }
-                } catch { problem = "Choose a nonempty, readable file up to 10 MB." }
-            }
+            draft.file = SendFile(url:url)
+            if draft.name.isEmpty { draft.name = url.lastPathComponent }
         }
-    }
-
-    nonisolated private static func read(_ url: URL) async throws -> Data {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let handle = try FileHandle(forReadingFrom:url)
-        defer { try? handle.close() }
-        var data = Data()
-        while let chunk = try handle.read(upToCount:65536), !chunk.isEmpty {
-            try Task.checkCancellation()
-            data.append(chunk)
-            guard data.count <= SendDraft.fileLimit else { throw Failure.invalid }
-        }
-        guard !data.isEmpty else { throw Failure.invalid }
-        return data
     }
 
     private func detail(_ item: WardSend) -> some View {

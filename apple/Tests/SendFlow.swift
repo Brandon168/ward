@@ -14,7 +14,17 @@ func sendFlow() async throws {
         if req.httpMethod == "DELETE" { deleted = true; return (204,[:]) }
         let data = req.httpBody ?? Data()
         if req.url?.path.hasSuffix("/file/ab") == true {
-            fixtures["multipart"] = data.base64EncodedString()
+            guard let stream = req.httpBodyStream else { throw Failure.invalid }
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating:0,count:65536), multipart = Data()
+            while true {
+                let n = stream.read(&buffer,maxLength:buffer.count)
+                guard n >= 0 else { throw Failure.network }
+                if n == 0 { break }
+                multipart.append(contentsOf:buffer.prefix(n))
+            }
+            fixtures["multipart"] = multipart.base64EncodedString()
             fixtures["mime"] = req.value(forHTTPHeaderField:"Content-Type")
             if fail { throw Failure.network }
             return (200,[:])
@@ -36,7 +46,14 @@ func sendFlow() async throws {
     let text = try await server.sends(.create(draft),owner:owner,tokens:&tokens)
     try check(text.first?.content == draft.text)
     try check(text.first?.link.hasPrefix("https://example.org/#/send/" + access + "/") == true)
-    draft = SendDraft(name:"synthetic",file:("synthetic.bin",Data([0,255,1])))
+    let big = SendDraft(name:"synthetic",text:String(repeating:"X",count:110000))
+    let large = try await server.sends(.create(big),owner:owner,tokens:&tokens)
+    try check(large.first?.content == big.text)
+    _ = try await server.sends(.create(draft),owner:owner,tokens:&tokens)
+    let source = URL(fileURLWithPath:".build/synthetic.bin")
+    defer { try? FileManager.default.removeItem(at:source) }
+    try (Data(repeating:42,count:11*1024*1024) + Data([0,255,1])).write(to:source)
+    draft = SendDraft(name:"synthetic",file:SendFile(url:source))
     let file = try await server.sends(.create(draft),owner:owner,tokens:&tokens)
     try check(file.first?.content == "synthetic.bin" && !deleted)
     try fixtures.json().write(to:URL(fileURLWithPath:".build/send.json"))
