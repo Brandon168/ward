@@ -1,3 +1,4 @@
+import { untagged } from './ward-parity-search.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -188,4 +189,14 @@ test('reject remote endpoints and existing output directories before connecting'
     assert.throws(() => cli('https://example.com', join(dir, 'new')), /loopback/);
     assert.throws(() => cli('http://127.0.0.1:8099', dir), /EEXIST/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the WASM audit ignores only the tag of a document (#2042)', () => {
+  const built = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 0, 7]), tag = Buffer.from([0, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(untagged(built), built);
+  assert.deepEqual(untagged(Buffer.concat([built, tag])), built);
+  const changed = Buffer.from(built);
+  changed[11] = 8;
+  assert.notDeepEqual(untagged(Buffer.concat([changed, tag])), built);
+  assert.notDeepEqual(untagged(Buffer.concat([built, tag, tag])), built);
 });

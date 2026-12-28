@@ -6,6 +6,13 @@ import { DIRECT_BATCHES } from './ward-parity-gate.mjs';
 
 // Inspect already-loaded modules after the toolbar timings. Fetching or instantiating the expected module here
 // would allow an entirely JS popup to pass. Do not enable the debugger while timing an interaction.
+// Ward Blood ends each document's module with a random tag (blood/site.js): one custom section of 9 bytes, an empty name
+// and 8 random ones. Drop exactly that. Every other byte still has to match the built file.
+export const untagged = bytes => {
+  const at = bytes.length - 11;
+  return at > 8 && bytes[at] === 0 && bytes[at + 1] === 9 && bytes[at + 2] === 0 ? bytes.subarray(0, at) : bytes;
+};
+
 export async function loadedWasm(pg) {
   const ids = [];
   const off = pg.on('Debugger.scriptParsed', e => {
@@ -18,7 +25,7 @@ export async function loadedWasm(pg) {
     const { bytecode } = await pg.send('Debugger.getScriptSource', { scriptId });
     const bytes = Buffer.from(bytecode, 'base64');
     assert(bytes.length, 'missing compiled WASM');
-    modules.push(createHash('sha256').update(bytes).digest('hex'));
+    modules.push(createHash('sha256').update(untagged(bytes)).digest('hex'));
   }
   await pg.send('Debugger.disable');
   return modules;
