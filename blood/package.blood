@@ -1,1 +1,1 @@
-Package { name: "ward", ffi: Ffi { symbols: ["panes", "find", "screen", "step", "site", "compare", "offer", "section", "actions", "fields"] }, deps: [Dep { name: "vein" }, Dep { name: "vein.bare" }] }
+Package { name: "ward", ffi: Ffi { symbols: ["panes", "find", "search", "screen", "step", "site", "compare", "offer", "section", "actions", "fields"] }, deps: [Dep { name: "vein" }, Dep { name: "vein.bare" }] }
