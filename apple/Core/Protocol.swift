@@ -145,9 +145,13 @@ struct VaultKey {
         guard let s = String(data: try decrypt(value), encoding: .utf8) else { throw Failure.invalid }
         return s
     }
-    func encrypt(_ data: Data) throws -> String {
+    func sealedParts(_ data: Data) throws -> (Data, Data, Data) {
         let iv = try Data.random(16), body = try cbc(data, iv, kCCEncrypt)
         let tag = Data(HMAC<SHA256>.authenticationCode(for: iv + body, using: mac))
+        return (iv, body, tag)
+    }
+    func encrypt(_ data: Data) throws -> String {
+        let (iv, body, tag) = try sealedParts(data)
         return "2." + [iv, body, tag].map { $0.base64EncodedString() }.joined(separator: "|")
     }
     func field(_ value: String) throws -> Any {

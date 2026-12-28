@@ -88,12 +88,15 @@ struct Server {
         }
         throw Failure.server(last, reason)
     }
-    func request(_ path: String, tokens: inout Data, method: String = "GET", body: Object? = nil) async throws -> Object {
+    func request(_ path: String, tokens: inout Data, method: String = "GET", body: Object? = nil, upload: (boundary:String, data:Data)? = nil) async throws -> Object {
         guard let url = URL(string: api + path) else { throw Failure.invalid }
         var req = URLRequest(url: url)
         req.httpMethod = method
         Self.stamp(&req)
-        if let body {
+        if let upload {
+            req.setValue("multipart/form-data; boundary=" + upload.boundary, forHTTPHeaderField:"Content-Type")
+            req.httpBody = upload.data
+        } else if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try body.json()
         }

@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import WebKit
 
 @main final class App: UIResponder, UIApplicationDelegate {}
@@ -13,8 +14,15 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = Host()
         window.makeKeyAndVisible()
     }
-    func sceneWillResignActive(_ scene: UIScene) { window?.rootViewController?.view.isHidden = true }
-    func sceneDidBecomeActive(_ scene: UIScene) { window?.rootViewController?.view.isHidden = false }
+    private func obscure(_ hidden: Bool) {
+        var controller = window?.rootViewController
+        while let current = controller {
+            current.viewIfLoaded?.isHidden = hidden
+            controller = current.presentedViewController
+        }
+    }
+    func sceneWillResignActive(_ scene: UIScene) { obscure(true) }
+    func sceneDidBecomeActive(_ scene: UIScene) { obscure(false) }
     func sceneDidEnterBackground(_ scene: UIScene) {
         guard let host = window?.rootViewController as? Host, host.vaultOpened else { return }
         host.close()
@@ -178,6 +186,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         timeout?.cancel()
         timeout = Task { [weak self,session] in
             do { try await Task.sleep(for:duration) } catch { return }
+            self?.dismiss(animated:false)
             self?.finishPrompt()
             self?.task?.cancel()
             await session.lock()
@@ -197,6 +206,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         }
     }
     func close() {
+        dismiss(animated:false)
         finishPrompt()
         task?.cancel()
         timeout?.cancel()
@@ -232,12 +242,18 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             return
         }
         let action = body.str("action")
-        if action == "lock" { finishPrompt(); task?.cancel(); timeout?.cancel() }
+        if action == "lock" { dismiss(animated:false); finishPrompt(); task?.cancel(); timeout?.cancel() }
         task = Task { [weak self,session] in
             var envelope: Object = ["v":1,"id":id]
             do {
                 let result = try await session.call(action,body.obj("payload"))
-                envelope["result"] = result
+                if action == "openSend" {
+                    guard let self, self.vaultOpened, !Task.isCancelled, self.presentedViewController == nil,
+                          UIApplication.shared.applicationState == .active else { throw Failure.locked }
+                    let screen = SendScreen(session:session, note:result)
+                    self.present(UIHostingController(rootView:screen),animated:true)
+                    envelope["result"] = Object()
+                } else { envelope["result"] = result }
                 if ["login","unlock","twoStep"].contains(action), !Task.isCancelled {
                     if result["challenge"] != nil {
                         self?.expire(after:.seconds(300))

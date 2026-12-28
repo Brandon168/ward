@@ -29,6 +29,27 @@ actor Session {
         try? storage().revoke()
         vault = nil
     }
+    func perform(_ action: SendAction) async throws -> [WardSend] {
+        guard !busy, var current = vault, ContinuousClock.now < deadline else { throw Failure.locked }
+        busy = true
+        defer { busy = false }
+        let epoch = generation, store = try storage(), version = current.state.version
+        guard try store.isCurrent(version) else { throw Failure.locked }
+        let server = try Server(current.state.server,transport:transport)
+        var tokens = try current.key.decrypt(current.state.tokens)
+        let before = tokens
+        let result: Result<[WardSend],Error>
+        do { result = .success(try await server.sends(action,owner:current.key,tokens:&tokens)) }
+        catch { result = .failure(error) }
+        guard epoch == generation, ContinuousClock.now < deadline, try store.isCurrent(version) else { throw Failure.locked }
+        if tokens != before {
+            current.state.tokens = try current.key.encrypt(tokens)
+            try store.commit(&current.state,replacing:version)
+            vault = current
+        }
+        return try result.get()
+    }
+
     func call(_ action: String, _ payload: Object) async throws -> Object {
         if action == "lock" { lock(); return [:] }
         guard !busy else { throw Failure.changed }
@@ -107,6 +128,12 @@ actor Session {
         let old = current.state.version
         if try !store.isCurrent(old) { vault = nil; throw Failure.locked }
         switch action {
+        case "openSend":
+            if payload.str("id").isEmpty { return [:] }
+            let item = try current.find(payload.required("id"))
+            guard item.type == 2 else { throw Failure.invalid }
+            let detail = try item.detail()
+            return ["name":detail.str("name"),"text":try detail.required("notes")]
         case "list": return ["locked":false,"items":current.items.map(\.summary)]
         case "detail":
             let item = try current.find(payload.required("id"))
