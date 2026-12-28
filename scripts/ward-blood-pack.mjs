@@ -20,6 +20,8 @@ function cut(text, start, end) {
 function replace(text, start, end, part) {
   return text.replace(cut(text, start, end), () => part);
 }
+// The suffix list stays text until many lookups come (site.js).
+const model = replace(read('bw.js'), 'const ruleSet =', '\n', 'const ruleSet = ruleList;');
 const popupPart = (start, end) => cut(source, start, end);
 const compact = s => s.replace(/^ *\/\/.*\n/gm, '');
 const pack = read('scripts/guard-lock.json');
@@ -32,7 +34,7 @@ for (const name of ['chromium', 'shared']) {
 for (const f of JSON.parse(pack).files) {
   if (f !== 'LICENSE') cpSync(f, 'dist/chromium/' + f);
 }
-put('chromium/bw.js', read('bw.js') + '\n' + site);
+put('chromium/bw.js', model + '\n' + site);
 put('chromium/background.js', replace(read('background.js'), '  if (logins.some((i) => i.password === password', '  // domain: sign-in', read('chromium/save.js')));
 let popup = replace(source, 'const splitView =', '\n', 'const splitView = () => bw.ward().screen(toolbar ? 680 : innerWidth, false, false) === 3;');
 popup = replace(popup, '        const next = rows[Math.max', '\n', '        const next = moveRow(at, rows, e.key);');
@@ -80,7 +82,7 @@ const common = plain(cut(read('bw.js'), 'export const CARD_FIELDS =', 'const non
   popupPart('function h(tag,', '// Who is signing in:') +
   popupPart('const ICONS =', '// Windows background.js opens') +
   popupPart('const searchText =', 'async function sendView(');
-const rules = cut(read('bw.js'), 'let pslRules;', 'export function matches(');
+const rules = cut(model, 'let pslRules;', 'export function matches(');
 const bundle = `(() => {
 'use strict';
 if (window !== top) return;

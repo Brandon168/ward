@@ -55,6 +55,10 @@ the host-authorized rows, detail and fill actions.
   change, start Chromium with
   `--js-flags="--trace-opt --trace-osr --trace-wasm-compilation-times"`
   and look for TurboFan in its output while typing in the popup.
+* The public suffix list stays one string until a vault's worth of lookups
+  comes along. As Sets it took over half a MB and 5 ms in every popup and
+  worker, to look up one page. This more than pays for the roughly 0.5 MiB
+  of WebAssembly engine code Chromium loads for any module.
 * `scripts/ward-blood-pack.mjs` binds to narrow sections of the reference
   popup and worker. Recheck the hooks when rebasing. The original browser
   protocol code, WebCrypto, sync, session locking, fill authorization,

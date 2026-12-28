@@ -9,9 +9,26 @@
 let instance;
 export function ward() {
   if (instance) return instance;
-  const tag = String.fromCharCode(0, 9, 0, ...crypto.getRandomValues(new Uint8Array(8)));
-  return instance = new WebAssembly.Instance(new WebAssembly.Module(
-    Uint8Array.from(atob('WARD_BYTES') + tag, c => c.charCodeAt(0)))).exports;
+  const text = 'WARD_BYTES';
+  // The browser's own decoder where it has one: a callback per byte is hot JS on every popup open.
+  const code = Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  const bytes = new Uint8Array(code.length + 11);
+  bytes.set(code);
+  bytes[code.length + 1] = 9; // section 0 of 9 bytes: an empty name, then the tag
+  crypto.getRandomValues(bytes.subarray(code.length + 3));
+  return instance = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+}
+
+// Public suffix rules by kind, one per line. A popup or a menu looks up one page, a handful of rules. As a Set the
+// list costs 5 ms and over half a MB in each document and worker, so search the text, and build the Set only when a
+// vault's worth of lookups comes along (sync).
+function ruleList(text) {
+  let left = 24, set;
+  return { has: rule => {
+    if (!set && left-- > 0) return !rule.includes('\n') && text.includes('\n' + rule + '\n');
+    set ??= new Set(text.trim().split('\n'));
+    return set.has(rule);
+  } };
 }
 
 // Blood's verdict for each mode and set of comparisons, asked once. A vault

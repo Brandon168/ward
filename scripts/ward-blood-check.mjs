@@ -21,6 +21,13 @@ for (const m of [0,1,2,3]) {
   candidate.setDefaultMatch(m);
   for (const url of urls) assert.deepEqual(candidate.suggestions(cases, url, () => equiv, rank, used), base.forSite(cases, url, equiv, rank, used));
 }
+// The candidate reads the suffix list as text for its first lookups. A fresh module per few hosts stays on that path.
+const lists = await import('../vendor/public_suffix_list.js');
+const suffixes = [lists.PSL_EXACT, lists.PSL_WILDCARD, lists.PSL_EXCEPTION].flatMap(t => t.trim().split('\n').filter((_, i, all) => all.length < 50 || i % 40 === 0));
+for (const [n, rule] of suffixes.entries()) {
+  const fresh = await import('../dist/chromium/bw.js?' + n);
+  for (const host of [rule, 'x' + rule, 'a.b.' + rule]) assert.equal(fresh.domainOf('https://' + host), base.domainOf('https://' + host), host);
+}
 const core = candidate.ward();
 for (let bits = 0; bits < 16; ++bits) {
   const [named, any, same, dup] = [1,2,4,8].map(i => !!(bits & i));
