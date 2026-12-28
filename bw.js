@@ -109,12 +109,14 @@ export async function decrypt(s, key) {
 }
 const decStr = async (s, key) => (s ? td.decode(await decrypt(s, key)) : '');
 
-export async function encrypt(data, key) {
+export async function encrypt(data, key, binary = false) {
   if (typeof data === 'string') data = te.encode(data);
   const iv = crypto.getRandomValues(new Uint8Array(16));
   const [aes, hmacKey] = await cryptoKeys(key);
   const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-CBC', iv }, aes, data));
-  return `2.${b64(iv)}|${b64(ct)}|${b64(await subtle.sign('HMAC', hmacKey, concat(iv, ct)))}`;
+  const mac = await subtle.sign('HMAC', hmacKey, concat(iv, ct));
+  if (binary) return new Blob([new Uint8Array([2]), iv, mac, ct], { type: 'application/octet-stream' });
+  return `2.${b64(iv)}|${b64(ct)}|${b64(mac)}`;
 }
 
 async function rsaDecrypt(s, pkcs8) {
@@ -126,7 +128,7 @@ async function rsaDecrypt(s, pkcs8) {
 // --- API ----------------------------------------------------------------
 
 async function post(url, body, headers = {}) {
-  const r = await fetch(url, { method: 'POST', headers: { ...CLIENT, ...headers }, body });
+  const r = await fetch(url, { redirect: 'error', method: 'POST', headers: { ...CLIENT, ...headers }, body });
   return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
 }
 

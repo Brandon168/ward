@@ -62,6 +62,7 @@
       "scriptElement": 1
     },
     "popup.js": {
+      "dynamicImport": 1,
       "openWindow": 3
     },
     "qr.js": {
@@ -70,6 +71,9 @@
     },
     "qrspot.js": {
       "imageLoad": 2
+    },
+    "send.js": {
+      "fetch": 1
     },
     "sync.js": {
       "WebSocket": 1
@@ -116,6 +120,7 @@
     "qr.js",
     "qrspot.js",
     "savebar.js",
+    "send.js",
     "signin.js",
     "sync.js",
     "theme.js",

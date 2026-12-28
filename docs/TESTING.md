@@ -21,6 +21,20 @@ git clone https://github.com/Brandon168/ward.git ~/ward   # or: cd ~/ward && git
 
 After `git pull`, click the reload arrow on Ward's card in `vivaldi://extensions`.
 
+## Send
+
+With a fresh loopback Vaultwarden 1.37.5 (`DOMAIN=http://127.0.0.1:<port>`, `SENDS_ALLOWED=true`) and a free TLS port, run
+`SERVER=http://127.0.0.1:<port> FRONT_PORT=<tls-port> node scripts/e2e-send.mjs`.
+The Chromium extension uses synthetic data. A separate Node recipient opens the copied fragments.
+Check `preview/ward-send.html` in both themes.
+
+- Open Send from the paper plane. Switch unlocked vaults and check each list separately.
+  With a protected note, check the master password prompt before **Send a copy**. Change the copy and cancel.
+- Create text with a password and one view, then a file. Check that only **Copy link** writes
+  the clipboard. Check the view count on reopening and confirm revocation.
+- Lock from another window during creation. The draft must disappear without showing or copying a link.
+  If interrupted after the server accepts a request, check the list and revoke any incomplete Send.
+
 ## Checklist
 
 1. **Log in**: server `https://vault.example.com`. An `http://` address must be refused.
