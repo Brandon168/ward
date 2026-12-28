@@ -69,6 +69,11 @@ with non-ASCII, malformed and NUL text. It also checks that no text stays
 in WASM memory and that a keystroke takes few calls. Pass another build's
 directory to check that one.
 
+`scripts/ward-send-parity.mjs` compares the Send screens, which 0.25.6
+does not have, with a packed 0.26.0: opening Send, text and file Sends,
+the list, revoking, and a note's editable copy. It uses the blocks,
+identical control and paired rules of `ward-parity.mjs`.
+
 The Chromium check uses synthetic accounts in disposable profiles. It
 records a local list mark and median search work for 2,000 items. Release
 requires separate paired measurements including time to interactive list,
