@@ -34,8 +34,7 @@ target yet.
 | Runs inside local files (file://) | **No** | Yes | |
 <!-- compare:end -->
 
-Same machine, same vault, the everyday features both have. The Bitwarden extension is free too and does more (Send,
-SSO, organisations, a fuller generator) and has independent audits, so this isn't a like-for-like feature comparison.
+Same machine, same vault, the everyday features both have. The Bitwarden extension is free too and does more (SSO, organisations, a fuller generator) and has independent audits, so this isn't a like-for-like feature comparison.
 Method, caveats and every number: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Screenshots
@@ -74,6 +73,13 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
 (0.23.2).
 
 ## Features
+
+- **Send** (paper plane in the toolbar) creates a private link to encrypted text or a file.
+  Pick an unlocked vault, set the lifetime and optional view limit or password, then choose **Create Send**.
+  **Copy link** is a separate step. Give a password separately. **Revoke** deletes the Send.
+  **Send a copy** on a secure note opens an editable draft in the same vault and leaves the note alone.
+  Files use the direct Bitwarden v2 upload supported by Vaultwarden. Ward encrypts the whole file in memory,
+  so available memory and the server’s limits apply. Keep Ward open during upload.
 
 - One list for every type: this site's logins first, then recent items, then everything (filter chips: All, Logins,
   Cards, Identities, Notes). The selected row (this site's best match when Ward opens; any row you click) keeps its

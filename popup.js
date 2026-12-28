@@ -1039,6 +1039,7 @@ const ICONS = {
   note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5',
   passkey: 'M9 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7M3 20a6 6 0 0 1 9.5-4.9M17.5 11a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5M17.5 16v5M17.5 19h2', // as in the in-page menu
   redo: 'M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5', // generate another
+  send: 'M22 2 9 15M22 2l-7 20-6-7-7-6Z',
   dice: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M8.5 8.5h0M15.5 8.5h0M12 12h0M8.5 15.5h0M15.5 15.5h0',
 };
 function icon(name, size = 16) {
@@ -1120,6 +1121,16 @@ async function trackPopoutBounds() {
 }
 let restored = false;
 const searchText = new WeakMap(); // item -> its search text, built on first search
+async function sendView(note) {
+  const head = app.firstChild, a = note ? acct(note.a) : unlocked()[0];
+  try {
+    const { openSend } = await import('./send.js');
+    const full = note && await loadItem(note);
+    if (a && keys[a.id] && head === app.firstChild)
+      openSend({ h, title, field, render, copy, vaultView, unlocked, keys, sess, accountTask }, a, full);
+  } catch { status('Could not open Send.'); }
+}
+
 function vaultView() {
   if (mode === 'item' || mode === 'qr') return window.close(); // these windows have no list: Back, a delete or a failed load close them
   if (mode === 'save' && !sv) return closeSave();
@@ -1234,7 +1245,7 @@ function vaultView() {
     let facts = card(i);
     const edited = i.rev && new Date(i.rev);
     detail.replaceChildren(...[
-      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name), h('span', { className: 'hacts' }, fillBtn, editBtn)), // Fill and Edit up at the right
+      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name), h('span', { className: 'hacts' }, fillBtn, typeOf(i) === 2 && h('button', { onclick: () => ask(() => sendView(i)) }, 'Send a copy'), editBtn)), // Fill and Edit up at the right
       multi && h('p', { className: 'muted' }, vaultTag(i.a)),
       facts,
       edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`)].filter(Boolean));
@@ -1335,7 +1346,7 @@ function vaultView() {
   const pane = split && h('div', { className: 'pane' }, (detail = h('div', { className: 'detail' })));
   // the generator: in the split view a panel over the detail pane (the list stays), else a view of its own
   const genBtn = barBtn('dice', 'Generator', () => (split ? genPanel(pane, genBtn) : generatorView()));
-  const btns = [barBtn('plus', 'New item', () => editView(null)), genBtn, syncBtn, barBtn('lock', 'Lock all vaults', lockAll),
+  const btns = [barBtn('send', 'Send', () => sendView()), barBtn('plus', 'New item', () => editView(null)), genBtn, syncBtn, barBtn('lock', 'Lock all vaults', lockAll),
     barBtn('gear', 'Settings', settingsView), toolbar && barBtn('launch', 'Open in a new window', () => popOutApp().catch((e) => status(e.message)))].filter(Boolean);
   const search = h('header', {}, icon('search'), q), statusLine = h('p', { id: 'status', className: 'err' });
   const update = updateBanner();
@@ -1934,7 +1945,7 @@ function itemView(item, opts = {}) {
   const fillBtn = opts.fill && h('button', { className: 'primary', onclick: opts.fill }, 'Fill');
   const editBtn = !readOnly && h('button', { title: `Edit · ${item.name || '(no name)'}`, onclick: () => editView(item, self) }, 'Edit');
   const name = item.name || '(no name)';
-  const hacts = h('span', { className: 'hacts' }, fillBtn, editBtn); // up at the right of the title
+  const hacts = h('span', { className: 'hacts' }, fillBtn, !win && typeOf(item) === 2 && h('button', { onclick: () => sendView(item) }, 'Send a copy'), editBtn); // up at the right of the title
   const head = win ? promptHead(name) : [h('div', { className: 'bar' }, title(name), hacts)];
   if (win) head[0].append(hacts);
   if (win) (document.title = `${name} · Ward`), (popped.head = head[0]); // the title names it in the window switcher

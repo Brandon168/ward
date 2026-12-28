@@ -73,7 +73,7 @@ copies drift ("design tokens in step").
   keep their own width and content height (`fitWindow()`). Check a change in the popup (680 x 580), at 380px and at
   500x560.
 - Split vault view (`vaultView()`, `.split`): the bar across the top (brand, the search field, then the icon buttons:
-  New item, Generator, Sync, Lock, Settings, and Open in a new window when in the toolbar popup); under it the list on the left (`.side`, 300px: chips, groups, rows,
+  Send, New item, Generator, Sync, Lock, Settings, and Open in a new window when in the toolbar popup); under it the list on the left (`.side`, 300px: chips, groups, rows,
   the status line and the vaults footer) and the selected item's details on the right (`.pane`), divided by `--line`
   rules, each scrolling on its own. Something is always selected: this site's best login, else the first row; arrows
   move the selection, Enter fills (or opens what can't be filled), as in the one-column list.

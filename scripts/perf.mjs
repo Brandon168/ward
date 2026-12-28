@@ -17,7 +17,7 @@ import { startFront, register, VAULT, PAGE } from './testfront.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const ITEMS = +arg('items', 2000), RUNS = +arg('runs', 7), PROFILE = process.argv.includes('--profile');
-const UPSTREAM = arg('server', 'http://localhost:8099'), PASSWORD = 'correct horse battery staple 42';
+const UPSTREAM = arg('server', process.env.SERVER || 'http://localhost:8099'), PASSWORD = 'correct horse battery staple 42';
 const EXT = arg('ext', null), EMAIL = arg('email', null), OUT = arg('out', null);
 const med = (xs) => { const s = [...xs].sort((a, b) => a - b); return Math.round(s[s.length >> 1] * 10) / 10; };
 const log = (...a) => console.error(...a);

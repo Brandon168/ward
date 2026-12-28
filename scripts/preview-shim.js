@@ -101,6 +101,13 @@ window.wardPreviewSeed = async (bw) => {
     for (let n = 0; n < 50 && !document.querySelector('.update button'); n++) await new Promise((r) => setTimeout(r, 50));
     return document.querySelector('.update button')?.click();
   }
+  if (view === 'send') {
+    const button = 'button[title="Send"]';
+    for (let n = 0; n < 50 && !document.querySelector(button); n++) await new Promise((r) => setTimeout(r, 50));
+    document.querySelector(button)?.click();
+    for (let n = 0; n < 50 && !document.querySelector('select'); n++) await new Promise((r) => setTimeout(r, 50));
+    return [...document.querySelectorAll('button')].find((b) => b.textContent === 'New text')?.click();
+  }
   if (view === 'generator') { // the split view's generator panel, over GitHub's details
     for (let n = 0; n < 50 && !document.querySelector('button[title="Generator"]'); n++) await new Promise((r) => setTimeout(r, 50));
     return document.querySelector('button[title="Generator"]')?.click();
