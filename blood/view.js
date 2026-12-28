@@ -10,32 +10,44 @@ function project(vault, here, recent, textOf, siteHost) {
   // outlives the call in WASM. `steps` keeps the hits of each query typed on
   // the way here, so deleting a character needs no second search.
   let previous, hits, filter, all;
-  const steps = [];
+  const steps = [], sec = new Int8Array(32);
   const found = () => [[`${hits.length} match${hits.length === 1 ? '' : 'es'}`, hits]];
+  const classify = (i, kind, searching) => {
+    const t = typeOf(i), h = matches.size > 0 && matches.has(i), r = recentSet.size > 0 && recentSet.has(i);
+    if ((t | 0) !== t || (t >>> 0) >= 8) return core.section(kind, t, h, r, searching);
+    const sk = (t << 2) | (h ? 2 : 0) | (r ? 1 : 0);
+    return sec[sk] < 0 ? (sec[sk] = core.section(kind, t, h, r, searching)) : sec[sk];
+  };
 
   return (kind, query) => {
-    if (!kind && !query && all) { previous = ''; steps.length = 0; return all; }
+    if (!kind && !query && all) { previous = ''; hits = null; steps.length = 0; return all; }
     if (query && previous && kind === filter && previous.startsWith(query)) {
       while (steps.length && steps[steps.length - 1][0].length > query.length) steps.pop();
       const step = steps[steps.length - 1];
       if (step?.[0] === query) { previous = query; hits = step[1]; return found(); }
     }
-    const top = [], rest = [];
-    const needle = query && query.isWellFormed() && encoder.encode(query);
+    const top = [], rest = [], searching = !!query;
+    const needle = searching && query.isWellFormed() && encoder.encode(query);
     const narrowing = !!(previous && query.startsWith(previous) && kind === filter);
-    const probe = narrowing ? query.slice(previous.length) : (query.length > 2 ? query.slice(0, -1) : query[0]);
+    const probe = narrowing ? query.slice(1) : (query.length > 2 ? query.slice(0, -1) : query[0]);
     const scope = narrowing ? hits : vault;
+    sec.fill(-1);
     let buf, used = 0;
     try {
       for (const i of scope) {
-        if (query) {
+        let group = -1;
+        if (kind) {
+          group = classify(i, kind, searching);
+          if (!group || group === 2 || (!searching && group === 1)) continue;
+        }
+        if (searching) {
           const text = textOf(i);
-          // Skip rows missing a necessary substring (new suffix when narrowing, prefix otherwise).
+          // Skip rows missing a necessary substring (shorter suffix when narrowing, prefix otherwise).
           if (probe && text.indexOf(probe) < 0) continue;
-          if (!needle || !text.isWellFormed()) {
+          if (!needle) {
             if (!text.includes(query)) continue;
           } else {
-            const size = text.length * 3 + needle.length; // UTF-8 needs at most 3 bytes per UTF-16 unit
+            const len = text.length, size = len * 3 + needle.length; // UTF-8 needs at most 3 bytes per UTF-16 unit
             if (capacity < size) {
               if (capacity) {
                 new Uint8Array(core.memory.buffer, scratch, capacity).fill(0);
@@ -49,13 +61,30 @@ function project(vault, here, recent, textOf, siteHost) {
               new Uint8Array(core.memory.buffer, scratch, needle.length).set(needle);
               buf = new Uint8Array(core.memory.buffer, scratch + needle.length, capacity - needle.length);
             }
-            const { written } = encoder.encodeInto(text, buf);
-            if (written > used) used = written;
-            if (!core.find(scratch + needle.length, written, scratch, needle.length)) continue;
+            let written = 0, ascii = true;
+            for (let k = 0; k < len; k++) {
+              const c = text.charCodeAt(k);
+              if (c > 127) { ascii = false; if (k > used) used = k; break; }
+              buf[k] = c;
+            }
+            if (ascii) {
+              written = len;
+            } else if (!text.isWellFormed()) {
+              if (!text.includes(query)) continue;
+              written = -1;
+            } else {
+              written = encoder.encodeInto(text, buf).written;
+            }
+            if (written >= 0) {
+              if (written > used) used = written;
+              if (!core.find(scratch + needle.length, written, scratch, needle.length)) continue;
+            }
           }
         }
-        const group = core.section(kind, typeOf(i), matches.has(i), recentSet.has(i), !!query);
-        if (!group || group === 2 || (!query && group === 1)) continue;
+        if (group < 0) {
+          group = classify(i, kind, searching);
+          if (!group || group === 2 || (!searching && group === 1)) continue;
+        }
         (group === 1 ? top : rest).push(i);
       }
     } finally {
@@ -63,12 +92,13 @@ function project(vault, here, recent, textOf, siteHost) {
     }
     previous = query;
     filter = kind;
-    if (query) {
+    if (searching) {
       hits = top.length ? top.concat(rest) : rest;
       if (!narrowing) steps.length = 0;
       steps.push([query, hits]);
       return found();
     }
+    hits = null;
     steps.length = 0;
     const groups = [];
     if (here.length && (!kind || kind === 1)) groups.push([`For ${siteHost}`, here]);
