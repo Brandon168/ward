@@ -14,3 +14,12 @@
 .list button.item:focus-visible { outline-offset: -2px; }
 .kv .actions button.quiet { width: auto; padding-inline: 6px; }
 main > .inline + .card { margin-top: 12px; }
+.menu-back { position: fixed; inset: 0; z-index: 20; }
+@keyframes ward-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.newmenu { position: fixed; z-index: 21; min-width: 196px; max-width: calc(100vw - 24px); padding: 4px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+  box-shadow: 0 10px 30px #0004; display: flex; flex-direction: column; gap: 1px;
+  animation: ward-menu-in .12s cubic-bezier(.2, 0, 0, 1); }
+.newmenu button.item { width: 100%; border: 0; background: none; text-align: start; min-height: 44px; padding: 6px 8px; }
+.newmenu button.item:hover, .newmenu button.item:focus-visible { background: var(--panel); outline-offset: -2px; }
+.newmenu button.item:active { background: var(--raised); }

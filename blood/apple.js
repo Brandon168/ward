@@ -1,7 +1,8 @@
 // Only the bundled top-level Apple application owns this channel. Web pages
 // never receive a bridge, vault data or an event handler.
 const waiting = new Map();
-let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing;
+let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null;
+const NEW_TYPES = [[1, 'Login', 'key', 'var(--accent)'], [2, 'Secure Note', 'note', '#6b7280'], [3, 'Card', 'card', '#374151'], [4, 'Identity', 'person', '#0891b2']];
 function receive(message) {
   if (message?.v !== 1) return;
   if (message.id === '' && message.result?.locked === true) return locked(!!message.result.signedOut);
@@ -57,6 +58,7 @@ async function run(control, fn) {
   finally { control.disabled = false; }
 }
 function reset() {
+  closeNewMenu?.(false);
   ++epoch;
   for (const call of waiting.values()) {
     clearTimeout(call.timer);
@@ -141,7 +143,62 @@ width.addEventListener('change', () => {
     else showList();
   }
 });
+function openNewMenu(anchor) {
+  if (closeNewMenu) return closeNewMenu(true);
+  const back = h('div', {className:'menu-back', onclick:() => closeNewMenu?.(true)});
+  const menu = h('div', {className:'newmenu'});
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'New item');
+  const dismiss = (restoreFocus) => {
+    if (closeNewMenu !== dismiss) return;
+    closeNewMenu = null;
+    removeEventListener('resize', place);
+    back.remove();
+    menu.remove();
+    if (anchor.isConnected) {
+      anchor.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) anchor.focus();
+    }
+  };
+  const options = NEW_TYPES.map(([type, label, glyph, bg]) => {
+    const opt = h('button', {type:'button', className:'item', onclick:() => { dismiss(false); edit({type}); }},
+      h('span', {className:'av', style:'background:' + bg}, icon(glyph, 15)),
+      h('span', {className:'info'}, h('b', {}, label)));
+    opt.setAttribute('role', 'menuitem');
+    return opt;
+  });
+  menu.append(...options);
+  menu.addEventListener('keydown', e => {
+    const at = options.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      options[(at + step + options.length) % options.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault(); options[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault(); options.at(-1).focus();
+    } else if (e.key === 'Tab') {
+      dismiss(true);
+    }
+  });
+  function place() {
+    const rect = anchor.getBoundingClientRect();
+    const mw = menu.offsetWidth || 196, mh = menu.offsetHeight || 192;
+    const left = Math.max(12, Math.min(rect.right - mw, innerWidth - mw - 12));
+    const top = rect.bottom + 6 + mh <= innerHeight - 12 ? rect.bottom + 6 : Math.max(12, rect.top - mh - 6);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+  }
+  closeNewMenu = dismiss;
+  anchor.setAttribute('aria-expanded', 'true');
+  document.body.append(back, menu);
+  place();
+  addEventListener('resize', place);
+  options[0].focus();
+}
 function showList() {
+  closeNewMenu?.(false);
   const split = screen() === 3;
   const detail = split && h('div', {className:'detail'});
   const pane = split && h('div', {className:'pane'}, detail);
@@ -161,7 +218,13 @@ function showList() {
   const list = h('div', {className:'list'});
   const status = alertLine();
   const tool = (name, title, fn) => h('button', {title, ariaLabel:title, onclick:e => run(e.currentTarget, fn)}, icon(name, 17));
-  const buttons = context.fillOnly ? [tool('lock', 'Lock vault', lock)] : [tool('plus', 'New item', () => edit({type:kind || 1})),
+  const add = !context.fillOnly && tool('plus', 'New item', () => kind ? edit({type:kind}) : openNewMenu(add));
+  const syncAdd = () => {
+    if (!add) return;
+    if (kind) { add.removeAttribute('aria-haspopup'); add.setAttribute('aria-expanded', 'false'); }
+    else { add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', closeNewMenu ? 'true' : 'false'); }
+  };
+  const buttons = context.fillOnly ? [tool('lock', 'Lock vault', lock)] : [add,
     tool('sync', 'Sync now', async () => { await request('sync'); await refresh(chosen?.id); }),
     tool('lock', 'Lock vault', lock)];
   let rows = [], drawn, selected;
@@ -201,6 +264,8 @@ function showList() {
     }
   }
   function draw() {
+    closeNewMenu?.(false);
+    syncAdd();
     kinds.replaceChildren(...chips(kind, t => { kind = t; chosen = null; draw(); }));
     rows = [];
     drawn = 0;
@@ -279,6 +344,7 @@ function back() {
   showList();
 }
 function single() {
+  closeNewMenu?.(false);
   render(h('div', {className:'bar'}, button('Back', back, 'link'), button('Lock', lock)), ...facts(current));
   app.querySelector('button').focus();
 }
@@ -286,10 +352,11 @@ function caption(key) {
   return key[0].toUpperCase() + key.slice(1).replace(/[A-Z]/g, c => ' ' + c.toLowerCase());
 }
 function edit(i) {
+  closeNewMenu?.(false);
   ++epoch;
   editing = i;
   const name = input('text', i.name), user = input('text', i.username), password = input('password', i.password);
-  const notes = vaultField('textarea', {value:i.notes || '', rows:4}), totp = input('password', i.totp);
+  const notes = vaultField('textarea', {value:i.notes || '', rows:typeOf(i) === 2 ? 10 : 4}), totp = input('password', i.totp);
   name.required = true;
   const urls = (i.uris?.length ? i.uris : ['']).map(url => input('text', url));
   const fields = bw.ward().fields(typeOf(i));
@@ -328,6 +395,7 @@ function edit(i) {
 }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing) return;
+  if (closeNewMenu) { e.preventDefault(); closeNewMenu(true); return; }
   if (app.querySelector('input[autocomplete="one-time-code"]')) lock(true);
   else if (editing || screen() === 2) back();
 });

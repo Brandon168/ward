@@ -1,3 +1,4 @@
+import LocalAuthentication
 import UIKit
 import WebKit
 
@@ -5,6 +6,7 @@ import WebKit
 
 final class Scene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var lastLock: Task<Void,Never>?
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene:scene)
@@ -13,18 +15,33 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = Host()
         window.makeKeyAndVisible()
     }
-    func sceneWillResignActive(_ scene: UIScene) { window?.rootViewController?.view.isHidden = true }
-    func sceneDidBecomeActive(_ scene: UIScene) { window?.rootViewController?.view.isHidden = false }
+    func sceneWillResignActive(_ scene: UIScene) {
+        let host = window?.rootViewController as? Host
+        host?.willResignActive()
+        host?.view.isHidden = true
+    }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        let host = window?.rootViewController as? Host
+        host?.view.isHidden = false
+        host?.didBecomeActive()
+    }
     func sceneDidEnterBackground(_ scene: UIScene) {
-        guard let host = window?.rootViewController as? Host, host.vaultOpened else { return }
-        host.close()
-        // A fresh locked page, holding nothing from the vault, so coming back is instant.
-        window?.rootViewController = Host()
+        guard let host = window?.rootViewController as? Host else { return }
+        if host.vaultOpened {
+            lastLock = host.close()
+            // A fresh locked page, holding nothing from the vault, so coming back is instant.
+            let fresh = Host(waitingFor:lastLock)
+            fresh.didEnterBackground()
+            window?.rootViewController = fresh
+        } else {
+            host.didEnterBackground()
+        }
     }
     func sceneWillEnterForeground(_ scene: UIScene) {
-        if window?.rootViewController == nil { window?.rootViewController = Host() }
+        if window?.rootViewController == nil { window?.rootViewController = Host(waitingFor:lastLock) }
+        (window?.rootViewController as? Host)?.willEnterForeground()
     }
-    func sceneDidDisconnect(_ scene: UIScene) { (window?.rootViewController as? Host)?.close() }
+    func sceneDidDisconnect(_ scene: UIScene) { lastLock = (window?.rootViewController as? Host)?.close() }
 }
 
 final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
@@ -80,6 +97,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .keychain: return "Ward couldn't open its secure storage. Check that the App Group and Keychain are available."
         case .decrypt: return "Ward couldn't decrypt the vault. Check the master password and try again."
         case .authentication: return "Ward couldn't unlock. Check your master password, or sign in again."
+        case .cancelled: return "Cancelled"
         case .invalid: return "Check the server address, email and master password."
         case .server(let code, let reason):
             return reason.isEmpty ? "The server answered with HTTP \(code). Check the address and try again."
@@ -102,6 +120,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .keychain: return "keychain"
         case .decrypt: return "decrypt"
         case .authentication: return "authentication"
+        case .cancelled: return "cancelled"
         case .invalid: return "invalid"
         case .unsupported: return "unsupported"
         case .changed: return "changed"
@@ -110,6 +129,19 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     }
     private static let publishing = DispatchQueue(label:"Ward.identities",qos:.utility)
     private(set) var vaultOpened = false
+    private var policy = UnlockPolicy(mayAutoPrompt:true)
+    private var isActive = false
+    private var inBackground = false
+    private var closed = false
+    private var eligibility: BiometricAvailability?
+    private var eligibilityGeneration: UInt64 = 0
+    private var eligibilityTask: Task<Void,Never>?
+    private var unlockTask: Task<Void,Never>?
+    private var priorUnlock: Task<Void,Never>?
+    private var activeBiometricContext: LAContext?
+    private var requestGeneration: UInt64 = 0
+    private var requestTasks: [UUID: Task<Void,Never>] = [:]
+    private var lockTask: Task<Void,Never>?
     private var gate: Gate?
     private let index = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
     // /var and /private/var are the same file on a device. Compare the
@@ -118,7 +150,24 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     private var initial = true
     private var web: WKWebView?
     private var timeout: Task<Void,Never>?
-    private var task: Task<Void,Never>?
+
+    init(waitingFor previousLock: Task<Void,Never>? = nil) {
+        self.lockTask = previousLock
+        super.init(nibName:nil,bundle:nil)
+    }
+    required init?(coder: NSCoder) {
+        self.lockTask = nil
+        super.init(coder:coder)
+    }
+    private func queueLock() -> Task<Void,Never> {
+        let prior = lockTask
+        let next = Task { [session] in
+            await prior?.value
+            await session.lock()
+        }
+        lockTask = next
+        return next
+    }
 
     private func mountWebView() {
         guard let index else { return }
@@ -142,16 +191,145 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         web = browser
         browser.loadFileURL(index,allowingReadAccessTo:index.deletingLastPathComponent())
     }
+    private func note(for state: BiometricAvailability) -> String? {
+        switch state {
+        case .renewalDue: return "Enter your master password to keep using \(Storage.biometryName)."
+        default: return nil
+        }
+    }
+    private func showGate(biometrics: Bool? = nil, note: String? = nil) {
+        guard Storage.hasSnapshot else {
+            gate?.removeFromSuperview()
+            gate = nil
+            return
+        }
+        let allowBiometrics = biometrics ?? (eligibility == .ready ? true : (eligibility == nil ? Storage.biometrics : false))
+        if let gate {
+            gate.setBiometricsAvailable(allowBiometrics, note:note)
+            return
+        }
+        let gate = Gate(biometrics:allowBiometrics, biometricName:Storage.biometryName, note:note) { [weak self] password in self?.unlock(password) }
+        gate.onPasswordActivity = { [weak self] in self?.policy.didInteractWithPassword() }
+        gate.frame = view.bounds
+        gate.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        view.addSubview(gate)
+        self.gate = gate
+    }
+    private func cancelUnlock(resetUI: Bool) {
+        if let running = unlockTask {
+            priorUnlock = running
+            running.cancel()
+        }
+        unlockTask = nil
+        activeBiometricContext?.invalidate()
+        activeBiometricContext = nil
+        if resetUI { gate?.resetControls() }
+    }
+    private func cancelRequests() {
+        requestGeneration &+= 1
+        for (_, t) in requestTasks { t.cancel() }
+        requestTasks.removeAll()
+    }
+    private func refreshEligibility(autoPrompt: Bool = true) {
+        guard !closed, !inBackground, !vaultOpened, Storage.hasSnapshot, eligibilityTask == nil else { return }
+        let previous = lockTask
+        let hardware = Storage.biometrics
+        eligibilityGeneration &+= 1
+        let gen = eligibilityGeneration
+        eligibilityTask = Task { [weak self, session] in
+            defer {
+                Task { @MainActor [weak self] in
+                    guard let self, self.eligibilityGeneration == gen else { return }
+                    self.eligibilityTask = nil
+                }
+            }
+            await previous?.value
+            guard let self, !Task.isCancelled, !self.closed, !self.inBackground, !self.vaultOpened,
+                  self.eligibilityGeneration == gen else { return }
+            let state = await session.biometricAvailability(hardwareAvailable:hardware)
+            let pendingLogin = await session.hasPendingLogin()
+            guard !Task.isCancelled, !self.closed, !self.inBackground, !self.vaultOpened,
+                  self.eligibilityGeneration == gen else { return }
+            self.eligibility = state
+            if state == .signedOut || pendingLogin {
+                self.gate?.removeFromSuperview()
+                self.gate = nil
+                return
+            }
+            self.showGate(biometrics:state == .ready, note:self.note(for:state))
+            if autoPrompt { self.attemptAutoBiometric(pendingLogin:false) }
+        }
+    }
+    private func attemptAutoBiometric(pendingLogin: Bool) {
+        guard !closed, !inBackground, !vaultOpened, Storage.hasSnapshot, let state = eligibility,
+              let gate else { return }
+        let sceneActive = view.window?.windowScene?.activationState == .foregroundActive
+        guard isActive || sceneActive else { return }
+        guard let generation = policy.beginAutoPrompt(isActive:true, hasSnapshot:true, vaultOpened:false,
+                                                      hasPendingLogin:pendingLogin,
+                                                      biometricsReady:state == .ready,
+                                                      isTyping:gate.isPasswordActive) else { return }
+        guard gate.beginBiometric() else {
+            policy.finishPrompt(generation:generation)
+            return
+        }
+        startUnlock(password:nil, generation:generation)
+    }
+    func willResignActive() {
+        isActive = false
+    }
+    func didEnterBackground() {
+        inBackground = true
+        isActive = false
+        eligibilityGeneration &+= 1
+        eligibilityTask?.cancel()
+        eligibilityTask = nil
+        policy.didEnterBackground()
+        cancelUnlock(resetUI:true)
+        gate?.clearStatus()
+        eligibility = nil
+    }
+    func willEnterForeground() {
+        guard inBackground else { return }
+        inBackground = false
+        policy.willEnterForeground()
+    }
+    func didBecomeActive() {
+        isActive = true
+        inBackground = false
+        guard !closed, !vaultOpened, Storage.hasSnapshot else { return }
+        if eligibility == nil {
+            refreshEligibility()
+            return
+        }
+        if let gate, policy.mayAutoPrompt {
+            Task { [weak self, session] in
+                let pendingLogin = await session.hasPendingLogin()
+                guard let self, !self.closed, !self.inBackground, !self.vaultOpened, self.gate === gate else { return }
+                self.attemptAutoBiometric(pendingLogin:pendingLogin)
+            }
+        }
+    }
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Gate.bg
         mountWebView()
         guard Storage.hasSnapshot else { return }
-        let gate = Gate { [weak self] password in self?.unlock(password) }
-        gate.frame = view.bounds
-        gate.autoresizingMask = [.flexibleWidth,.flexibleHeight]
-        view.addSubview(gate)
-        self.gate = gate
+        showGate()
+        if !inBackground { refreshEligibility() }
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if view.window?.windowScene?.activationState == .foregroundActive {
+            isActive = true
+            if !vaultOpened && Storage.hasSnapshot && eligibility != nil && policy.mayAutoPrompt {
+                Task { [weak self, session] in
+                    let pendingLogin = await session.hasPendingLogin()
+                    guard let self, !self.closed, !self.inBackground, !self.vaultOpened else { return }
+                    self.attemptAutoBiometric(pendingLogin:pendingLogin)
+                }
+            }
+        }
     }
     private func lockedMessage() -> Object {
         ["v":1,"id":"","result":["locked":true,"signedOut":!Storage.hasSnapshot]]
@@ -159,18 +337,92 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     // The page may still be loading. Its first list then finds the open vault.
     // If it already drew its locked screen, the empty id tells it to refresh.
     private func unlock(_ password: String?) {
-        task = Task { [weak self,session] in
+        guard !closed, !vaultOpened else { return }
+        guard let generation = policy.beginManualPrompt() else { return }
+        startUnlock(password:password, generation:generation)
+    }
+    private func startUnlock(password: String?, generation: UInt64) {
+        cancelUnlock(resetUI:false)
+        let previous = lockTask
+        let oldUnlock = priorUnlock
+        priorUnlock = nil
+        let context = password == nil ? LAContext() : nil
+        activeBiometricContext = context
+        unlockTask = Task { [weak self, session] in
+            await oldUnlock?.value
+            await previous?.value
             do {
-                _ = try await session.call("unlock",password.map { ["password":$0] } ?? [:])
-                guard !Task.isCancelled else { return }
-                self?.vaultOpened = true
-                self?.expire()
-                self?.reply(["v":1,"id":"","result":["locked":false]])
-            } catch {
-                if !Task.isCancelled {
-                    wardAuth.error("unlock failed: \(Self.kind(error), privacy: .public)")
-                    self?.gate?.fail(Self.message(error))
+                let unlockedEpoch: Int
+                if let password {
+                    unlockedEpoch = try await session.unlockPassword(password)
+                } else {
+                    unlockedEpoch = try await session.unlockBiometric(context:context)
                 }
+                guard let self, !Task.isCancelled, !self.closed, self.policy.isCurrent(generation:generation) else {
+                    await session.lock(ifVaultEpoch:unlockedEpoch)
+                    return
+                }
+                if self.activeBiometricContext === context { self.activeBiometricContext = nil }
+                self.unlockTask = nil
+                if self.inBackground || UIApplication.shared.applicationState == .background {
+                    let window = self.view.window
+                    let lockTask = self.close()
+                    let fresh = Host(waitingFor:lockTask)
+                    fresh.didEnterBackground()
+                    window?.rootViewController = fresh
+                    return
+                }
+                if password != nil { self.eligibility = nil }
+                self.policy.finishPrompt(generation:generation)
+                self.vaultOpened = true
+                self.expire()
+                self.reply(["v":1,"id":"","result":["locked":false]])
+            } catch {
+                guard let self, !Task.isCancelled, !self.closed, self.policy.isCurrent(generation:generation) else { return }
+                if self.activeBiometricContext === context { self.activeBiometricContext = nil }
+                self.unlockTask = nil
+                self.policy.finishPrompt(generation:generation)
+                if case Failure.cancelled = error {
+                    wardAuth.info("unlock cancelled")
+                    self.gate?.fail("Cancelled", muted:true)
+                    return
+                }
+                if password == nil {
+                    if case Failure.authentication = error {
+                        let actual = await session.biometricAvailability(hardwareAvailable:Storage.biometrics)
+                        guard !Task.isCancelled, !self.closed, !self.inBackground, !self.vaultOpened,
+                              self.policy.isCurrent(generation:generation) else { return }
+                        self.eligibility = actual
+                        self.showGate(biometrics:actual == .ready, note:self.note(for:actual))
+                        wardAuth.error("unlock failed: \(Self.kind(error), privacy: .public)")
+                        if actual == .renewalDue {
+                            self.gate?.resetControls()
+                            self.gate?.clearStatus()
+                        } else if actual == .ready {
+                            self.gate?.fail("Couldn't unlock with \(Storage.biometryName). Try again or enter your master password.")
+                        } else {
+                            self.gate?.fail("Couldn't unlock with \(Storage.biometryName). Enter your master password.")
+                        }
+                        return
+                    } else if case Failure.invalid = error {
+                        self.eligibility = .notEnrolled
+                        self.showGate(biometrics:false, note:nil)
+                        wardAuth.error("unlock failed: \(Self.kind(error), privacy: .public)")
+                        self.gate?.fail("Couldn't unlock with \(Storage.biometryName). Enter your master password.")
+                        return
+                    }
+                    wardAuth.error("unlock failed: \(Self.kind(error), privacy: .public)")
+                    let message: String
+                    if case Failure.locked = error {
+                        message = "Couldn't unlock with \(Storage.biometryName). Try again or enter your master password."
+                    } else {
+                        message = error is Failure ? Self.message(error) : "Couldn't unlock with \(Storage.biometryName). Try again or enter your master password."
+                    }
+                    self.gate?.fail(message)
+                    return
+                }
+                wardAuth.error("unlock failed: \(Self.kind(error), privacy: .public)")
+                self.gate?.fail(Self.message(error))
             }
         }
     }
@@ -178,10 +430,21 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         timeout?.cancel()
         timeout = Task { [weak self,session] in
             do { try await Task.sleep(for:duration) } catch { return }
-            self?.finishPrompt()
-            self?.task?.cancel()
-            await session.lock()
-            if let message = self?.lockedMessage() { self?.reply(message) }
+            guard let self, !self.closed else { return }
+            self.finishPrompt()
+            self.policy.didLock(explicit:false)
+            self.cancelUnlock(resetUI:true)
+            self.cancelRequests()
+            let wasOpened = self.vaultOpened
+            self.vaultOpened = false
+            await self.queueLock().value
+            guard !self.closed else { return }
+            if wasOpened && Storage.hasSnapshot {
+                self.showGate(biometrics:self.eligibility == .ready ? true : nil, note:self.eligibility.flatMap { self.note(for:$0) })
+                self.gate?.clearStatus()
+                if self.eligibility == nil { self.refreshEligibility(autoPrompt:false) }
+            }
+            self.reply(self.lockedMessage())
         }
     }
     // iOS may end the page's process at any time, mostly in the background.
@@ -190,20 +453,30 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         guard web === webView else { return }
         if vaultOpened {
             let window = view.window
-            close()
-            window?.rootViewController = Host()
+            let lockTask = close()
+            let fresh = Host(waitingFor:lockTask)
+            if inBackground || UIApplication.shared.applicationState == .background {
+                fresh.didEnterBackground()
+            }
+            window?.rootViewController = fresh
         } else {
             mountWebView()
         }
     }
-    func close() {
+    @discardableResult func close() -> Task<Void,Never> {
+        closed = true
+        eligibilityGeneration &+= 1
+        eligibilityTask?.cancel()
+        eligibilityTask = nil
         finishPrompt()
-        task?.cancel()
+        policy.didEnterBackground()
+        cancelUnlock(resetUI:false)
+        cancelRequests()
         timeout?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
         web?.removeFromSuperview()
         web = nil
-        Task { [session] in await session.lock() }
+        return queueLock()
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -220,8 +493,9 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         // Uncover the page on the frame that holds the list, not the locked screen under it.
         web?.callAsyncJavaScript("window.wardReceive(message); await new Promise(requestAnimationFrame)",
                                  arguments:["message":message],in:nil,in:.page) { [weak self] _ in
+            guard let self, !self.closed, self.vaultOpened, self.gate === gate else { return }
             gate.removeFromSuperview()
-            self?.gate = nil
+            self.gate = nil
         }
     }
     func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage) {
@@ -232,8 +506,35 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             return
         }
         let action = body.str("action")
-        if action == "lock" { finishPrompt(); task?.cancel(); timeout?.cancel() }
-        task = Task { [weak self,session] in
+        if action == "lock" {
+            finishPrompt()
+            policy.didLock(explicit:true)
+            cancelUnlock(resetUI:true)
+            cancelRequests()
+            timeout?.cancel()
+            vaultOpened = false
+            if Storage.hasSnapshot {
+                showGate(biometrics:eligibility == .ready ? true : nil, note:eligibility.flatMap { self.note(for:$0) })
+                gate?.clearStatus()
+                if eligibility == nil { refreshEligibility(autoPrompt:false) }
+            }
+            let reqGen = requestGeneration
+            let queued = queueLock()
+            Task { [weak self] in
+                await queued.value
+                guard let self, !self.closed, self.requestGeneration == reqGen else { return }
+                self.reply(["v":1,"id":id,"result":[:]])
+            }
+            return
+        }
+        if action == "unlock", unlockTask != nil {
+            reply(["v":1,"id":id,"error":Self.message(Failure.changed)])
+            return
+        }
+        let key = UUID()
+        let reqGen = requestGeneration
+        let task = Task { [weak self,session] in
+            defer { Task { @MainActor [weak self] in self?.requestTasks.removeValue(forKey:key) } }
             var envelope: Object = ["v":1,"id":id]
             do {
                 let result = try await session.call(action,body.obj("payload"))
@@ -242,17 +543,24 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                     if result["challenge"] != nil {
                         self?.expire(after:.seconds(300))
                     } else {
-                        self?.vaultOpened = true
-                        if UIApplication.shared.applicationState == .background {
-                            let window = self?.view.window
-                            self?.close()
-                            window?.rootViewController = Host()
+                        guard let self, !self.closed, self.requestGeneration == reqGen else { return }
+                        if action != "unlock" || body.obj("payload")["password"] != nil {
+                            self.eligibility = nil
+                        }
+                        self.vaultOpened = true
+                        if self.inBackground || UIApplication.shared.applicationState == .background {
+                            let window = self.view.window
+                            let lockTask = self.close()
+                            let fresh = Host(waitingFor:lockTask)
+                            fresh.didEnterBackground()
+                            window?.rootViewController = fresh
                             return
                         }
-                        self?.expire()
+                        self.expire()
                     }
                 } else if action == "list", result["locked"] as? Bool == false, !Task.isCancelled {
-                    self?.vaultOpened = true
+                    guard let self, !self.closed, self.requestGeneration == reqGen else { return }
+                    self.vaultOpened = true
                 }
             } catch Failure.conflict { envelope["error"] = Self.message(Failure.conflict) }
             catch Failure.locked {
@@ -262,7 +570,10 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 wardAuth.error("\(action, privacy: .public) failed: \(Self.kind(error), privacy: .public)")
                 envelope["error"] = Self.message(error)
             }
-            if !Task.isCancelled { self?.reply(envelope,open:action == "list" && envelope.obj("result")["locked"] as? Bool == false) }
+            if !Task.isCancelled, let self, !self.closed, self.requestGeneration == reqGen {
+                self.reply(envelope,open:action == "list" && envelope.obj("result")["locked"] as? Bool == false)
+            }
         }
+        requestTasks[key] = task
     }
 }

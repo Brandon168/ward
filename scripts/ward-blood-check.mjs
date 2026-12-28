@@ -38,9 +38,16 @@ window.webkit = {messageHandlers:{ward:{postMessage({v,id,action,payload}) {
   if (action === 'list') result = {locked:signedOut,signedOut,items:signedOut?[]:items,site:'https://bank.example.com',canFill:true,fillOnly:!!window.picker};
   if (action === 'login') result = {challenge:'once',providers:[0,1]};
   if (action === 'twoStep' || action === 'unlock') signedOut = false;
-  if (action === 'detail') result = {...items.find(i => i.id === payload.id),password:'sample',revision:'r1'};
+  if (action === 'detail') { const hit = items.find(i => i.id === payload.id); result = {...hit,password:hit.type&&hit.type!==1?undefined:'sample',revision:hit.revision||'r1'}; }
+  if (action === 'copy') window.copied = {id:payload.id,field:payload.field};
   if (action === 'fill') window.mode = payload.mode;
-  if (action === 'save') { result.id = payload.item.id; items.find(i => i.id === result.id).name = payload.item.name; }
+  if (action === 'save') {
+    const next = structuredClone(payload.item);
+    window.lastSaved = next;
+    if (!next.id) { next.id = 'new-' + items.length; next.revision = 'r1'; items.push(next); }
+    else { const at = items.findIndex(i => i.id === next.id); items[at] = {...items[at], ...next, revision:'r2'}; }
+    result.id = next.id;
+  }
   if (action === 'detail' && window.delay) {window.late = {v,id,result};return;}
   queueMicrotask(() => wardReceive({v,id,result}));
 }}}};`;
@@ -92,10 +99,102 @@ async function apple(b) {
   await p.eval("document.querySelector('form input').value='Bank updated'");
   await click('Save');
   await p.waitFor("document.body.innerText.includes('Bank updated')",2000);
+  // New item type picker from All: compact menu, keyboard navigation, Escape restores focus.
+  await p.eval("document.querySelector('button[title=\"New item\"]').click()");
+  await p.waitFor("document.querySelectorAll('[role=\"menuitem\"]').length === 4",2000);
+  assert.deepEqual(await p.eval("[...document.querySelectorAll('[role=\"menuitem\"]')].map(b=>b.innerText.trim())"), ['Login','Secure Note','Card','Identity']);
+  await shot(p,'apple-newmenu-light');
+  await p.key('ArrowDown','ArrowDown',40);
+  assert.equal(await p.eval('document.activeElement.innerText.trim()'), 'Secure Note');
+  await p.key('End','End',35);
+  assert.equal(await p.eval('document.activeElement.innerText.trim()'), 'Identity');
+  await p.key('Home','Home',36);
+  assert.equal(await p.eval('document.activeElement.innerText.trim()'), 'Login');
+  await p.key('Escape','Escape',27);
+  await p.waitFor("!document.querySelector('[role=\"menu\"]')",2000);
+  assert.equal(await p.eval("document.activeElement?.title"), 'New item');
+  // Narrow menu bounds stay inside viewport; backdrop click and Tab dismiss cleanly.
+  await p.eval("document.querySelector('button[title=\"New item\"]').click()");
+  await p.waitFor("!!document.querySelector('.menu-back')",2000);
+  const narrowRect = await p.eval("(() => { const r = document.querySelector('[role=\"menu\"]').getBoundingClientRect(); return {l:r.left,r:r.right,t:r.top,b:r.bottom,w:innerWidth,h:innerHeight}; })()");
+  assert.ok(narrowRect.l >= 12 && narrowRect.r <= narrowRect.w - 12 && narrowRect.t >= 12 && narrowRect.b <= narrowRect.h - 12, JSON.stringify(narrowRect));
+  await p.eval("document.querySelector('.menu-back').click()");
+  await p.waitFor("!document.querySelector('[role=\"menu\"]')",2000);
+  await p.eval("document.querySelector('button[title=\"New item\"]').click()");
+  await p.waitFor("!!document.querySelector('[role=\"menu\"]')",2000);
+  await p.key('Tab','Tab',9);
+  await p.waitFor("!document.querySelector('[role=\"menu\"]')",2000);
+  assert.equal(await p.eval("document.activeElement?.title"), 'Sync now');
+  // Create Secure Note from All via menu, verify view/edit/sync/copy.
+  await p.eval("document.querySelector('button[title=\"New item\"]').click()");
+  await p.waitFor("!!document.querySelector('[role=\"menu\"]')",2000);
+  await p.eval("[...document.querySelectorAll('[role=\"menuitem\"]')].find(b=>b.innerText.trim()==='Secure Note').click()");
+  await p.waitFor("document.querySelector('h1')?.textContent === 'New note'",2000);
+  assert.equal(await p.eval("!!document.querySelector('textarea') && !document.querySelector('input[type=\"password\"]') && document.querySelectorAll('form input').length === 1"), true);
+  await p.eval("document.querySelector('form input').value='Synthetic Note'; document.querySelector('form textarea').value='Note secret line';");
+  await click('Save');
+  await p.waitFor("document.body.innerText.includes('Synthetic Note')",2000);
+  assert.equal(await p.eval("window.lastSaved.type === 2 && !('password' in window.lastSaved) && !('username' in window.lastSaved) && window.lastSaved.notes === 'Note secret line'"), true);
+  await p.eval("document.querySelector('button[title=\"Sync now\"]').click()");
+  await p.waitFor("document.body.innerText.includes('Synthetic Note')",2000);
+  await p.eval("[...document.querySelectorAll('.item')].find(b=>b.innerText.includes('Synthetic Note')).click()");
+  await p.waitFor("document.querySelector('.dhead h1')?.textContent === 'Synthetic Note'",2000);
+  assert.equal(await p.eval("document.body.innerText.includes('Note secret line')"), false);
+  await click('Show');
+  assert.equal(await p.eval("document.body.innerText.includes('Note secret line')"), true);
+  await p.eval("document.querySelector('button[aria-label=\"Copy notes\"]').click()");
+  await p.waitFor("window.copied?.field === 'notes'",2000);
+  assert.deepEqual(await p.eval('copied'), {id:'new-3', field:'notes'});
+  await click('Edit');
+  await p.waitFor("document.querySelector('h1')?.textContent === 'Edit item'",2000);
+  await p.eval("document.querySelector('form textarea').value='Edited note body';");
+  await click('Save');
+  await p.waitFor("document.body.innerText.includes('Synthetic Note')",2000);
+  await p.eval("[...document.querySelectorAll('.item')].find(b=>b.innerText.includes('Synthetic Note')).click()");
+  await p.waitFor("document.querySelector('.dhead h1')?.textContent === 'Synthetic Note'",2000);
+  await click('Show');
+  assert.equal(await p.eval("document.body.innerText.includes('Edited note body')"), true);
+  await click('Back');
+  // Lock and reopen vault to confirm persisted note reopens cleanly.
+  await p.waitFor("!!document.querySelector('button[title=\"Lock vault\"]')",2000);
+  await p.eval("document.querySelector('button[title=\"Lock vault\"]').click()");
+  await p.waitFor("!!document.querySelector('.gate')",2000);
+  await click('Unlock with Face ID or Touch ID');
+  await p.waitFor("!!document.querySelector('#search')",2000);
+  await p.eval("[...document.querySelectorAll('.item')].find(b=>b.innerText.includes('Synthetic Note')).click()");
+  await p.waitFor("document.querySelector('.dhead h1')?.textContent === 'Synthetic Note'",2000);
+  await click('Show');
+  assert.equal(await p.eval("document.body.innerText.includes('Edited note body')"), true);
+  await click('Back');
+  // Direct creation when already filtered (Notes, Cards, Identities, Logins) skips menu.
+  await p.waitFor("!!document.querySelector('nav.kinds')",2000);
+  for (const [chip, heading, typeCheck] of [
+    ['Notes','New note',"!!document.querySelector('textarea') && document.querySelectorAll('form input').length === 1"],
+    ['Cards','New card',"document.querySelectorAll('form input').length === 7"],
+    ['Identities','New identity',"document.querySelectorAll('form input').length === 19"],
+    ['Logins','New login',"!!document.querySelector('input[type=\"password\"]')"]
+  ]) {
+    await p.eval(`[...document.querySelectorAll('nav.kinds button')].find(b=>b.textContent===${JSON.stringify(chip)}).click()`);
+    await p.eval("document.querySelector('button[title=\"New item\"]').click()");
+    await p.waitFor(`document.querySelector('h1')?.textContent === ${JSON.stringify(heading)}`,2000);
+    assert.equal(await p.eval("!!document.querySelector('[role=\"menu\"]')"), false);
+    assert.equal(await p.eval(typeCheck), true);
+    await click('Cancel');
+    await p.waitFor("!!document.querySelector('nav.kinds')",2000);
+  }
+  // Wide dark layout + menu check.
+  await p.eval("[...document.querySelectorAll('nav.kinds button')].find(b=>b.textContent==='All').click()");
   await size(p,680,580);
   await scheme(p,'dark');
   await p.waitFor("!!document.querySelector('.pane .kv')",2000);
   await shot(p,'apple-wide');
+  await p.eval("document.querySelector('button[title=\"New item\"]').click()");
+  await p.waitFor("!!document.querySelector('[role=\"menu\"]')",2000);
+  const wideRect = await p.eval("(() => { const r = document.querySelector('[role=\"menu\"]').getBoundingClientRect(); return {l:r.left,r:r.right,t:r.top,b:r.bottom,w:innerWidth,h:innerHeight}; })()");
+  assert.ok(wideRect.l >= 12 && wideRect.r <= wideRect.w - 12 && wideRect.t >= 12 && wideRect.b <= wideRect.h - 12, JSON.stringify(wideRect));
+  await shot(p,'apple-newmenu-dark');
+  await p.key('Escape','Escape',27);
+  await p.waitFor("!document.querySelector('[role=\"menu\"]')",2000);
   await p.eval("window.delay=true; document.querySelector('.item').click()");
   await p.eval("wardReceive({v:1,id:'',result:{locked:true}});wardReceive(late)");
   assert.equal(await p.eval("!!document.querySelector('.gate') && !document.querySelector('.item')"),true);

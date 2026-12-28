@@ -256,6 +256,201 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let locked = try store.read()!
         refuses { _ = try open(locked) }
         refuses { try store.commit(&state,replacing:offline.version) }
+        // Lifecycle policy tests: cold launch, cancel, inactive/active callbacks,
+        // background/foreground, explicit lock, typing, pending 2FA, stale prompt.
+        var policy = UnlockPolicy()
+        let cold = policy.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:false)
+        try check(cold == 1 && !policy.mayAutoPrompt && policy.prompting)
+        // Face ID sheet triggers inactive/active without entering background: must not repeat.
+        try check(policy.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:false) == nil)
+        policy.finishPrompt(generation:cold!)
+        try check(!policy.prompting && !policy.mayAutoPrompt)
+        // Manual retry remains available after Cancel.
+        let retryPrompt = policy.beginManualPrompt()
+        try check(retryPrompt != nil && policy.beginManualPrompt() == nil)
+        policy.finishPrompt(generation:retryPrompt!)
+        // Entering background and genuinely foregrounding re-arms auto-prompt once.
+        policy.didEnterBackground()
+        try check(!policy.mayAutoPrompt && policy.enteredBackground)
+        policy.willEnterForeground()
+        try check(policy.mayAutoPrompt && !policy.enteredBackground)
+        try check(policy.beginAutoPrompt(isActive:false,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:false) == nil)
+        let fgPrompt = policy.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:false)
+        try check(fgPrompt != nil)
+        // Background cancels in-flight prompt and invalidates its generation.
+        policy.didEnterBackground()
+        try check(!policy.isCurrent(generation:fgPrompt!) && !policy.prompting)
+        // Explicit lock never auto-unlocks on foreground.
+        policy.didLock(explicit:true)
+        policy.willEnterForeground()
+        try check(!policy.mayAutoPrompt)
+        policy.didEnterBackground()
+        policy.willEnterForeground()
+        try check(!policy.mayAutoPrompt)
+        // Timeout (non-explicit) lock re-arms only after a genuine background + foreground.
+        var timeoutPolicy = UnlockPolicy()
+        timeoutPolicy.didLock(explicit:false)
+        timeoutPolicy.willEnterForeground()
+        try check(!timeoutPolicy.mayAutoPrompt)
+        timeoutPolicy.didEnterBackground()
+        timeoutPolicy.willEnterForeground()
+        try check(timeoutPolicy.mayAutoPrompt)
+        // Typing suppresses auto-prompt.
+        var typingPolicy = UnlockPolicy()
+        typingPolicy.didInteractWithPassword()
+        try check(typingPolicy.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:false) == nil)
+        var typingPolicy2 = UnlockPolicy()
+        try check(typingPolicy2.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:true) == nil && !typingPolicy2.mayAutoPrompt)
+        // Pending 2FA / signed out / unavailable biometrics never auto-prompt.
+        var pendingPolicy = UnlockPolicy()
+        try check(pendingPolicy.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:true,biometricsReady:true,isTyping:false) == nil)
+        var signedOutPolicy = UnlockPolicy()
+        try check(signedOutPolicy.beginAutoPrompt(isActive:true,hasSnapshot:false,vaultOpened:false,hasPendingLogin:false,biometricsReady:true,isTyping:false) == nil)
+        var noBioPolicy = UnlockPolicy()
+        try check(noBioPolicy.beginAutoPrompt(isActive:true,hasSnapshot:true,vaultOpened:false,hasPendingLogin:false,biometricsReady:false,isTyping:false) == nil)
+        // Session biometric availability, cancel, retry, and epoch-scoped rollback.
+        let bioDir = folder.appendingPathComponent("bio-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:bioDir,withIntermediateDirectories:false)
+        var enrolled = true, shouldCancel = true
+        let bioStore = Storage(folder:bioDir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in
+            if shouldCancel { throw Failure.cancelled }
+            return pair.1.bytes
+        },hasBiometric:{ _ in enrolled },enroll:{_,_ in})
+        let bioSession = Session(storage:{bioStore},transport:server.send,publish:{ _ in },prompt:{ _ in password },copy:{ _ in fatalError() })
+        let availSignedOut = await bioSession.biometricAvailability(hardwareAvailable:true)
+        try check(availSignedOut == .signedOut)
+        var freshBioState = pair.0
+        freshBioState.passwordAt = Date()
+        try bioStore.commit(&freshBioState,replacing:nil)
+        let availReady = await bioSession.biometricAvailability(hardwareAvailable:true)
+        try check(availReady == .ready)
+        let availNoHw = await bioSession.biometricAvailability(hardwareAvailable:false)
+        try check(availNoHw == .unavailable)
+        enrolled = false
+        let availNoEnroll = await bioSession.biometricAvailability(hardwareAvailable:true)
+        try check(availNoEnroll == .notEnrolled)
+        enrolled = true
+        freshBioState.passwordAt = Date().addingTimeInterval(-15 * 86400)
+        try bioStore.commit(&freshBioState,replacing:freshBioState.version)
+        let availRenewal = await bioSession.biometricAvailability(hardwareAvailable:true)
+        try check(availRenewal == .renewalDue)
+        freshBioState.passwordAt = Date()
+        try bioStore.commit(&freshBioState,replacing:freshBioState.version)
+        // Stale password window and missing enrollment refuse biometric unlock directly.
+        enrolled = false
+        do {
+            _ = try await bioSession.unlockBiometric()
+            fatalError("Missing biometric enrollment unlocked")
+        } catch Failure.invalid {}
+        enrolled = true
+        freshBioState.passwordAt = Date().addingTimeInterval(-15 * 86400)
+        try bioStore.commit(&freshBioState,replacing:freshBioState.version)
+        do {
+            _ = try await bioSession.unlockBiometric()
+            fatalError("Expired renewal window unlocked")
+        } catch Failure.authentication {}
+        freshBioState.passwordAt = Date()
+        try bioStore.commit(&freshBioState,replacing:freshBioState.version)
+        // Concurrent list while biometric prompt is waiting stays locked instead of throwing busy.
+        let bioEntered = DispatchSemaphore(value:0), bioRelease = DispatchSemaphore(value:0)
+        let waitStore = Storage(folder:bioDir,key:bioStore.key,readBiometric:{ _, _ in
+            bioEntered.signal()
+            _ = bioRelease.wait(timeout:.now() + 2)
+            throw Failure.cancelled
+        },hasBiometric:{ _ in true },enroll:{_,_ in})
+        let waitSession = Session(storage:{waitStore},transport:server.send,publish:{ _ in },prompt:{ _ in password },copy:{ _ in fatalError() })
+        let waiter = Task { try await waitSession.unlockBiometric() }
+        let entered = await withCheckedContinuation { cont in
+            DispatchQueue.global().async { cont.resume(returning: bioEntered.wait(timeout:.now() + 5) == .success) }
+        }
+        try check(entered)
+        let waitingList = try await waitSession.call("list",[:])
+        try check(waitingList["locked"] as? Bool == true && waitingList.rows("items").isEmpty)
+        bioRelease.signal()
+        do {
+            _ = try await waiter.value
+            fatalError("Cancelled concurrent biometric unlocked")
+        } catch Failure.cancelled {}
+        do {
+            _ = try await bioSession.unlockBiometric()
+            fatalError("Cancelled biometric unlocked")
+        } catch Failure.cancelled {}
+        let stillLocked = try await bioSession.call("list",[:])
+        try check(stillLocked["locked"] as? Bool == true && stillLocked.rows("items").isEmpty)
+        shouldCancel = false
+        let openedEpoch = try await bioSession.unlockBiometric()
+        let openList = try await bioSession.call("list",[:])
+        try check(openList["locked"] as? Bool == false)
+        await bioSession.lock(ifVaultEpoch:openedEpoch + 99)
+        let stillOpenList = try await bioSession.call("list",[:])
+        try check(stillOpenList["locked"] as? Bool == false)
+        await bioSession.lock(ifVaultEpoch:openedEpoch)
+        let relockedList = try await bioSession.call("list",[:])
+        try check(relockedList["locked"] as? Bool == true)
+        // Verify Secure Note, Card, Identity, and Login create/edit/copy mappings.
+        let noteRaw = try vault.encode(["type":2,"name":"Note fixture","notes":"Secret note body"])
+        try check(noteRaw["type"] as? Int == 2 && noteRaw.obj("secureNote")["type"] as? Int == 0 && noteRaw["login"] == nil)
+        var noteCipher = noteRaw
+        noteCipher["id"] = UUID().uuidString
+        noteCipher["revisionDate"] = "r1"
+        let noteItem = try Item(noteCipher,user:key,orgs:[:])
+        try check(noteItem.summary["type"] as? Int == 2 && noteItem.summary["notes"] == nil && noteItem.detail().str("notes") == "Secret note body")
+        let cardRaw = try vault.encode(["type":3,"name":"Card fixture","card":["cardholderName":"Test Card","brand":"Visa","number":"4111111111111111","expMonth":"04","expYear":"2028","code":"123"],"notes":"Card note"])
+        try check(cardRaw["type"] as? Int == 3 && cardRaw.obj("card")["cardholderName"] != nil)
+        var cardCipher = cardRaw
+        cardCipher["id"] = UUID().uuidString
+        cardCipher["revisionDate"] = "r1"
+        let cardItem = try Item(cardCipher,user:key,orgs:[:])
+        try check(cardItem.summary["type"] as? Int == 3 && cardItem.detail().obj("card").str("brand") == "Visa" && cardItem.detail().obj("card").str("number") == "4111111111111111" && cardItem.detail().str("notes") == "Card note")
+        let idRaw = try vault.encode(["type":4,"name":"Identity fixture","identity":["firstName":"Ann","lastName":"Lee","email":"ann@example.org","licenseNumber":"ABC123"],"notes":"ID note"])
+        try check(idRaw["type"] as? Int == 4 && idRaw.obj("identity")["firstName"] != nil)
+        var idCipher = idRaw
+        idCipher["id"] = UUID().uuidString
+        idCipher["revisionDate"] = "r1"
+        let idItem = try Item(idCipher,user:key,orgs:[:])
+        try check(idItem.summary["type"] as? Int == 4 && idItem.detail().obj("identity").str("email") == "ann@example.org" && idItem.detail().obj("identity").str("licenseNumber") == "ABC123" && idItem.detail().str("notes") == "ID note")
+        // Session save/detail/sync/copy round-trip for a newly created Secure Note.
+        var noteCopied = ""
+        let noteDir = folder.appendingPathComponent("note-" + UUID().uuidString)
+        var savedSync = fixture.obj("sync")
+        let noteServer = try Server("https://vault.example.org") { req in
+            try client(req)
+            switch req.url?.path {
+            case "/api/sync": return (200, savedSync)
+            case "/api/ciphers":
+                var created = try req.httpBody!.object()
+                created["id"] = UUID().uuidString
+                created["revisionDate"] = "r1"
+                savedSync["ciphers"] = savedSync.rows("ciphers") + [created]
+                return (201, created)
+            case let p? where p.hasPrefix("/api/ciphers/"):
+                let cid = String(p.dropFirst("/api/ciphers/".count))
+                var updated = try req.httpBody!.object()
+                updated["id"] = cid
+                updated["revisionDate"] = "r2"
+                savedSync["ciphers"] = savedSync.rows("ciphers").filter { $0.str("id") != cid } + [updated]
+                return (200, updated)
+            default: throw Failure.network
+            }
+        }
+        let noteStorage = Storage(folder:noteDir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in pair.1.bytes },enroll:{_,_ in})
+        try FileManager.default.createDirectory(at:noteDir,withIntermediateDirectories:false)
+        var noteState = pair.0
+        try noteStorage.commit(&noteState,replacing:nil)
+        let noteSession = Session(storage:{noteStorage},transport:noteServer.send,publish:{ _ in },prompt:{ _ in password },copy:{ noteCopied = $0 })
+        _ = try await noteSession.unlockBiometric()
+        let createdNote = try await noteSession.call("save",["item":["type":2,"name":"Meeting note","notes":"Line 1\nLine 2"]])
+        let noteId = try createdNote.required("id")
+        let syncAfterCreate = try await noteSession.call("sync",[:])
+        try check(syncAfterCreate.isEmpty)
+        let noteDetail = try await noteSession.call("detail",["id":noteId])
+        try check(noteDetail["type"] as? Int == 2 && noteDetail["password"] == nil && noteDetail["login"] == nil && noteDetail.str("notes") == "Line 1\nLine 2")
+        _ = try await noteSession.call("copy",["id":noteId,"field":"notes"])
+        try check(noteCopied == "Line 1\nLine 2")
+        _ = try await noteSession.call("save",["item":["id":noteId,"type":2,"revision":"r1","name":"Meeting note updated","notes":"Updated body"]])
+        let noteUpdated = try await noteSession.call("detail",["id":noteId])
+        try check(noteUpdated.str("name") == "Meeting note updated" && noteUpdated.str("notes") == "Updated body")
+        print("Unlock lifecycle, biometric cancel/retry, and note round-trip passed")
         print("Synthetic native flow passed")
     }
 }

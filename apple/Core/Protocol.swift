@@ -6,7 +6,7 @@ import Security
 
 typealias Object = [String: Any]
 enum Failure: Error {
-    case invalid, locked, changed, network, rejected, unsupported, conflict, authentication
+    case invalid, locked, changed, network, rejected, unsupported, conflict, authentication, cancelled
     // Distinct login and storage failures so the UI can say what went wrong.
     // Never carries a secret: only a kind, a public HTTP status or a sanitized
     // server error code/message (see safeReason).

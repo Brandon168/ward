@@ -16,9 +16,9 @@ struct Snapshot: Codable {
         let master = try kdf.derive(password, email: email)
         return try VaultKey(VaultKey(master: master).decrypt(protectedKey))
     }
-    func biometric(_ store: Storage) throws -> VaultKey {
+    func biometric(_ store: Storage, context: LAContext? = nil) throws -> VaultKey {
         guard (0..<14*86400).contains(Date().timeIntervalSince(passwordAt)) else { throw Failure.authentication }
-        return try VaultKey(store.readBiometric(account))
+        return try VaultKey(store.readBiometric(account, context))
     }
 }
 
@@ -28,11 +28,19 @@ struct Keychain {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Ward.v1",
          kSecAttrAccount as String: name, kSecAttrAccessGroup as String: group]
     }
-    func load(_ name: String, biometric: Bool = false) throws -> Data {
+    func hasBiometric(_ name: String) -> Bool {
+        var q = query(name)
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        q[kSecUseAuthenticationContext as String] = context
+        let result = SecItemCopyMatching(q as CFDictionary, nil)
+        return result == errSecSuccess || result == errSecInteractionNotAllowed
+    }
+    func load(_ name: String, biometric: Bool = false, context supplied: LAContext? = nil) throws -> Data {
         var q = query(name)
         q[kSecReturnData as String] = true
         if biometric {
-            let context = LAContext()
+            let context = supplied ?? LAContext()
             // A simulator without enrollment can return an ACL-protected
             // item without authenticating. Require a usable authenticator
             // before asking Keychain to enforce the current-set ACL.
@@ -40,11 +48,14 @@ struct Keychain {
                 throw Failure.authentication
             }
             context.localizedReason = "Unlock Ward"
+            context.localizedCancelTitle = "Cancel"
+            context.localizedFallbackTitle = ""
             q[kSecUseAuthenticationContext as String] = context
         }
         var value: CFTypeRef?
         let result = SecItemCopyMatching(q as CFDictionary, &value)
         if result == errSecItemNotFound { throw Failure.invalid }
+        if biometric && result == errSecUserCanceled { throw Failure.cancelled }
         guard result == errSecSuccess, let data = value as? Data else {
             // OSStatus is not secret. Biometric prompts are the user's call.
             wardAuth.error("keychain load OSStatus \(Int(result), privacy: .public), biometric \(biometric, privacy: .public)")
@@ -86,11 +97,41 @@ struct Keychain {
 struct Storage {
     let folder: URL
     let key: SymmetricKey
-    let readBiometric: (UUID) throws -> Data
+    let readBiometric: (UUID, LAContext?) throws -> Data
+    let hasBiometric: (UUID) -> Bool
     let enroll: (UUID, Data) throws -> Void
+
+    init(folder: URL, key: SymmetricKey,
+         readBiometric: @escaping (UUID, LAContext?) throws -> Data,
+         hasBiometric: @escaping (UUID) -> Bool = { _ in true },
+         enroll: @escaping (UUID, Data) throws -> Void) {
+        self.folder = folder
+        self.key = key
+        self.readBiometric = readBiometric
+        self.hasBiometric = hasBiometric
+        self.enroll = enroll
+    }
+    init(folder: URL, key: SymmetricKey,
+         readBiometric: @escaping (UUID) throws -> Data,
+         hasBiometric: @escaping (UUID) -> Bool = { _ in true },
+         enroll: @escaping (UUID, Data) throws -> Void) {
+        self.init(folder: folder, key: key, readBiometric: { id, _ in try readBiometric(id) },
+                  hasBiometric: hasBiometric, enroll: enroll)
+    }
 
     // Whether Face ID or Touch ID could answer now. Never prompts.
     static var biometrics: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil) }
+    static var biometryName: String {
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
+            return "Face ID or Touch ID"
+        }
+        switch context.biometryType {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        default: return "Face ID or Touch ID"
+        }
+    }
     static var hasSnapshot: Bool {
         let info = Bundle.main.infoDictionary ?? [:]
         guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")) else { return false }
@@ -105,7 +146,8 @@ struct Storage {
         }
         let chain = Keychain(group: group)
         return try Storage(folder: folder, key: chain.deviceKey(),
-            readBiometric: { try chain.load($0.uuidString, biometric: true) },
+            readBiometric: { try chain.load($0.uuidString, biometric: true, context: $1) },
+            hasBiometric: { chain.hasBiometric($0.uuidString) },
             enroll: { try chain.add($0.uuidString, $1, biometric: true) })
     }
     private var file: URL { folder.appendingPathComponent("ward.cache") }
