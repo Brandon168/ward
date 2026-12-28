@@ -49,7 +49,7 @@ extension with its own expanded entitlements before signing the app.
 * App/App.swift and App/Session.swift implement blood/host.md v1 on the bundled top-level
   index.html only. Structured replies use callAsyncJavaScript arguments.
   The app disables navigation, uses a nonpersistent store, hides inactive
-  content, replaces the web view with a fresh locked one on background, and
+  content, replaces the web view with a fresh locked one on background once the vault has opened, and
   expires unlocks after two minutes. UI/Gate.swift draws the locked screen
   natively over the loading page, so a cold start never waits for WebKit. It
   goes once the page shows the open vault. A page process ended by iOS is

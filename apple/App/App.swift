@@ -8,6 +8,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene:scene)
+        window.backgroundColor = Gate.bg
         self.window = window
         window.rootViewController = Host()
         window.makeKeyAndVisible()
@@ -15,7 +16,8 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     func sceneWillResignActive(_ scene: UIScene) { window?.rootViewController?.view.isHidden = true }
     func sceneDidBecomeActive(_ scene: UIScene) { window?.rootViewController?.view.isHidden = false }
     func sceneDidEnterBackground(_ scene: UIScene) {
-        (window?.rootViewController as? Host)?.close()
+        guard let host = window?.rootViewController as? Host, host.vaultOpened else { return }
+        host.close()
         // A fresh locked page, holding nothing from the vault, so coming back is instant.
         window?.rootViewController = Host()
     }
@@ -104,10 +106,10 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .unsupported: return "unsupported"
         case .changed: return "changed"
         case .server(let code, _): return "http \(code)"
-        default: return "unexpected"
         }
     }
     private static let publishing = DispatchQueue(label:"Ward.identities",qos:.utility)
+    private(set) var vaultOpened = false
     private var gate: Gate?
     private let index = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
     // /var and /private/var are the same file on a device. Compare the
@@ -118,10 +120,11 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     private var timeout: Task<Void,Never>?
     private var task: Task<Void,Never>?
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = Gate.bg
+    private func mountWebView() {
         guard let index else { return }
+        web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
+        web?.removeFromSuperview()
+        initial = true
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -132,18 +135,26 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         browser.isOpaque = false
         browser.backgroundColor = .clear
         browser.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(browser)
+        view.insertSubview(browser,at:0)
         let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([browser.topAnchor.constraint(equalTo:guide.topAnchor),browser.bottomAnchor.constraint(equalTo:guide.bottomAnchor),
                                      browser.leftAnchor.constraint(equalTo:guide.leftAnchor),browser.rightAnchor.constraint(equalTo:guide.rightAnchor)])
         web = browser
         browser.loadFileURL(index,allowingReadAccessTo:index.deletingLastPathComponent())
-        guard (try? Storage.shared())?.hasSnapshot == true else { return }
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Gate.bg
+        mountWebView()
+        guard Storage.hasSnapshot else { return }
         let gate = Gate { [weak self] password in self?.unlock(password) }
         gate.frame = view.bounds
         gate.autoresizingMask = [.flexibleWidth,.flexibleHeight]
         view.addSubview(gate)
         self.gate = gate
+    }
+    private func lockedMessage() -> Object {
+        ["v":1,"id":"","result":["locked":true,"signedOut":!Storage.hasSnapshot]]
     }
     // The page may still be loading. Its first list then finds the open vault.
     // If it already drew its locked screen, the empty id tells it to refresh.
@@ -152,6 +163,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             do {
                 _ = try await session.call("unlock",password.map { ["password":$0] } ?? [:])
                 guard !Task.isCancelled else { return }
+                self?.vaultOpened = true
                 self?.expire()
                 self?.reply(["v":1,"id":"","result":["locked":false]])
             } catch {
@@ -162,22 +174,27 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             }
         }
     }
-    private func expire() {
+    private func expire(after duration: Duration = .seconds(120)) {
         timeout?.cancel()
         timeout = Task { [weak self,session] in
-            do { try await Task.sleep(for:.seconds(120)) } catch { return }
+            do { try await Task.sleep(for:duration) } catch { return }
             self?.finishPrompt()
             self?.task?.cancel()
             await session.lock()
-            self?.reply(["v":1,"id":"","result":["locked":true]])
+            if let message = self?.lockedMessage() { self?.reply(message) }
         }
     }
     // iOS may end the page's process at any time, mostly in the background.
+    // Preserve an active sign-in / two-step session when the vault has not opened yet.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard web === webView else { return }
-        let window = view.window
-        close()
-        window?.rootViewController = Host()
+        if vaultOpened {
+            let window = view.window
+            close()
+            window?.rootViewController = Host()
+        } else {
+            mountWebView()
+        }
     }
     func close() {
         finishPrompt()
@@ -219,13 +236,27 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         task = Task { [weak self,session] in
             var envelope: Object = ["v":1,"id":id]
             do {
-                envelope["result"] = try await session.call(action,body.obj("payload"))
+                let result = try await session.call(action,body.obj("payload"))
+                envelope["result"] = result
                 if ["login","unlock","twoStep"].contains(action), !Task.isCancelled {
-                    self?.expire()
+                    if result["challenge"] != nil {
+                        self?.expire(after:.seconds(300))
+                    } else {
+                        self?.vaultOpened = true
+                        if UIApplication.shared.applicationState == .background {
+                            let window = self?.view.window
+                            self?.close()
+                            window?.rootViewController = Host()
+                            return
+                        }
+                        self?.expire()
+                    }
+                } else if action == "list", result["locked"] as? Bool == false, !Task.isCancelled {
+                    self?.vaultOpened = true
                 }
             } catch Failure.conflict { envelope["error"] = Self.message(Failure.conflict) }
             catch Failure.locked {
-                self?.reply(["v":1,"id":"","result":["locked":true]])
+                if let message = self?.lockedMessage() { self?.reply(message) }
                 envelope["error"] = Self.message(Failure.locked)
             } catch {
                 wardAuth.error("\(action, privacy: .public) failed: \(Self.kind(error), privacy: .public)")

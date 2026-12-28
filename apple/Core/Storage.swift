@@ -91,6 +91,11 @@ struct Storage {
 
     // Whether Face ID or Touch ID could answer now. Never prompts.
     static var biometrics: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,error:nil) }
+    static var hasSnapshot: Bool {
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")) else { return false }
+        return FileManager.default.fileExists(atPath: folder.appendingPathComponent("ward.cache").path)
+    }
     static func shared() throws -> Storage {
         let info = Bundle.main.infoDictionary ?? [:]
         guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")),

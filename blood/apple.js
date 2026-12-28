@@ -4,7 +4,7 @@ const waiting = new Map();
 let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing;
 function receive(message) {
   if (message?.v !== 1) return;
-  if (message.id === '' && message.result?.locked === true) return locked();
+  if (message.id === '' && message.result?.locked === true) return locked(!!message.result.signedOut);
   if (message.id === '' && message.result?.locked === false) return void refresh().catch(report);
   const call = waiting.get(message.id);
   if (!call) return;
@@ -92,26 +92,33 @@ function locked(signedOut = false) {
     !signedOut && touch, form(login, signedOut && field('Server', server), signedOut && field('Email', email),
       field('Master password', password), go)));
 }
-async function authenticate(action, payload) {
-  const generation = epoch;
-  const result = await request(action, payload);
-  if (epoch !== generation) return;
-  if (!result?.challenge) return refresh();
+function twoStep(result) {
   const ways = {'-1':'New device email', 0:'Authenticator', 1:'Email', 3:'YubiKey OTP'};
   const provider = h('select', {}, ...result.providers.map(n => h('option', {value:String(n)}, ways[n])));
   const code = input();
   code.required = true;
   code.autocomplete = 'one-time-code';
+  const mode = () => code.inputMode = provider.value === '3' ? 'text' : 'numeric';
+  provider.onchange = mode;
+  mode();
   render(gate('Two-step login', '', form(() => authenticate('twoStep', {
     challenge:result.challenge, provider:Number(provider.value), code:code.value.trim()
   }), field('Method', provider), field('One-time code', code), submit('Log in'),
   button('Cancel', () => lock(true), 'link'))));
   code.focus();
 }
+async function authenticate(action, payload) {
+  const generation = epoch;
+  const result = await request(action, payload);
+  if (epoch !== generation) return;
+  if (!result?.challenge) return refresh();
+  twoStep(result);
+}
 async function refresh(id) {
   const generation = ++epoch;
   const result = await request('list');
   if (epoch !== generation) return;
+  if (result?.challenge) return twoStep(result);
   if (result?.locked !== false || result.signedOut) return locked(!!result?.signedOut);
   context = result;
   vault = result.items.map(i => ({...i, a:i.id}));
@@ -123,8 +130,8 @@ function lock(signedOut = false) {
   locked(signedOut === true);
   request('lock').catch(report);
 }
-window.addEventListener('pagehide', reset);
-window.addEventListener('pageshow', e => { if (e.persisted) refresh().catch(report); });
+window.addEventListener('pagehide', () => { if (context.locked === false) reset(); });
+window.addEventListener('pageshow', e => { if (e.persisted && !app.children.length) refresh().catch(report); });
 
 const width = matchMedia('(min-width: 600px)');
 const screen = () => bw.ward().screen(innerWidth, !!current, !!editing);

@@ -131,7 +131,7 @@ final class Login {
     let server: Server, email: String, device: String, kdf: KDF, master: VaultKey, hash: String
     private(set) var providers: [Int] = []
     private(set) var challenge = UUID().uuidString
-    let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(300))
     init(server: Server, email: String, password: String, previous: Snapshot?) async throws {
         self.server = server
         self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

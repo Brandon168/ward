@@ -42,6 +42,12 @@ actor Session {
         let store = try storage()
         if ContinuousClock.now >= deadline { vault = nil }
         if action == "list", vault == nil {
+            if let login = pending {
+                if ContinuousClock.now < login.deadline {
+                    return ["locked":true,"signedOut":!store.hasSnapshot,"items":[],"challenge":login.challenge,"providers":login.providers]
+                }
+                pending = nil
+            }
             return ["locked":true,"signedOut":!store.hasSnapshot,"items":[]]
         }
         if action == "login" || action == "twoStep" {
@@ -56,7 +62,16 @@ actor Session {
             guard let login = pending else { throw Failure.authentication }
             // Retain a challenge only while the server is actually awaiting a code.
             pending = nil
-            let pair = try await login.finish(action == "twoStep" ? payload : nil)
+            let pair: (Snapshot, VaultKey)?
+            do {
+                pair = try await login.finish(action == "twoStep" ? payload : nil)
+            } catch let error as Failure where action == "twoStep" && generation == epoch && !Task.isCancelled && ContinuousClock.now < login.deadline {
+                switch error {
+                case .twoStepCode, .network: pending = login
+                default: break
+                }
+                throw error
+            }
             try check()
             guard let (state,key) = pair else {
                 pending = login

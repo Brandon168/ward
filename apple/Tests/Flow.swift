@@ -126,15 +126,33 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let session = Session(storage:{store},transport:server.send,publish:{ _ in },prompt:{ _ in password },copy:{ _ in fatalError() })
         let credentials: Object = ["server":server.origin,"email":email,"password":password]
         let prompt = try await session.call("login",credentials)
-        let code: Object = ["challenge":try prompt.required("challenge"),"provider":0,"code":"123456"]
+        let promptChallenge = try prompt.required("challenge")
+        // Pending two-step challenge is returned by list while locked so a
+        // reloaded WebView resumes on the two-step screen instead of wiping it.
+        let pendingList = try await session.call("list",[:])
+        try check(pendingList["locked"] as? Bool == true && pendingList.rows("items").isEmpty
+                  && pendingList.str("challenge") == promptChallenge
+                  && (pendingList["providers"] as? [Int]) == [0])
+        let code: Object = ["challenge":promptChallenge,"provider":0,"code":"123456"]
         _ = try await session.call("lock",[:])
+        let clearedList = try await session.call("list",[:])
+        try check(clearedList["challenge"] == nil)
         do {
             _ = try await session.call("twoStep",code)
             fatalError("Cancelled login succeeded")
         } catch Failure.authentication {}
         try check(!store.hasSnapshot)
         let retry = try await session.call("login",credentials)
-        _ = try await session.call("twoStep",["challenge":try retry.required("challenge"),"provider":0,"code":"123456"])
+        let retryChallenge = try retry.required("challenge")
+        // A wrong/expired two-step code must keep the pending challenge alive so
+        // the user can enter the next code without re-entering server/email/password.
+        do {
+            _ = try await session.call("twoStep",["challenge":retryChallenge,"provider":0,"code":"000000"])
+            fatalError("Wrong two-step code accepted")
+        } catch Failure.twoStepCode {}
+        let stillPending = try await session.call("list",[:])
+        try check(stillPending.str("challenge") == retryChallenge)
+        _ = try await session.call("twoStep",["challenge":retryChallenge,"provider":0,"code":"123456"])
         let list = try await session.call("list",[:])
         try check(list.rows("items").count == 500)
         _ = try await session.call("lock",[:])
