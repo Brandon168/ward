@@ -37,3 +37,24 @@ test "a picker never edits, field fills only for logins" {
     assert ward.actions(4, true, false) == 3
     assert ward.fields(2) == 0 && ward.fields(3) == 2 && ward.fields(4) == 4
 }
+
+test "search a batch of texts" {
+    // Texts of 0, 3, 20 and 40 bytes put hits in the wide scan and the tail.
+    let texts: Vec<str> = ["", "abc", "xxxxxxxxxxxxxxxxxabc", "abxabxabxabxabxabxabxabxabxabxabxabxabab", "bc", "cab", ""]
+    for (query, want) in [("abc", 6u64), ("a", 46), ("bc", 22), ("xab", 12), ("cab", 32), ("zz", 0), ("xxxxxxxxxxxxxxxxxabc", 4)] {
+        let hits = [0u8; 7]
+        assert ward.search(std.text.join(texts, "\0"), query, mut hits) == 7
+        for i in 0..7 {
+            assert (hits[i] == 1) == ((want >> i) & 1 == 1)
+            assert (hits[i] == 1) == ward.find(texts[i], query)
+        }
+    }
+}
+
+test "search reports what it saw and never writes past the hits" {
+    let hits = [0u8; 2]
+    assert ward.search("a\0b\0a", "a", mut hits) == 3
+    assert hits[0] == 1 && hits[1] == 0
+    assert ward.search("", "a", mut hits) == 1
+    assert ward.search("a", "", mut hits) == 0
+}

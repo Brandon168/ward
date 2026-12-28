@@ -1,14 +1,56 @@
 // The same Vein list projection for both hosts. Keep DOM focus in the native
 // search field and render only the leading batch of accessible Ward rows.
-let scratch, capacity = 0;
+//
+// A keystroke's search crosses into WASM in batches of about this many UTF-16
+// units: one call for a few hundred items. A call per item, or a loop over
+// bytes in JS, gets hot enough that the browser loads its optimizing compiler,
+// which costs megabytes.
+const BATCH = 16384;
+let scratch = 0, capacity = 0;
+function reserve(core, size) {
+  if (capacity >= size) return;
+  if (capacity) core.blood_free(scratch, capacity);
+  capacity = 0;
+  scratch = core.blood_alloc(size, 1) >>> 0;
+  if (!scratch) throw Error('Out of memory');
+  capacity = size;
+}
+// Which texts contain the query, as indexes. The query, the hits and the texts
+// share one buffer, zeroed before returning: no record or query outlives the
+// call in WASM. UTF-8 needs at most 3 bytes per UTF-16 unit.
+const encoder = new TextEncoder();
+function searchBatch(core, texts, query) {
+  const joined = texts.join('\0'), out = [];
+  if (query.isWellFormed() && joined.isWellFormed()) {
+    const from = query.length * 3, at = from + texts.length;
+    // Most vaults need one size for good; the untouched end costs nothing.
+    reserve(core, Math.max(3 * BATCH + 4096, at + joined.length * 3));
+    const buf = new Uint8Array(core.memory.buffer, scratch, capacity);
+    let used = at;
+    try {
+      const size = encoder.encodeInto(query, buf).written;
+      buf.fill(0, from, at);
+      const { written } = encoder.encodeInto(joined, buf.subarray(at));
+      used += written;
+      if (texts.length === 1) {
+        if (core.find(scratch + at, written, scratch, size)) out.push(0);
+        return out;
+      }
+      if (!query.includes('\0') && core.search(scratch + at, written, scratch, size, scratch + from, texts.length) === texts.length) {
+        for (let k = 0; k < texts.length; k++) if (buf[from + k]) out.push(k);
+        return out;
+      }
+    } finally { buf.fill(0, 0, used); }
+  } else if (texts.length === 1) return joined.includes(query) ? [0] : out;
+  // A NUL or a lone surrogate somewhere in the batch: one text at a time.
+  texts.forEach((text, k) => searchBatch(core, [text], query).length && out.push(k));
+  return out;
+}
 function project(vault, here, recent, textOf, siteHost) {
   const core = bw.ward(), matches = new Set(here);
-  const encoder = new TextEncoder();
   const recentSet = new Set(recent);
-  // A single scratch buffer shared across draws. Only potential matches
-  // cross the boundary, encoded straight into it. No record or query
-  // outlives the call in WASM. `steps` keeps the hits of each query typed on
-  // the way here, so deleting a character needs no second search.
+  // `steps` keeps the hits of each query typed on the way here, so deleting a
+  // character needs no second search.
   let previous, hits, filter, all;
   const steps = [], sec = new Int8Array(32);
   const found = () => [[`${hits.length} match${hits.length === 1 ? '' : 'es'}`, hits]];
@@ -27,69 +69,27 @@ function project(vault, here, recent, textOf, siteHost) {
       if (step?.[0] === query) { previous = query; hits = step[1]; return found(); }
     }
     const top = [], rest = [], searching = !!query;
-    const needle = searching && query.isWellFormed() && encoder.encode(query);
     const narrowing = !!(previous && query.startsWith(previous) && kind === filter);
-    const probe = narrowing ? query.slice(1) : (query.length > 2 ? query.slice(0, -1) : query[0]);
-    const scope = narrowing ? hits : vault;
     sec.fill(-1);
-    let buf, used = 0;
-    try {
-      for (const i of scope) {
-        let group = -1;
-        if (kind) {
-          group = classify(i, kind, searching);
-          if (!group || group === 2 || (!searching && group === 1)) continue;
-        }
-        if (searching) {
-          const text = textOf(i);
-          // Skip rows missing a necessary substring (shorter suffix when narrowing, prefix otherwise).
-          if (probe && text.indexOf(probe) < 0) continue;
-          if (!needle) {
-            if (!text.includes(query)) continue;
-          } else {
-            const len = text.length, size = len * 3 + needle.length; // UTF-8 needs at most 3 bytes per UTF-16 unit
-            if (capacity < size) {
-              if (capacity) {
-                new Uint8Array(core.memory.buffer, scratch, capacity).fill(0);
-                core.blood_free(scratch, capacity);
-              }
-              capacity = Math.max(1024, size * 2);
-              scratch = core.blood_alloc(capacity, 1) >>> 0;
-              buf = null;
-            }
-            if (!buf) {
-              new Uint8Array(core.memory.buffer, scratch, needle.length).set(needle);
-              buf = new Uint8Array(core.memory.buffer, scratch + needle.length, capacity - needle.length);
-            }
-            let written = 0, ascii = true;
-            for (let k = 0; k < len; k++) {
-              const c = text.charCodeAt(k);
-              if (c > 127) { ascii = false; if (k > used) used = k; break; }
-              buf[k] = c;
-            }
-            if (ascii) {
-              written = len;
-            } else if (!text.isWellFormed()) {
-              if (!text.includes(query)) continue;
-              written = -1;
-            } else {
-              written = encoder.encodeInto(text, buf).written;
-            }
-            if (written >= 0) {
-              if (written > used) used = written;
-              if (!core.find(scratch + needle.length, written, scratch, needle.length)) continue;
-            }
-          }
-        }
-        if (group < 0) {
-          group = classify(i, kind, searching);
-          if (!group || group === 2 || (!searching && group === 1)) continue;
-        }
-        (group === 1 ? top : rest).push(i);
+    const add = i => {
+      const group = classify(i, kind, searching);
+      if (group && group !== 2 && (searching || group !== 1)) (group === 1 ? top : rest).push(i);
+    };
+    if (searching) {
+      let items = [], texts = [], units = 0;
+      const flush = () => {
+        for (const k of searchBatch(core, texts, query)) add(items[k]);
+        items = []; texts = []; units = 0;
+      };
+      for (const i of narrowing ? hits : vault) {
+        if (kind && !classify(i, kind, true)) continue;
+        const text = textOf(i);
+        if (units && units + text.length > BATCH) flush();
+        items.push(i); texts.push(text);
+        units += text.length + 1;
       }
-    } finally {
-      if (buf) new Uint8Array(core.memory.buffer, scratch, needle.length + used).fill(0);
-    }
+      if (units) flush();
+    } else for (const i of vault) add(i);
     previous = query;
     filter = kind;
     if (searching) {

@@ -8,6 +8,7 @@ and WebAssembly linker. The build runs offline.
 export VEIN_HOME=/path/to/vein
 scripts/ward-blood.sh test
 scripts/ward-blood.sh
+node scripts/ward-blood-search-check.mjs
 node scripts/ward-blood-check.mjs --compare
 ```
 
@@ -37,6 +38,18 @@ the host-authorized rows, detail and fill actions.
   Blood performs substring search, grouping, match decisions, ordering,
   navigation, action availability and save-offer selection. The URL parser
   and Ward's versioned public suffix list supply domain comparisons.
+* Search text crosses into WASM in batches of about 16,000 characters, a
+  few hundred items a call, in one buffer that is zeroed before the call
+  returns. Texts are joined by NUL. A batch holding a NUL or a lone
+  surrogate falls back to one text at a time.
+* Memory here is mostly Chromium's own code. Running hot in either JS or
+  WASM loads its optimizing compiler, 2 to 4 MiB of pages. So no JS loops
+  over bytes, no WASM call per item, a scan of 32 places at a time in small
+  functions, and a module of its own for each document (`site.js`), since
+  Chromium adds up the work of identical modules across popups. To check a
+  change, start Chromium with
+  `--js-flags="--trace-opt --trace-osr --trace-wasm-compilation-times"`
+  and look for TurboFan in its output while typing in the popup.
 * `scripts/ward-blood-pack.mjs` binds to narrow sections of the reference
   popup and worker. Recheck the hooks when rebasing. The original browser
   protocol code, WebCrypto, sync, session locking, fill authorization,
@@ -44,6 +57,12 @@ the host-authorized rows, detail and fill actions.
   instantiates WASM on a save decision. No page receives the native bridge.
 
 ## Verification
+
+`scripts/ward-blood-search-check.mjs` compares the built search with Ward's
+`text.includes(query)` over typed, narrowed, deleted and pasted queries,
+with non-ASCII, malformed and NUL text. It also checks that no text stays
+in WASM memory and that a keystroke takes few calls. Pass another build's
+directory to check that one.
 
 The Chromium check uses synthetic accounts in disposable profiles. It
 records a local list mark and median search work for 2,000 items. Release
