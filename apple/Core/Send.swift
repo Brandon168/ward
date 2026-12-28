@@ -32,7 +32,7 @@ struct SendDraft {
         }
         if let file {
             guard !file.name.isEmpty else { throw Failure.invalid }
-            let filename = try key.field(file.name)
+            let filename = try key.encrypt(Data(file.name.utf8))
             let upload = try file.seal(key,filename:filename,check:check)
             body["file"] = ["fileName":filename]
             body["fileLength"] = upload.length
@@ -101,7 +101,7 @@ extension Server {
                 }
                 return [item]
             } catch {
-                if binary != nil { _ = try? await request(path,tokens:&tokens,method:"DELETE") }
+                if binary != nil { _ = try? await request(path,tokens:&tokens,method:"DELETE",check:check) }
                 throw error
             }
         }

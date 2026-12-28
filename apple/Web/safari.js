@@ -123,8 +123,7 @@
     if (!response || response.error) throw Error(response?.error || 'Open Ward and try again.');
     return response;
   }
-  // Only popup controls call this closure. No Send action on the shared
-  // postMessage bridge, and no Send payload in executeScript arguments.
+  // Send stays outside the shared bridge and page scripts.
   let panel, opener;
   function closeSend() {
     panel?.remove();
@@ -276,7 +275,8 @@
       root.append(actions);
       if (!item.disabled) {
         const copy = button('Copy link',async () => {
-          await navigator.clipboard.writeText(item.link);
+          const text = request('check').then(() => new Blob([item.link],{type:'text/plain'}));
+          await navigator.clipboard.write([new ClipboardItem({'text/plain':text})]);
           copy.textContent = 'Copied';
         },'primary');
         actions.append(item.protected ? 'Share the password separately.' : 'Anyone with the link can open it.',copy);

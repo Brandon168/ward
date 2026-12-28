@@ -40,7 +40,11 @@ for (const file of [false,true]) {
   }
   const list = await (await call(sends,undefined,owner,'GET')).json();
   assert.equal(list.data[0].id,row.id);
-  const seed = await decrypt(row.key,Buffer.alloc(64,7));
+  // Swift created these fragments against the fixture's placeholder access ID.
+  // The recipient gets only the link and optional password, never the owner key.
+  const link = new URL(file ? fixture.fileLink : fixture.textLink);
+  assert.match(link.hash,/^#\/send\/A{22}\/[A-Za-z0-9_-]{22}$/);
+  const seed = Buffer.from(link.hash.split('/').at(-1),'base64url');
   const key = new Uint8Array(hkdfSync('sha256',seed,'bitwarden-send','send',64));
   const proof = file ? {} : {password_hash_b64:pbkdf2Sync('synthetic pass',seed,100000,32,'sha256').toString('base64')};
   const token = await grant({grant_type:'send_access',send_id:row.accessId,...proof});
@@ -68,5 +72,5 @@ for (const file of [false,true]) {
   }
   await call(sends+'/'+row.id,undefined,owner,'DELETE');
   assert.equal((await (await call(sends,undefined,owner,'GET')).json()).data.length,0);
-  console.log(file ? 'Native file round trip passed' : 'Native password-protected text and access limit passed');
+  console.log(file ? 'Native 11 MiB + 3 byte file round trip passed' : 'Native password-protected text and access limit passed');
 }

@@ -260,6 +260,7 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         var update = provider
         try await update.fetch(server)
         try check(update.items.count == 500)
+        try await safariSendFlow(vault,store:store)
         try store.revoke()
         try check(!store.isCurrent(offline.version))
         let locked = try store.read()!

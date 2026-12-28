@@ -56,6 +56,7 @@ enum SendBridge {
         var transfer: Transfer?
         defer { if let transfer { try? FileManager.default.removeItem(at:transfer.folder) } }
         switch request.str("op") {
+        case "check": return [:]
         case "chunk":
             try Transfer(request,ticket:ticket,store:store).write(request)
             return [:]
