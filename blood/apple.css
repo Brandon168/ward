@@ -1,0 +1,16 @@
+:root:not(.popup) body:not(.window) {
+  min-width: 0;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+@media (pointer: coarse) {
+  input, select, textarea, header input { font-size: 16px; }
+  button, .bar button, .actions button { min-height: 44px; min-width: 44px; }
+  .item { min-height: 48px; }
+}
+.list button.item { width: 100%; border: 0; background: none; text-align: start; }
+.list button.item:hover { background: var(--panel); }
+.list button.item.sel { background: var(--raised); }
+.list button.item:focus-visible { outline-offset: -2px; }
+.kv .actions button.quiet { width: auto; padding-inline: 6px; }
+main > .inline + .card { margin-top: 12px; }
