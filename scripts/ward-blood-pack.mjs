@@ -52,8 +52,11 @@ popup = replace(popup, '    rows = [];\n    queue = [];', '    qi = 0;', `    re
     queue = [];
 `);
 popup = replace(popup, '  const CHUNK = 30;', '\n', '  let retained; const CHUNK = selectedKey ? 30 : 16;');
-popup = replace(popup, "      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name)", '\n',
-  '      detailHead(i, fillBtn, editBtn),');
+// Keep every header action of the reference (Fill, Send a copy, Edit) in its order.
+const dhead = cut(popup, "      h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name)", '\n');
+const hacts = dhead.match(/, h\('span', \{ className: 'hacts' \}, (.+)\)\), \/\/ [^\n]*$/)?.[1];
+if (!hacts || !hacts.startsWith('fillBtn, ') || !hacts.endsWith(', editBtn')) throw Error('Check Ward hook: detail header actions');
+popup = popup.replace(dhead, () => `      detailHead(i, ${hacts}),`);
 popup = replace(popup, '  const byKey = new Map(vault.map', '\n', '  const byKey = st.used && Object.keys(st.used).length ? new Map(vault.map(i => [keyOf(i), i])) : null;');
 popup = popup.replace("id: 'search', type: 'search'", "id: 'search', ariaLabel: 'Search Ward', type: 'search'");
 popup = replace(popup, '  const fillable = (i) => canFill', '\n',
@@ -76,7 +79,7 @@ const plain = s => s.replace(/^export /gm, '');
 const common = plain(cut(read('bw.js'), 'export const CARD_FIELDS =', 'const nonEmpty =')) + popupPart('const typeOf =', 'const kindName =') +
   popupPart('function h(tag,', '// Who is signing in:') +
   popupPart('const ICONS =', '// Windows background.js opens') +
-  popupPart('const searchText =', 'function vaultView()');
+  popupPart('const searchText =', 'async function sendView(');
 const rules = cut(read('bw.js'), 'let pslRules;', 'export function matches(');
 const bundle = `(() => {
 'use strict';

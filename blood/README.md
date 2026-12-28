@@ -15,8 +15,9 @@ Load `dist/chromium/` unpacked in an isolated Chromium profile. It has
 the original manifest, extension ID, popup.html and permissions. Do not
 install it beside an existing Ward profile. The builder copies the guard
 inventory and runs the unmodified guard on the output. The repository's
-root extension and pack.sh still build the 0.25.6 reference. Running
-pack.sh clears dist, so build this candidate afterwards.
+root extension and pack.sh build Ward 0.26.0 with Send. The parity
+reference stays the pinned 0.25.6 package from f7c2521 (ward-parity.mjs).
+Running pack.sh clears dist, so build this candidate afterwards.
 
 Bundle the complete `dist/shared/` directory for Apple. See [host.md](host.md).
 The Apple target supplies the bridge before the first request. The native
@@ -37,6 +38,10 @@ the host-authorized rows, detail and fill actions.
   Blood performs substring search, grouping, match decisions, ordering,
   navigation, action availability and save-offer selection. The URL parser
   and Ward's versioned public suffix list supply domain comparisons.
+* Send stays the reference `send.js`, copied unchanged and imported only
+  when Send opens. The detail header keeps every reference action
+  (Fill, Send a copy, Edit). The Apple bundle leaves out the popup's
+  Send loader. iOS and Safari Send go through the native `openSend` host.
 * `scripts/ward-blood-pack.mjs` binds to narrow sections of the reference
   popup and worker. Recheck the hooks when rebasing. The original browser
   protocol code, WebCrypto, sync, session locking, fill authorization,
@@ -57,7 +62,7 @@ to exercise a local file with touch input. Screenshots go to dist.
 With a disposable Vaultwarden configured as in scripts/e2e-passkey.mjs,
 set SERVER to its loopback HTTP URL. Use `node scripts/ward-blood-e2e.mjs`
 to check the candidate's security key, passkey and window flows. Select
-individual flows by passing `twostep`, `passkey` or `windows`. The same
+individual flows by passing `twostep`, `passkey`, `windows` or `send`. The same
 tests run on both builds. In shadow DOM, autofocus must show only
 the inert hint. Test both pressing it and dismissing it before clicking
 the field. The windows test uses six ports starting at FRONT_PORT.
@@ -65,6 +70,12 @@ the field. The windows test uses six ports starting at FRONT_PORT.
 Pass `integration` to run the original offline and Vaultwarden suite
 on a temporary copy of the package. Set MAILPIT to the disposable local
 Mailpit URL for email two-step login. Keep both services on loopback.
+
+Pass `send` to run scripts/e2e-send.mjs on the candidate: text, note copy
+and file Send with an independent Node recipient. It is not in the default
+set because it needs its own Vaultwarden, with Sends allowed and without the
+`DOMAIN=https://vault.test` that security keys need. For Vivaldi, set
+CHROMIUM to its `vivaldi-bin` and run the same command under `xvfb-run -a`.
 
 For Vivaldi, load the unpacked package in a disposable profile and
 open Ward by clicking its toolbar icon. Check search focus, a nonempty

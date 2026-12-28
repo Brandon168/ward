@@ -6,7 +6,7 @@ import {launch} from './cdp.mjs';
 import * as base from '../bw.js';
 import * as candidate from '../dist/chromium/bw.js';
 
-for (const file of ['manifest.json','popup.html','page.js','bridge.js','menu.js','inpage.js','autofill.js','sync.js','pin.js','touch.js','otp.js','savebar.js']) {
+for (const file of ['manifest.json','popup.html','send.js','page.js','bridge.js','menu.js','inpage.js','autofill.js','sync.js','pin.js','touch.js','otp.js','savebar.js']) {
   assert.deepEqual(readFileSync('dist/chromium/' + file), readFileSync(file), file);
 }
 const urls = ['https://example.com/a','http://example.com','https://example.com.evil.test',
@@ -258,6 +258,24 @@ async function desktop(path) {
         assert.ok(await p.eval("document.querySelector('.list').clientHeight > 100"));
         await shot(p,'desktop-' + width);
       }
+      // Send loads when opened, never for the list, a search or an item.
+      // Resource timing leaves out extension modules, so watch the requests.
+      const asked = [];
+      const loaded = name => asked.some(u => u.endsWith('/' + name));
+      p.on('Network.requestWillBeSent', e => asked.push(e.request.url));
+      await p.send('Network.enable');
+      await p.goto(url);
+      await p.waitFor("!!document.querySelector('.list .item')",4000);
+      const open = `[...document.querySelectorAll('button')].find(b => (b.title || b.textContent) === 'Send')`;
+      await p.eval("document.querySelector('#search').value='bank';document.querySelector('#search').dispatchEvent(new Event('input'))");
+      await p.waitFor("document.querySelector('.item b')?.textContent.startsWith('Bank')",2000);
+      await p.waitFor("document.querySelector('.dhead h1')?.textContent.startsWith('Bank')",2000);
+      assert.ok(loaded('popup.js') && !loaded('send.js'));
+      await p.eval(open + '.click()');
+      await p.waitFor("document.querySelector('h1')?.textContent === 'Send'",3000);
+      assert.ok(loaded('send.js'));
+      await p.goto(url);
+      await p.waitFor("!!document.querySelector('.list .item')",4000);
       await p.clickSel('button[title="Settings"]');
       await p.waitFor("!!document.querySelector('h1')",2000);
       assert.ok(await p.eval("document.body.innerText.includes('Settings')"));
