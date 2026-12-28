@@ -12,7 +12,24 @@ const processes = async b => (await b.send('SystemInfo.getProcessInfo')).process
 const script = (surface, fixture) => `(${observe})(${JSON.stringify({ surface, expectations: fixture.expectations,
   username: fixture.username, password: surface === 'page' ? fixture.fillPassword : undefined })})`;
 
-async function costs(b, prefix, before, session, values, pss = false) {
+function processRole(pid, type) {
+  try {
+    const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
+    const kind = /(?:^| )--type=([^ ]+)/.exec(cmd)?.[1];
+    if (!kind) return 'browser';
+    if (kind === 'renderer') return /(?:^| )--extension-process(?: |$)/.test(cmd) ? 'extension' : 'renderer';
+    if (kind === 'gpu-process') return 'gpu';
+    if (kind === 'utility') {
+      const sub = /(?:^| )--utility-sub-type=([^ ]+)/.exec(cmd)?.[1];
+      return sub ? 'utility:' + sub.split('.').at(-1) : 'utility';
+    }
+    return kind;
+  } catch {
+    return type || 'unknown';
+  }
+}
+
+async function costs(b, prefix, before, session, values, pss = false, state = null) {
   const m = await counters(session), after = await processes(b);
   const old = new Map(before.map(p => [p.id, p.cpuTime]));
   const cpu = after.reduce((sum, p) => sum + p.cpuTime - (old.get(p.id) ?? 0), 0);
@@ -23,11 +40,26 @@ async function costs(b, prefix, before, session, values, pss = false) {
   // Retained heap. Without this, the reading mostly tells whether a collection happened to run yet.
   await session.send('HeapProfiler.collectGarbage');
   values[prefix + '.heapBytes'] = (await counters(session)).JSHeapUsedSize;
-  if (pss) values[prefix + '.browserPssKiB'] = after.reduce((sum, { id }) => {
-    const kib = /^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${id}/smaps_rollup`, 'utf8'));
-    assert(Number(kib?.[1]) > 0, 'missing process PSS');
-    return sum + Number(kib[1]);
-  }, 0);
+  if (pss) {
+    const procs = [];
+    let totalKiB = 0;
+    for (const { id, type } of after) {
+      const kib = /^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${id}/smaps_rollup`, 'utf8'));
+      const pssKiB = Number(kib?.[1]);
+      assert(pssKiB > 0, 'missing process PSS');
+      totalKiB += pssKiB;
+      if (state) procs.push({ pid: id, type: type || '', pssKiB });
+    }
+    values[prefix + '.browserPssKiB'] = totalKiB;
+    if (state) {
+      const byRole = {};
+      for (const p of procs) {
+        p.role = processRole(p.pid, p.type);
+        byRole[p.role] = (byRole[p.role] || 0) + p.pssKiB;
+      }
+      ((state.pssByProcess ??= {})[prefix] ??= []).push({ totalKiB, byRole, procs });
+    }
+  }
 }
 
 async function press(pg, text) {
@@ -108,7 +140,7 @@ async function toolbar(b, worker, popupUrl, fixture, sleep, state, values, pss) 
   assert.equal(await q.eval('location.href'), popupUrl);
   await q.eval('parity.ready');
   await sleep(700); // include follow-up rendering and layout shifts, like perf.mjs
-  await costs(b, 'popup', before, session, values, pss);
+  await costs(b, 'popup', before, session, values, pss, state);
   const open = await q.eval('parity.open()');
   const { documentStart, visible, viewport, origin, ...times } = open;
   Object.assign(state, { documentStart, visible, viewport });
@@ -248,7 +280,7 @@ export async function measure(ward, front, build, fixture, { pss, vivaldi }) {
       const before = await processes(b);
       await site.goto(PAGE);
       await sleep(2000);
-      await costs(b, 'page', before, site, one, pss);
+      await costs(b, 'page', before, site, one, pss, state);
       one['page.loadMs'] = await site.eval('performance.getEntriesByType("navigation")[0].loadEventEnd');
       assert(await site.eval(`location.href === '${PAGE}' && !!document.querySelector('#u')`), 'login fixture did not load');
     });

@@ -5,6 +5,8 @@ function project(vault, here, recent, textOf, siteHost) {
   const core = bw.ward(), matches = new Set(here);
   const encoder = new TextEncoder();
   const recentSet = new Set(recent);
+  // Cache pre-encoded UTF-8 bytes per item for this view (invalidated if text changes).
+  const encoded = new WeakMap();
   // A single scratch buffer shared across draws. Only potential matches
   // cross the boundary. No record or query outlives the call in WASM.
   let previous, hits, filter, all;
@@ -13,34 +15,46 @@ function project(vault, here, recent, textOf, siteHost) {
     if (!kind && !query && all) { previous = ''; return all; }
     const top = [], rest = [];
     const needle = query && query.isWellFormed() && encoder.encode(query);
-    const prefix = query.length > 2 ? query.slice(0, -1) : query[0];
-    const scope = previous && query.startsWith(previous) && kind === filter ? hits : vault;
+    const narrowing = !!(previous && query.startsWith(previous) && kind === filter);
+    const probe = narrowing ? query.slice(previous.length) : (query.length > 2 ? query.slice(0, -1) : query[0]);
+    const scope = narrowing ? hits : vault;
     let buf;
     try {
       for (const i of scope) {
         if (query) {
           const text = textOf(i);
-          // Skip rows missing a necessary prefix before encoding their bytes.
-          if (text.indexOf(prefix) < 0) continue;
-          if (!needle || !text.isWellFormed()) {
+          // Skip rows missing a necessary substring (new suffix when narrowing, prefix otherwise).
+          if (probe && text.indexOf(probe) < 0) continue;
+          if (!needle) {
             if (!text.includes(query)) continue;
           } else {
-            const size = text.length * 3 + needle.length;
-            if (capacity < size) {
-              if (capacity) {
-                new Uint8Array(core.memory.buffer, scratch, capacity).fill(0);
-                core.blood_free(scratch, capacity);
+            let entry = encoded.get(i);
+            if (!entry || entry.text !== text) {
+              entry = { text, bytes: text.isWellFormed() ? encoder.encode(text) : null };
+              encoded.set(i, entry);
+            }
+            const bytes = entry.bytes;
+            if (!bytes) {
+              if (!text.includes(query)) continue;
+            } else {
+              if (bytes.length < needle.length) continue;
+              const size = bytes.length + needle.length;
+              if (capacity < size) {
+                if (capacity) {
+                  new Uint8Array(core.memory.buffer, scratch, capacity).fill(0);
+                  core.blood_free(scratch, capacity);
+                }
+                capacity = Math.max(1024, size * 2);
+                scratch = core.blood_alloc(capacity, 1) >>> 0;
+                buf = null;
               }
-              capacity = Math.max(1024, size * 2);
-              scratch = core.blood_alloc(capacity, 1) >>> 0;
-              buf = null;
+              if (!buf) {
+                new Uint8Array(core.memory.buffer, scratch, needle.length).set(needle);
+                buf = new Uint8Array(core.memory.buffer, scratch + needle.length, capacity - needle.length);
+              }
+              buf.set(bytes);
+              if (!core.find(scratch + needle.length, bytes.length, scratch, needle.length)) continue;
             }
-            if (!buf) {
-              new Uint8Array(core.memory.buffer, scratch, needle.length).set(needle);
-              buf = new Uint8Array(core.memory.buffer, scratch + needle.length, capacity - needle.length);
-            }
-            const n = encoder.encodeInto(text, buf).written;
-            if (!core.find(scratch + needle.length, n, scratch, needle.length)) continue;
           }
         }
         const group = core.section(kind, typeOf(i), matches.has(i), recentSet.has(i), !!query);
