@@ -225,6 +225,7 @@ function showList() {
     else { add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', closeNewMenu ? 'true' : 'false'); }
   };
   const buttons = context.fillOnly ? [tool('lock', 'Lock vault', lock)] : [add,
+    button('Send', () => request('openSend')),
     tool('sync', 'Sync now', async () => { await request('sync'); await refresh(chosen?.id); }),
     tool('lock', 'Lock vault', lock)];
   let rows = [], drawn, selected;
@@ -333,6 +334,7 @@ function facts(i) {
     (actions & 2) && button('Edit', () => edit(i))), (actions & 1) &&
     h('div', {className:'inline wrap'}, button('Fill', () => fill('form'), 'primary'),
       (actions & 4) && button('Fill username', () => fill('username')), (actions & 8) && button('Fill password', () => fill('password'))),
+    !context.fillOnly && i.type === 2 && i.notes && button('Share with Send', () => request('openSend', {id:i.id})),
     h('div', {className:'details card'}, ...cells), alertLine()].filter(Boolean);
 }
 function back() {

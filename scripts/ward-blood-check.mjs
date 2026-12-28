@@ -124,7 +124,7 @@ async function apple(b) {
   await p.waitFor("!!document.querySelector('[role=\"menu\"]')",2000);
   await p.key('Tab','Tab',9);
   await p.waitFor("!document.querySelector('[role=\"menu\"]')",2000);
-  assert.equal(await p.eval("document.activeElement?.title"), 'Sync now');
+  assert.equal(await p.eval("document.activeElement?.textContent"), 'Send');
   // Create Secure Note from All via menu, verify view/edit/sync/copy.
   await p.eval("document.querySelector('button[title=\"New item\"]').click()");
   await p.waitFor("!!document.querySelector('[role=\"menu\"]')",2000);

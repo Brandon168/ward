@@ -26,6 +26,7 @@ call, server state, lock timer, clipboard clearing and any fill target checks.
 | login | {server,email,password} | {} then list or TwoStep |
 | twoStep | {challenge,provider,code} | {} then list or TwoStep |
 | lock | {} | {} |
+| openSend | {} or {id} for an already accessible Secure Note | {} opens native editor or Send list in Ward only |
 | sync | {} | {} then list |
 | detail | {id} | Detail |
 | save | {item:Detail} (omit id for new) | {id:string} |

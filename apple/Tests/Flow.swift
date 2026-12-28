@@ -22,6 +22,7 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
 
 @main struct Flow {
     static func main() async throws {
+        try await sendFlow()
         let generated = try generate(["maxlength: 20; required: digit; allowed: upper, lower, digit; max-consecutive: 1;"],symbols:false)
         try check(generated.count == 20 && generated.contains(where: { $0.isNumber }) && generated.allSatisfy { $0.isNumber || $0.isLetter })
         refuses { _ = try generate(["maxlength: 4"],symbols:true) }
@@ -155,6 +156,14 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         _ = try await session.call("twoStep",["challenge":retryChallenge,"provider":0,"code":"123456"])
         let list = try await session.call("list",[:])
         try check(list.rows("items").count == 500)
+        let note = try list.rows("items").first { $0["type"] as? Int == 2 }!.required("id")
+        do {
+            _ = try await session.call("openSend",["id":note])
+            fatalError("Draft bypassed the note reprompt")
+        } catch Failure.authentication {}
+        _ = try await session.call("detail",["id":note])
+        let draft = try await session.call("openSend",["id":note])
+        try check(draft.count == 2 && draft.str("name") == "Z note" && draft.str("text") == "Synthetic body")
         _ = try await session.call("lock",[:])
         let lockedList = try await session.call("list",[:])
         try check(lockedList["locked"] as? Bool == true && lockedList.rows("items").isEmpty)
@@ -251,6 +260,7 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         var update = provider
         try await update.fetch(server)
         try check(update.items.count == 500)
+        try await safariSendFlow(vault,store:store)
         try store.revoke()
         try check(!store.isCurrent(offline.version))
         let locked = try store.read()!

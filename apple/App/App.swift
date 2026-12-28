@@ -1,5 +1,6 @@
 import LocalAuthentication
 import UIKit
+import SwiftUI
 import WebKit
 
 @main final class App: UIResponder, UIApplicationDelegate {}
@@ -15,15 +16,20 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = Host()
         window.makeKeyAndVisible()
     }
+    private func obscure(_ hidden: Bool) {
+        var controller = window?.rootViewController
+        while let current = controller {
+            current.viewIfLoaded?.isHidden = hidden
+            controller = current.presentedViewController
+        }
+    }
     func sceneWillResignActive(_ scene: UIScene) {
-        let host = window?.rootViewController as? Host
-        host?.willResignActive()
-        host?.view.isHidden = true
+        (window?.rootViewController as? Host)?.willResignActive()
+        obscure(true)
     }
     func sceneDidBecomeActive(_ scene: UIScene) {
-        let host = window?.rootViewController as? Host
-        host?.view.isHidden = false
-        host?.didBecomeActive()
+        obscure(false)
+        (window?.rootViewController as? Host)?.didBecomeActive()
     }
     func sceneDidEnterBackground(_ scene: UIScene) {
         guard let host = window?.rootViewController as? Host else { return }
@@ -431,6 +437,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         timeout = Task { [weak self,session] in
             do { try await Task.sleep(for:duration) } catch { return }
             guard let self, !self.closed else { return }
+            self.dismiss(animated:false)
             self.finishPrompt()
             self.policy.didLock(explicit:false)
             self.cancelUnlock(resetUI:true)
@@ -468,6 +475,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         eligibilityGeneration &+= 1
         eligibilityTask?.cancel()
         eligibilityTask = nil
+        dismiss(animated:false)
         finishPrompt()
         policy.didEnterBackground()
         cancelUnlock(resetUI:false)
@@ -507,6 +515,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         }
         let action = body.str("action")
         if action == "lock" {
+            dismiss(animated:false)
             finishPrompt()
             policy.didLock(explicit:true)
             cancelUnlock(resetUI:true)
@@ -538,7 +547,14 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             var envelope: Object = ["v":1,"id":id]
             do {
                 let result = try await session.call(action,body.obj("payload"))
-                envelope["result"] = result
+                if action == "openSend" {
+                    guard let self, !self.closed, self.requestGeneration == reqGen, self.vaultOpened,
+                          !Task.isCancelled, self.presentedViewController == nil,
+                          UIApplication.shared.applicationState == .active else { throw Failure.locked }
+                    let screen = SendScreen(session:session, note:result)
+                    self.present(UIHostingController(rootView:screen),animated:true)
+                    envelope["result"] = Object()
+                } else { envelope["result"] = result }
                 if ["login","unlock","twoStep"].contains(action), !Task.isCancelled {
                     if result["challenge"] != nil {
                         self?.expire(after:.seconds(300))
