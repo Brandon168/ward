@@ -1,4 +1,89 @@
 import Foundation
+import LocalAuthentication
+
+enum BiometricAvailability: Equatable {
+    case signedOut
+    case ready
+    case unavailable
+    case renewalDue
+    case notEnrolled
+}
+
+// Pure lifecycle policy for automatic biometric prompts so launch, foreground,
+// Face ID inactive/active callbacks, explicit locks, and typing are testable
+// without UIKit.
+struct UnlockPolicy {
+    private(set) var mayAutoPrompt: Bool
+    private(set) var prompting = false
+    private(set) var promptGeneration: UInt64 = 0
+    private(set) var explicitlyLocked = false
+    private(set) var enteredBackground = false
+
+    init(mayAutoPrompt: Bool = true) {
+        self.mayAutoPrompt = mayAutoPrompt
+    }
+
+    mutating func beginAutoPrompt(isActive: Bool, hasSnapshot: Bool, vaultOpened: Bool,
+                                  hasPendingLogin: Bool, biometricsReady: Bool,
+                                  isTyping: Bool) -> UInt64? {
+        guard isActive, !vaultOpened, hasSnapshot, !hasPendingLogin, !prompting,
+              !explicitlyLocked, mayAutoPrompt else { return nil }
+        if isTyping {
+            mayAutoPrompt = false
+            return nil
+        }
+        guard biometricsReady else {
+            mayAutoPrompt = false
+            return nil
+        }
+        mayAutoPrompt = false
+        prompting = true
+        promptGeneration &+= 1
+        return promptGeneration
+    }
+
+    mutating func beginManualPrompt() -> UInt64? {
+        guard !prompting else { return nil }
+        mayAutoPrompt = false
+        prompting = true
+        promptGeneration &+= 1
+        return promptGeneration
+    }
+
+    mutating func finishPrompt(generation: UInt64) {
+        guard generation == promptGeneration else { return }
+        prompting = false
+    }
+
+    func isCurrent(generation: UInt64) -> Bool {
+        generation == promptGeneration
+    }
+
+    mutating func didInteractWithPassword() {
+        mayAutoPrompt = false
+    }
+
+    mutating func didLock(explicit: Bool) {
+        promptGeneration &+= 1
+        prompting = false
+        mayAutoPrompt = false
+        explicitlyLocked = explicit
+    }
+
+    mutating func didEnterBackground() {
+        enteredBackground = true
+        mayAutoPrompt = false
+        promptGeneration &+= 1
+        prompting = false
+    }
+
+    mutating func willEnterForeground() {
+        guard enteredBackground else { return }
+        enteredBackground = false
+        guard !explicitlyLocked else { return }
+        mayAutoPrompt = true
+    }
+}
 
 actor Session {
     private let storage: () throws -> Storage
@@ -20,17 +105,76 @@ actor Session {
     private var vault: Vault?
     private var pending: Login?
     private var busy = false
+    private var biometricWaiting = false
     private var generation = 0
+    private var vaultEpoch = 0
     private var deadline = ContinuousClock.now
 
+    func hasPendingLogin() -> Bool {
+        guard let login = pending else { return false }
+        if ContinuousClock.now < login.deadline { return true }
+        pending = nil
+        return false
+    }
+    func biometricAvailability(hardwareAvailable: Bool) -> BiometricAvailability {
+        guard let store = try? storage() else { return .unavailable }
+        guard store.hasSnapshot else { return .signedOut }
+        guard let state = try? store.read() else { return .unavailable }
+        guard hardwareAvailable else { return .unavailable }
+        guard (0..<14*86400).contains(Date().timeIntervalSince(state.passwordAt)) else { return .renewalDue }
+        guard store.hasBiometric(state.account) else { return .notEnrolled }
+        return .ready
+    }
+    func unlockBiometric(context: LAContext? = nil) async throws -> Int {
+        _ = try await call("unlock", [:], context: context)
+        return vaultEpoch
+    }
+    func unlockPassword(_ password: String) async throws -> Int {
+        _ = try await call("unlock", ["password": password])
+        return vaultEpoch
+    }
+    func lock(ifVaultEpoch expected: Int) {
+        guard vault != nil, vaultEpoch == expected else { return }
+        lock()
+    }
     func lock() {
         generation += 1
         pending = nil
         try? storage().revoke()
         vault = nil
     }
+    func perform(_ action: SendAction) async throws -> [WardSend] {
+        guard !busy, var current = vault, ContinuousClock.now < deadline else { throw Failure.locked }
+        busy = true
+        defer { busy = false }
+        let epoch = generation, store = try storage(), version = current.state.version
+        guard try store.isCurrent(version) else { throw Failure.locked }
+        let server = try Server(current.state.server,transport:transport)
+        var tokens = try current.key.decrypt(current.state.tokens)
+        let before = tokens, expires = deadline
+        let result: Result<[WardSend],Error>
+        do { result = .success(try await server.sends(action,owner:current.key,tokens:&tokens) {
+            guard ContinuousClock.now < expires, try store.isCurrent(version) else { throw Failure.locked }
+        }) }
+        catch { result = .failure(error) }
+        guard epoch == generation, ContinuousClock.now < deadline, try store.isCurrent(version) else { throw Failure.locked }
+        if tokens != before {
+            current.state.tokens = try current.key.encrypt(tokens)
+            try store.commit(&current.state,replacing:version)
+            vault = current
+        }
+        return try result.get()
+    }
+
     func call(_ action: String, _ payload: Object) async throws -> Object {
+        try await call(action, payload, context: nil)
+    }
+    private func call(_ action: String, _ payload: Object, context: LAContext?) async throws -> Object {
         if action == "lock" { lock(); return [:] }
+        if action == "list", biometricWaiting {
+            let store = try? storage()
+            return ["locked":true,"signedOut":!(store?.hasSnapshot ?? true),"items":[]]
+        }
         guard !busy else { throw Failure.changed }
         busy = true
         defer { busy = false }
@@ -82,6 +226,7 @@ actor Session {
             try? store.enroll(state.account,key.bytes)
             publish(next)
             vault = next
+            vaultEpoch = epoch
             deadline = ContinuousClock.now.advanced(by:.seconds(120))
             return [:]
         }
@@ -95,10 +240,22 @@ actor Session {
                 let version = state.version
                 try store.commit(&state,replacing:version)
                 try? store.enroll(state.account,key.bytes)
-            } else { key = try state.biometric(store) }
+            } else {
+                guard (0..<14*86400).contains(Date().timeIntervalSince(state.passwordAt)) else { throw Failure.authentication }
+                guard store.hasBiometric(state.account) else { throw Failure.invalid }
+                biometricWaiting = true
+                defer { biometricWaiting = false }
+                key = try await withCheckedThrowingContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        do { continuation.resume(returning: try state.biometric(store, context: context)) }
+                        catch { continuation.resume(throwing: error) }
+                    }
+                }
+            }
             try check()
             guard try store.isCurrent(state.version) else { throw Failure.changed }
             vault = try Vault(state,key)
+            vaultEpoch = epoch
             deadline = ContinuousClock.now.advanced(by:.seconds(120))
             if let vault { publish(vault) }
             return [:]
@@ -107,6 +264,12 @@ actor Session {
         let old = current.state.version
         if try !store.isCurrent(old) { vault = nil; throw Failure.locked }
         switch action {
+        case "openSend":
+            if payload.str("id").isEmpty { return [:] }
+            let item = try current.find(payload.required("id"))
+            guard item.type == 2 else { throw Failure.invalid }
+            let detail = try item.detail()
+            return ["name":detail.str("name"),"text":try detail.required("notes")]
         case "list": return ["locked":false,"items":current.items.map(\.summary)]
         case "detail":
             let item = try current.find(payload.required("id"))

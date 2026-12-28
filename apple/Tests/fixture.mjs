@@ -25,6 +25,7 @@ const cipher={type:1,name:await enc('Synthetic'),revisionDate:'r1',extra:'keep',
  login:{username:await enc('fixture'),password:await enc('password-value'),totp:await enc('JBSWY3DPEHPK3PXP'),
  uris:[{uri:await enc('https://example.org') }],fido2Credentials:[fido]}};
 const ciphers=Array.from({length:500},()=>({...cipher,id:crypto.randomUUID()}));
+ciphers[499]={id:crypto.randomUUID(),type:2,name:await enc('Z note'),notes:await enc('Synthetic body'),reprompt:1};
 // Apple is stricter than bw.js on two: an empty pattern and other schemes never match.
 const pages=['https://app.example.com/login','https://example.com/','https://example.com:8443/a','https://a.github.io/','https://x.city.kobe.jp/','https://foo.bar.ck/','https://www.ck/','https://192.0.2.7/','https://localhost:8443/x','https://xn--bcher-kva.de/'];
 const uris=['example.com','https://example.com','http://example.com/','https://example.com:8443','EXAMPLE.com/a','https://app.example.com/login','app.example.com','evilexample.com','https://example.com.evil.test',

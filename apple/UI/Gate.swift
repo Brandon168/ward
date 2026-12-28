@@ -21,12 +21,17 @@ final class Gate: UIView, UITextFieldDelegate {
     private static let err = token(0xff6b6b,0xc62828)
 
     private let unlock: (String?) -> Void
+    private let biometricName: String
     private let password = UITextField()
+    private let noteLabel = UILabel()
     private let status = UILabel()
     private var buttons: [UIButton] = []
+    var onPasswordActivity: (() -> Void)?
+    var isPasswordActive: Bool { password.isFirstResponder || !(password.text?.isEmpty ?? true) }
 
-    init(biometrics: Bool = true, note: String? = nil, cancel: (() -> Void)? = nil, _ unlock: @escaping (String?) -> Void) {
+    init(biometrics: Bool = true, biometricName: String = "Face ID or Touch ID", note: String? = nil, cancel: (() -> Void)? = nil, _ unlock: @escaping (String?) -> Void) {
         self.unlock = unlock
+        self.biometricName = biometricName
         super.init(frame:.zero)
         backgroundColor = Self.bg
         let mark = UIImageView(image:UIImage(systemName:"lock.shield",withConfiguration:UIImage.SymbolConfiguration(pointSize:20)))
@@ -36,6 +41,12 @@ final class Gate: UIView, UITextFieldDelegate {
         mark.layer.cornerRadius = 12
         let title = label("Unlock Ward",.systemFont(ofSize:17,weight:.semibold),Self.fg)
         title.accessibilityTraits = .header
+        noteLabel.font = .systemFont(ofSize:13)
+        noteLabel.textColor = Self.muted
+        noteLabel.textAlignment = .center
+        noteLabel.numberOfLines = 0
+        noteLabel.text = note
+        noteLabel.isHidden = note == nil || note?.isEmpty == true
         let caption = label("Master password",.systemFont(ofSize:11.5),Self.muted)
         caption.isAccessibilityElement = false
         password.isSecureTextEntry = true
@@ -50,18 +61,15 @@ final class Gate: UIView, UITextFieldDelegate {
         password.leftView = UIView(frame:CGRect(x:0,y:0,width:9,height:1))
         password.leftViewMode = .always
         password.delegate = self
+        password.addAction(UIAction { [weak self] _ in self?.onPasswordActivity?() }, for: .editingChanged)
         status.font = .systemFont(ofSize:13)
         status.textColor = Self.err
         status.numberOfLines = 0
-        buttons = [button("Unlock with Face ID or Touch ID",Self.accent,.white) { [weak self] in self?.submit(nil) },
+        buttons = [button("Unlock with \(biometricName)",Self.accent,.white) { [weak self] in self?.submit(nil) },
                    button("Unlock",biometrics ? Self.raised : Self.accent,biometrics ? Self.fg : .white) { [weak self] in self?.submit(self?.password.text) }]
-        let rows: [UIView] = [mark,title] + (biometrics ? [buttons[0]] : []) + [caption,password,buttons[1],status]
+        buttons[0].isHidden = !biometrics
+        let rows: [UIView] = [mark,title,noteLabel,buttons[0],caption,password,buttons[1],status]
         let stack = UIStackView(arrangedSubviews:rows)
-        if let note {
-            let server = label(note,.systemFont(ofSize:13),Self.muted)
-            server.textAlignment = .center
-            stack.insertArrangedSubview(server,at:2)
-        }
         if let cancel { stack.addArrangedSubview(button("Cancel",Self.raised,Self.fg,cancel)) }
         stack.axis = .vertical
         stack.spacing = 10
@@ -107,16 +115,38 @@ final class Gate: UIView, UITextFieldDelegate {
         return button
     }
     func focus() { password.becomeFirstResponder() }
+    func textFieldDidBeginEditing(_ textField: UITextField) { onPasswordActivity?() }
     func textFieldShouldReturn(_ field: UITextField) -> Bool { submit(field.text); return false }
-    private func submit(_ value: String?) {
-        guard buttons[0].isEnabled, value?.isEmpty != true else { return }
+    func setBiometricsAvailable(_ available: Bool, note: String? = nil) {
+        buttons[0].isHidden = !available
+        buttons[1].backgroundColor = available ? Self.raised : Self.accent
+        buttons[1].tintColor = available ? Self.fg : .white
+        noteLabel.text = note
+        noteLabel.isHidden = note == nil || note?.isEmpty == true
+    }
+    @discardableResult func beginBiometric() -> Bool {
+        guard buttons[0].isEnabled, !buttons[0].isHidden else { return false }
         status.text = nil
         for button in buttons { button.isEnabled = false }
-        if value != nil { password.text = nil }
+        buttons[0].setTitle("Waiting for \(biometricName)…", for: .normal)
+        return true
+    }
+    func clearStatus() { status.text = nil }
+    func resetControls() {
+        for button in buttons { button.isEnabled = true }
+        buttons[0].setTitle("Unlock with \(biometricName)", for: .normal)
+    }
+    private func submit(_ value: String?) {
+        guard buttons[1].isEnabled, value?.isEmpty != true else { return }
+        status.text = nil
+        for button in buttons { button.isEnabled = false }
+        if value == nil { buttons[0].setTitle("Waiting for \(biometricName)…", for: .normal) }
+        else { password.text = nil }
         unlock(value)
     }
-    func fail(_ message: String) {
-        for button in buttons { button.isEnabled = true }
+    func fail(_ message: String, muted: Bool = false) {
+        resetControls()
+        status.textColor = muted ? Self.muted : Self.err
         status.text = message
         UIAccessibility.post(notification:.announcement,argument:message)
     }

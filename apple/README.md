@@ -119,3 +119,30 @@ only. Sync, save and lock clear grants. The server policy is preserved.
 Generation supports common password rules and declines unsupported constraints.
 Safari only targets the top frame. Split flows need a fresh selection on
 each page. No private API, automatic submission or silent password update.
+
+## Send
+
+Open Send from the unlocked vault, or choose Share with Send on a Secure Note.
+Review the name and text before tapping Create. The recipient sees both.
+This makes a separate copy. Edits to the original note do not update it.
+In Safari, unlock on an HTTPS page and choose Send beside the lock button.
+Use New Send or pick an eligible Secure Note to copy. The popup keeps the
+same tab, URL, storage revision and 60-second selection deadline as Fill.
+A token refresh changes the revision and requires another unlock. Reopen
+the list before retrying a change. Safari copies a link to the system
+clipboard. Anyone with the link and any required password can open it.
+
+Choose a nonempty file from an empty text draft. Direct uploads stream
+through a temporary encrypted multipart file. Safari also stages encrypted
+256 KiB chunks in its temporary directory, removed after creation or swept
+at the next transfer after expiry. Free space must cover these copies.
+The server enforces size, quota and organization limits. Cloud blob
+uploads are unsupported. Delete a Send to revoke the link. A failed upload attempts cleanup,
+but check the list after a connection loss or lock during creation.
+
+For the local interoperability check, run apple/test.sh on a Mac first.
+Run `node apple/Tests/send.mjs PORT` only against a fresh throwaway
+Vaultwarden 1.37.5 on 127.0.0.1 with registration enabled and no SMTP.
+It creates a synthetic account, replays the Swift requests, decrypts the
+recipient payloads from the native link fragments with bw.js and deletes the test Sends. Discard the server
+and its database afterwards.

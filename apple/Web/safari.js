@@ -92,6 +92,7 @@
 
   let items = [], ticket, timer, selected;
   let generation = 0, unlocking = false, filling = false;
+  let sendUploading = false, expirePending = false;
   const nonce = crypto.randomUUID();
   const active = async () => (await browser.tabs.query({active:true,currentWindow:true}))[0];
   const target = active().then(async tab => {
@@ -106,13 +107,25 @@
   }
   function clear() {
     generation++;
+    sendUploading = false;
+    expirePending = false;
+    closeSend();
+    opener?.remove();
     clearTimeout(timer);
     ticket = selected = null;
     items = [];
   }
   function expire() {
+    if (sendUploading) { expirePending = true; return; }
     clear();
     window.wardReceive({v:1,id:'',result:{locked:true}});
+  }
+  function lockTicketOnly() {
+    clearTimeout(timer);
+    ticket = selected = null;
+    items = [];
+    opener?.remove();
+    expirePending = false;
   }
   addEventListener('pagehide',clear);
   async function native(action,payload) {
@@ -120,6 +133,210 @@
     const response = await browser.runtime.sendNativeMessage('ward',{v:1,action,tab:tab.id,target:tab.url,...payload});
     if (!response || response.error) throw Error(response?.error || 'Open Ward and try again.');
     return response;
+  }
+  // Send stays outside the shared bridge and page scripts.
+  let panel, opener;
+  function closeSend() {
+    panel?.remove();
+    panel = null;
+    const app = document.getElementById('app');
+    if (app) app.hidden = false;
+  }
+  function installSend() {
+    const lock = document.querySelector('#app .bar button[title="Lock vault"]');
+    if (!ticket || !lock || opener?.isConnected) return;
+    opener = document.createElement('button');
+    opener.textContent = 'Send';
+    opener.onclick = () => {
+      if (!ticket || !navigator.userActivation.isActive || panel || filling) return;
+      document.getElementById('app').hidden = true;
+      panel = document.createElement('main');
+      document.body.append(panel);
+      sendView(panel);
+    };
+    lock.before(opener);
+  }
+  addEventListener('DOMContentLoaded', () => {
+    new MutationObserver(installSend).observe(document.getElementById('app'),{childList:true,subtree:true});
+  });
+  function sendView(root) {
+    const start = generation;
+    const current = () => panel === root && ticket && generation === start;
+    let busy = false;
+    const status = document.createElement('p');
+    status.setAttribute('role','status');
+    async function request(op, params = {}) {
+      if (!current()) throw Error();
+      const result = await native('send',{op,ticket,...params});
+      if (!current()) throw Error();
+      await checked();
+      if (result.locked && current()) expire();
+      if (!current()) throw Error();
+      return result;
+    }
+    async function run(fn, keepMessage = false) {
+      if (busy || !current() || !navigator.userActivation.isActive) return;
+      busy = true;
+      status.textContent = 'Working…';
+      root.inert = true;
+      try {
+        await fn();
+        if (!keepMessage) status.textContent = '';
+      } catch (err) {
+        if (err?.wardUserMessage) status.textContent = err.wardUserMessage;
+        else status.textContent = 'Check your connection and server limits. Reopen Ward and refresh before retrying.';
+      } finally {
+        root.inert = busy = false;
+      }
+    }
+    function button(label, fn, style = '') {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.className = style;
+      b.onclick = () => run(fn);
+      return b;
+    }
+    function view(title,back) {
+      const h = document.createElement('h1');
+      h.textContent = title;
+      root.replaceChildren(button(back ? 'Back' : 'Done',back || closeSend,'link'),h,status);
+    }
+    async function list() {
+      view('Send');
+      const {items,notes} = await request('list');
+      root.append(button('New Send',() => edit(),'primary'),button('Refresh',list));
+      const group = title => {
+        const h = document.createElement('h2');
+        h.textContent = title;
+        root.append(h);
+        const rows = document.createElement('form');
+        root.append(rows);
+        return rows;
+      };
+      const sends = group(items.length ? 'Your Sends' : 'No Sends');
+      for (const item of items) sends.append(button(item.name,() => detail(item)));
+      if (notes.length) {
+        const copies = group('Share a Secure Note copy');
+        for (const note of notes) copies.append(button(note.name,async () => edit(await request('note',{id:note.id}))));
+      }
+    }
+    function edit(note = {}) {
+      view('New Send',list);
+      const form = document.createElement('form');
+      form.autocomplete = 'off';
+      form.innerHTML = `
+        <label>Name<input name="title" required></label>
+        <label>Text<textarea name="message" rows="4"></textarea></label>
+        <label class="check"><input type="checkbox" name="conceal" checked>Hide text until revealed</label>
+        <label>Or choose a file<input type="file" name="attachment"></label>
+        <small>Recipients see the name and content. This is a separate copy.</small>
+        <label>Delete after (days)<input type="number" min="1" max="30" name="days" value="7" required></label>
+        <label>View limit (0 for unlimited)<input type="number" min="0" name="views" value="0" required></label>
+        <label class="check"><input type="checkbox" name="hideEmail">Hide my email</label>
+        <label>Optional password<input type="password" autocomplete="new-password" name="pass"></label>
+        <button class="primary">Create</button>`;
+      const f = form.elements;
+      f.title.value = note.name || '';
+      f.message.value = note.text || '';
+      function update() {
+        const file = f.attachment.files[0];
+        f.message.disabled = f.conceal.disabled = !!file;
+        f.message.required = !file;
+        f.attachment.disabled = !!f.message.value;
+        if (file && !f.title.value) f.title.value = file.name;
+        if (file && file.size === 0) status.textContent = 'Choose a non-empty file.';
+        else if (status.textContent === 'Choose a non-empty file.') status.textContent = '';
+      }
+      update();
+      f.message.oninput = f.attachment.onchange = update;
+      form.onsubmit = e => {
+        e.preventDefault();
+        run(async () => {
+          const draft = {name:f.title.value,text:f.message.value,days:f.days.valueAsNumber,limit:f.views.valueAsNumber,
+            password:f.pass.value,hidden:f.conceal.checked,hideEmail:f.hideEmail.checked};
+          const file = f.attachment.files[0];
+          let created = null;
+          let lockedAfterUpload = false;
+          if (file) {
+            if (file.size === 0) {
+              const err = Error('empty');
+              err.wardUserMessage = 'Choose a non-empty file.';
+              throw err;
+            }
+            sendUploading = true;
+            try {
+              draft.transfer = crypto.randomUUID();
+              draft.filename = file.name;
+              draft.chunks = 0;
+              const size = 256 * 1024;
+              for (let pos = 0; pos < file.size; pos += size) {
+                const bytes = await new Promise((resolve,reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => resolve(reader.result.split(',')[1]);
+                  reader.onerror = reject;
+                  reader.readAsDataURL(file.slice(pos,pos + size));
+                });
+                await request('chunk',{transfer:draft.transfer,index:draft.chunks++,bytes});
+                status.textContent = 'Preparing file… ' + Math.min(100,Math.floor((pos+size)*100/file.size)) + '%';
+              }
+              const {items} = await request('create',draft);
+              created = items[0];
+              lockedAfterUpload = expirePending;
+            } finally {
+              sendUploading = false;
+              if (expirePending) {
+                if (created) lockTicketOnly();
+                else expire();
+              }
+            }
+          } else {
+            const {items} = await request('create',draft);
+            created = items[0];
+          }
+          detail(created,lockedAfterUpload);
+        }, true);
+      };
+      root.append(form);
+    }
+    function detail(item, lockedAfterUpload = false) {
+      if (lockedAfterUpload) {
+        const h = document.createElement('h1');
+        h.textContent = item.name;
+        const done = document.createElement('button');
+        done.type = 'button';
+        done.className = 'link';
+        done.textContent = 'Done';
+        done.onclick = () => { clear(); window.wardReceive({v:1,id:'',result:{locked:true}}); };
+        root.replaceChildren(done,h,status);
+        status.textContent = 'Vault locked after upload. Reopen Ward to copy or manage Sends.';
+      } else {
+        view(item.name,list);
+        status.textContent = '';
+      }
+      const content = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Content';
+      content.append(summary,item.content);
+      root.append(content,'Deletes ' + item.deletion + ' UTC · ' + item.accesses + ' views');
+      const actions = document.createElement('form');
+      root.append(actions);
+      if (lockedAfterUpload) {
+        actions.append(item.protected ? 'Share the password separately.' : 'Anyone with the link can open it.');
+      } else if (!item.disabled) {
+        const copy = button('Copy link',async () => {
+          const text = request('check').then(() => new Blob([item.link],{type:'text/plain'}));
+          await navigator.clipboard.write([new ClipboardItem({'text/plain':text})]);
+          copy.textContent = 'Copied';
+        },'primary');
+        actions.append(item.protected ? 'Share the password separately.' : 'Anyone with the link can open it.',copy);
+      } else actions.append('Disabled');
+      if (!lockedAfterUpload) actions.append(button('Delete Send',() => {
+        view('Stop sharing and delete this Send?',() => detail(item));
+        root.append(button('Delete Send',async () => { await request('delete',{id:item.id}); await list(); }));
+      }));
+    }
+    run(list);
   }
   async function dispatch({action,payload:p}) {
     if (action === 'lock') { clear(); return native('lock',{}); }

@@ -2,21 +2,24 @@ import SafariServices
 
 final class Handler: NSObject, NSExtensionRequestHandling {
     func beginRequest(with context: NSExtensionContext) {
-        DispatchQueue.global(qos:.userInitiated).async {
+        Task.detached(priority:.userInitiated) {
             let response = NSExtensionItem()
             let input = context.inputItems.first as? NSExtensionItem
             let message = input?.userInfo?[SFExtensionMessageKey] as? Object ?? [:]
-            do { response.userInfo = [SFExtensionMessageKey:try self.handle(message)] }
+            do { response.userInfo = [SFExtensionMessageKey:try await self.handle(message)] }
             catch { response.userInfo = [SFExtensionMessageKey:["error":"Open Ward to sign in or unlock, then try again."]] }
             context.completeRequest(returningItems:[response])
         }
     }
-    private func handle(_ request: Object) throws -> Object {
+    private func handle(_ request: Object) async throws -> Object {
         guard request["v"] as? Int == 1, let tab = request["tab"] as? Int, tab >= 0 else { throw Failure.invalid }
         let target = try request.required("target")
         let site = try Site(target)
         let store = try Storage.shared()
         if request.str("action") == "lock" { try store.revoke(); return [:] }
+        if request.str("action") == "send" {
+            return try await SendBridge.run(request,store:store,target:target,tab:tab)
+        }
         guard let state = try store.read() else { throw Failure.locked }
         switch request.str("action") {
         case "unlock":
