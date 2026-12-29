@@ -16,6 +16,11 @@ Fill data moves directly between the native host and extension, outside the view
 Send `window.wardReceive({v:1,id:"",result:{locked:true}})` on automatic lock.
 Send the same message with `locked:false` after the host unlocked the vault itself
 (the Apple app's native cold-start screen). The view then calls list.
+A page the app downloaded (apple/README.md, Updates) must call list when it
+loads, show a button or input on every locked or sign-in screen, and mark
+`ward:list` once an open list is drawn. The app takes a page that doesn't for
+broken. Raise `host-version` when a page needs something here that an
+installed app can't answer, so that older apps never get it.
 Destroy the web view when backgrounding an unlocked vault. Native owns authorization on every
 call, server state, lock timer, clipboard clearing and any fill target checks.
 

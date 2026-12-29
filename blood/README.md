@@ -66,7 +66,8 @@ for installation. The parity
 reference stays the pinned 0.25.6 package from f7c2521 (ward-parity.mjs).
 Running pack.sh clears dist, so build this candidate afterwards.
 
-Bundle the complete `dist/shared/` directory for Apple. See [host.md](host.md).
+Bundle the complete `dist/shared/` directory for Apple. Installed apps take
+a newer one from `scripts/ward-ui.mjs publish` (apple/README.md, Updates). See [host.md](host.md).
 The Apple target supplies the bridge before the first request. The native
 app can add or edit a login, note, card or identity. Filter by type before
 pressing New to create an item of that type. Safari's picker exposes only

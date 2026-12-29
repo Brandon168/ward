@@ -2,7 +2,8 @@
 
 The application, AuthenticationServices provider and Safari Web Extension build
 from the same native sources. The only UI bundle is the shared Blood build.
-There is no update client, web server, account provisioning step or runtime
+The app can replace its copy of that bundle with a newer signed one, see
+Updates. There is no web server, account provisioning step or runtime
 dependency on a desktop browser. Keep this branch out of the desktop release
 until all comparison and device checks pass.
 
@@ -44,10 +45,56 @@ and AutoFill also require the credential provider entitlement. No team,
 identity or profile is checked in. With an external signer, sign each nested
 extension with its own expanded entitlements before signing the app.
 
+## Updates
+
+An installed app (build 8 on) replaces its shared page (`dist/shared/`:
+list, item, edit, sign-in and two-step screens, their CSS and the Blood
+module) without a new install. These still need a new app: everything in
+Swift (the locked screen, AutoFill and its list, Send, vault, server and
+Keychain code), the Safari extension, permissions, icon and signing.
+
+`scripts/ward-ui.mjs` reads its server, folders and key path from
+`~/.config/ward-ui.json` or `WARD_UI_CONFIG`
+(`{"url","dir","history","key"}`), so none of them is in the repository.
+`url` must be HTTPS and serve `dir`.
+
+```sh
+node scripts/ward-ui.mjs keygen      # once, writes an Ed25519 key with mode 0600
+node scripts/ward-ui.mjs publish     # ward-blood.sh finish, sign, publish, read back
+node scripts/ward-ui.mjs rollback    # earlier content again, under a higher version
+node scripts/ward-ui.mjs verify      # check what the server hands out
+node scripts/ward-ui.mjs settings    # WARD_UI_VERSION, WARD_UI_URL, WARD_UI_KEY for xcodebuild
+```
+
+Build an app with those three settings and the same `dist/shared/`. Without
+them the app never looks for updates. The app pins the public key. Losing
+the private key means a new app before the next update.
+
+* `host-N.json` holds a manifest and its detached signature. The manifest
+  names a version, the host version N and the size and SHA-256 of each file.
+  Files are stored by hash. `blood/host-version` is N. Raise it with
+  every bridge change an older app can't serve (host.md). Apps with an older
+  N keep reading their own file and never see the new page.
+* App/Updates.swift checks one second after the vault opens, or on the
+  sign-in screen, over Wi-Fi only. No answer is silent. It verifies the
+  signature, host version, order, names, sizes and hashes, then moves the
+  complete bundle into place in one rename.
+* The app picks a page when it makes a web view, always locked: at launch,
+  when it leaves the screen after the vault was open, or on return behind
+  the native locked screen. It checks the signature and every
+  file again then. Navigation and messages are limited to that one file.
+* A page that fails to load, never asks for the list, hangs, or can't draw
+  its locked screen or the list is dropped for the built-in copy, and that
+  version is never tried again. Publish a fix or roll back under a higher
+  version. A mistake inside a later screen isn't noticed. Roll back.
+* Versions only go up. A newer app's built-in copy beats an older download.
+
+`apple/test.sh` covers refusal, order, damage and fallback in the store.
+
 ## Boundaries
 
-* App/App.swift and App/Session.swift implement blood/host.md v1 on the bundled top-level
-  index.html only. Structured replies use callAsyncJavaScript arguments.
+* App/App.swift and App/Session.swift implement blood/host.md v1 on the top-level index.html
+  of the built-in or verified downloaded bundle only. Structured replies use callAsyncJavaScript arguments.
   The app disables navigation, uses a nonpersistent store, hides inactive
   content, replaces the web view with a fresh locked one on background once the vault has opened, and
   expires unlocks after two minutes. UI/Gate.swift draws the locked screen
