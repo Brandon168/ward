@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
+    inputs:
+      staging_only:
+        description: Skip benchmarks and artifact uploads on non-main branches
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,6 +88,7 @@ jobs:
       - name: Build
         run: ./pack.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: &full_ci github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' || github.ref == 'refs/heads/main' || inputs.staging_only != true
         with:
           name: dist
           path: dist/*.zip
@@ -114,6 +120,7 @@ jobs:
           # Check the private desktop zip here, never upload it to public Actions.
           scripts/ward-blood-zip.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *full_ci
         with:
           name: blood-candidate
           if-no-files-found: error
@@ -127,6 +134,7 @@ jobs:
   # runner; fails on a clear regression, a dropped frame or layout shift, or a hard ceiling (scripts/perf-thresholds.json).
   # Its own job, so it runs beside the tests instead of after them.
   perf:
+    if: *full_ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
