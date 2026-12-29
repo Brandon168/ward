@@ -102,7 +102,7 @@ for name in ("AutoFill", "Safari", "App"):
         caps["SupportsGeneratePasswordCredentialsWithUI"] = False
         info["NSExtension"] = dict(NSExtensionPointIdentifier="com.apple.authentication-services-credential-provider-ui",
             NSExtensionPrincipalClass="$(PRODUCT_MODULE_NAME).Provider",
-            NSExtensionAttributes={"ASCredentialProviderExtensionCapabilities":caps})
+            NSExtensionAttributes={"ASCredentialProviderExtensionCapabilities":caps,"ASCredentialProviderExtensionShowsConfigurationUI":True})
     else:
         info["NSExtension"] = dict(NSExtensionPointIdentifier="com.apple.Safari.web-extension",
             NSExtensionPrincipalClass="$(PRODUCT_MODULE_NAME).Handler")
@@ -110,7 +110,7 @@ for name in ("AutoFill", "Safari", "App"):
     plist(name+".entitlements", entitlements)
     settings = dict(PRODUCT_BUNDLE_IDENTIFIER="$(WARD_ID)" + ("" if app else "."+name), PRODUCT_NAME=product,
                     INFOPLIST_FILE=".build/"+name+".plist", CODE_SIGN_ENTITLEMENTS=".build/"+name+".entitlements",
-                    PROVISIONING_PROFILE_SPECIFIER="$(WARD_"+name.upper()+"_PROFILE)", CURRENT_PROJECT_VERSION="5",
+                    PROVISIONING_PROFILE_SPECIFIER="$(WARD_"+name.upper()+"_PROFILE)", CURRENT_PROJECT_VERSION="6",
                     MARKETING_VERSION="0.1.0", APPLICATION_EXTENSION_API_ONLY="NO" if app else "YES",
                     SKIP_INSTALL="NO" if app else "YES", LD_RUNPATH_SEARCH_PATHS="$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks")
     own = [file(str(p.relative_to(root)), "sourcecode.swift") for p in sorted((root/name).glob("*.swift"))]

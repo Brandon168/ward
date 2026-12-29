@@ -19,7 +19,7 @@
     const usable = el => el && el.isConnected && !el.matches(':disabled') && !el.readOnly &&
       /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && /^(text|password|email|tel|number|url|textarea|select-one)$/.test(el.type) &&
       visible(el);
-    const token = el => (el.autocomplete || '').toLowerCase().split(/\s+/).at(-1);
+    const token = el => (el.autocomplete || '').toLowerCase().trim().split(/\s+/).filter(t => t !== 'webauthn').at(-1) || '';
     const fingerprint = el => JSON.stringify([el.name,el.id,el.type,el.autocomplete,el.form?.action]);
     const password = el => el.type === 'password' && !['one-time-code','new-password'].includes(token(el));
     const username = el => el.tagName === 'INPUT' && el.type !== 'password' &&

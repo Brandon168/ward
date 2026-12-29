@@ -1,8 +1,55 @@
 import AuthenticationServices
 import Foundation
+import os
+
+// Where the logins iOS may suggest go. Tests substitute it.
+protocol IdentityStore {
+    func replace(_ identities: [any ASCredentialIdentity]) async throws
+}
+struct SystemIdentityStore: IdentityStore {
+    func replace(_ identities: [any ASCredentialIdentity]) async throws {
+        try await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities)
+    }
+}
+
+// One publish at a time, in order, so an older vault never replaces a newer one.
+// iOS refuses all of them while Ward is off in Settings and forgets them when it
+// is turned off, so the app and the provider publish again whenever they can.
+final class Publisher: @unchecked Sendable {
+    static let shared = Publisher(SystemIdentityStore())
+    private static let log = Logger(subsystem:"Ward",category:"AutoFill")
+    private let store: IdentityStore
+    private let lock = NSLock()
+    private var last: Task<Bool,Never>?
+    init(_ store: IdentityStore) { self.store = store }
+
+    @discardableResult func publish(_ vault: Vault) -> Task<Bool,Never> {
+        lock.withLock {
+            let prior = last
+            let next = Task.detached(priority:.utility) { [store] in
+                _ = await prior?.value
+                return await Self.send(vault.identities(),to:store)
+            }
+            last = next
+            return next
+        }
+    }
+    // Counts and error codes only. Nothing from the vault is logged.
+    private static func send(_ all: [any ASCredentialIdentity], to store: IdentityStore) async -> Bool {
+        do {
+            try await store.replace(all)
+            log.notice("Published \(all.count,privacy:.public) identities")
+            return true
+        } catch {
+            let failure = error as NSError
+            log.error("Publishing \(all.count,privacy:.public) identities failed: \(failure.domain,privacy:.public) \(failure.code,privacy:.public)")
+            return false
+        }
+    }
+}
 
 extension Vault {
-    func publish() {
+    func identities() -> [any ASCredentialIdentity] {
         var identities: [any ASCredentialIdentity] = []
         for item in items where item.type == 1 && item.allowed {
             let user = item.summary.str("username")
@@ -25,6 +72,6 @@ extension Vault {
                                     credentialID:pk.id,userHandle:pk.handle,recordIdentifier:item.id))
             }
         }
-        ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities) { _,_ in }
+        return identities
     }
 }

@@ -34,7 +34,7 @@ final class Picker: UIView, UITableViewDataSource, UITableViewDelegate {
         let table = UITableView(frame:.zero,style:.plain)
         table.backgroundColor = .clear
         table.separatorStyle = .none
-        table.rowHeight = 56
+        table.rowHeight = 60
         table.dataSource = self
         table.delegate = self
         if choices.isEmpty {

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import CryptoKit
 
@@ -460,6 +461,75 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         _ = try await noteSession.call("save",["item":["id":noteId,"type":2,"revision":"r1","name":"Meeting note updated","notes":"Updated body"]])
         let noteUpdated = try await noteSession.call("detail",["id":noteId])
         try check(noteUpdated.str("name") == "Meeting note updated" && noteUpdated.str("notes") == "Updated body")
+        // AutoFill identity publish retries cleanly after a disabled-store failure, preserves
+        // call ordering, skips disallowed items, and survives a malformed passkey record.
+        let afDir = folder.appendingPathComponent("af-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:afDir,withIntermediateDirectories:false)
+        let afStorage = Storage(folder:afDir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in pair.1.bytes },enroll:{_,_ in})
+        var afState = pair.0
+        var afLogin = try vault.encode(["name":"Bank","username":"demo@example.org","password":"example-only-password","uris":["https://example.org"]])
+        afLogin["id"] = UUID().uuidString
+        var afReprompt = try vault.encode(["name":"Guarded","username":"g@example.org","password":"example-only-guarded","uris":["https://guarded.example.org"]])
+        afReprompt["id"] = UUID().uuidString
+        afReprompt["reprompt"] = 1
+        var afBadKey = try vault.encode(["name":"BadKey","username":"bk@example.org","password":"example-only-badkey","uris":["https://badkey.example.org"]])
+        afBadKey["id"] = UUID().uuidString
+        afBadKey["login"] = afBadKey.obj("login").merging(["fido2Credentials":[["credentialId":"not-a-guid","rpId":"badkey.example.org","userHandle":"AQID","userName":"bk@example.org"]]]) { _, new in new }
+        afState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[afLogin,afReprompt,afBadKey]] as Object).json()
+        try afStorage.commit(&afState,replacing:nil)
+        final class FakeIdentityStore: IdentityStore, @unchecked Sendable {
+            private let lock = NSLock()
+            var failFirst = true
+            var calls = [Int]()
+            var delayFirst = false
+            func replace(_ identities: [any ASCredentialIdentity]) async throws {
+                let n: Int = lock.withLock {
+                    let count = calls.count
+                    calls.append(identities.count)
+                    return count
+                }
+                if n == 0 && delayFirst { try await Task.sleep(for:.milliseconds(40)) }
+                if n == 0 && failFirst {
+                    throw NSError(domain:ASCredentialIdentityStoreErrorDomain,code:ASCredentialIdentityStoreError.storeDisabled.rawValue)
+                }
+            }
+            func snapshot() -> [Int] { lock.withLock { calls } }
+        }
+        let fakeStore = FakeIdentityStore()
+        let publisher = Publisher(fakeStore)
+        let afVault = try Vault(afState,pair.1)
+        let ids = afVault.identities()
+        try check(ids.count == 2) // Bank + BadKey login; Guarded (reprompt=1) excluded; malformed passkey skipped.
+        let firstPublish = await publisher.publish(afVault).value
+        try check(!firstPublish)
+        let secondPublish = await publisher.publish(afVault).value
+        try check(secondPublish && fakeStore.snapshot() == [2,2])
+        // Ordering: slower earlier publish completes before newer vault's publish replaces it.
+        let orderStore = FakeIdentityStore()
+        orderStore.failFirst = false
+        orderStore.delayFirst = true
+        let orderPublisher = Publisher(orderStore)
+        var newerState = afState
+        newerState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[afLogin]] as Object).json()
+        let newerVault = try Vault(newerState,pair.1)
+        let p1 = orderPublisher.publish(afVault)
+        let p2 = orderPublisher.publish(newerVault)
+        let r1 = await p1.value
+        let r2 = await p2.value
+        try check(r1 && r2 && orderStore.snapshot() == [2,1])
+        // Session.republish() republishes only while open, unexpired, and current.
+        var republished = 0
+        let repubSession = Session(storage:{afStorage},transport:noteServer.send,publish:{ _ in republished += 1 },prompt:{ _ in password },copy:{ _ in })
+        await repubSession.republish()
+        try check(republished == 0)
+        _ = try await repubSession.unlockBiometric()
+        try check(republished == 1)
+        await repubSession.republish()
+        try check(republished == 2)
+        await repubSession.lock()
+        await repubSession.republish()
+        try check(republished == 2)
+        print("AutoFill publisher retry, ordering, filtering, and republish checks passed")
         print("Unlock lifecycle, biometric cancel/retry, and note round-trip passed")
         print("Synthetic native flow passed")
     }

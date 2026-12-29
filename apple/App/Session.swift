@@ -137,6 +137,12 @@ actor Session {
         guard vault != nil, vaultEpoch == expected else { return }
         lock()
     }
+    // Only an open, unexpired and current vault. Never unlocks or extends one.
+    func republish() {
+        guard let vault, ContinuousClock.now < deadline, let store = try? storage(),
+              (try? store.isCurrent(vault.state.version)) == true else { return }
+        publish(vault)
+    }
     func lock() {
         generation += 1
         pending = nil

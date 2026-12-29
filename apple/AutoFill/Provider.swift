@@ -17,6 +17,7 @@ final class Provider: ASCredentialProviderViewController {
     private var work: Task<Void,Never>?
     private var expiry: Task<Void,Never>?
     private var finished = false
+    private var configuring = false
     private var shown = false
     private var appearing: CheckedContinuation<Void,Never>?
     private var content: UIView?
@@ -56,6 +57,8 @@ final class Provider: ASCredentialProviderViewController {
         work?.cancel()
         expiry?.cancel()
         appear()
+        // Skipping setup leaves Ward on. Opening the app publishes later.
+        if configuring { return extensionContext.completeExtensionConfigurationRequest() }
         extensionContext.cancelRequest(withError:NSError(domain:ASExtensionErrorDomain,code:code.rawValue))
     }
     private func requireUI() { cancel(.userInteractionRequired) }
@@ -86,9 +89,7 @@ final class Provider: ASCredentialProviderViewController {
                 }
                 guard !self.finished else { return }
                 guard let key else { return self.password(state,only:id,body) }
-                let vault = try await Task.detached { try Vault(state,key,only:id) }.value
-                try self.validate(vault)
-                try body(vault)
+                try await self.opened(state,key,only:id,body)
             } catch {
                 await self.appeared()
                 self.cancel(.failed)
@@ -109,12 +110,28 @@ final class Provider: ASCredentialProviderViewController {
                         gate.fail("Couldn't unlock. Check your master password.")
                         return gate.focus()
                     }
-                    let vault = try await Task.detached { try Vault(state,key,only:id) }.value
-                    try self.validate(vault)
-                    try body(vault)
+                    try await self.opened(state,key,only:id,body)
                 } catch { self.cancel(.failed) }
             }
         })
+    }
+    private func opened(_ state: Snapshot, _ key: VaultKey, only id: String?, _ body: (Vault) throws -> Void) async throws {
+        let vault = try await Task.detached { try Vault(state,key,only:id) }.value
+        try validate(vault)
+        // The whole vault is open, so refill whatever iOS forgot while Ward was off.
+        if id == nil, !configuring { Publisher.shared.publish(vault) }
+        try body(vault)
+    }
+    // iOS calls this once, right after Ward is turned on in Settings.
+    override func prepareInterfaceForExtensionConfiguration() {
+        configuring = true
+        guard Storage.hasSnapshot else { return cancel() }
+        open { [self] vault in
+            work = Task {
+                _ = await Publisher.shared.publish(vault).value
+                cancel()
+            }
+        }
     }
     private func validate(_ vault: Vault) throws {
         guard !finished, try Storage.shared().isCurrent(vault.state.version) else { throw Failure.changed }
@@ -149,7 +166,7 @@ final class Provider: ASCredentialProviderViewController {
             var choices: [Choice] = []
             for item in vault.items where item.allowed {
                 if let p = params {
-                    for pk in try item.passkeys() where pk.rp == p.relyingPartyIdentifier &&
+                    for pk in (try? item.passkeys()) ?? [] where pk.rp == p.relyingPartyIdentifier &&
                         (p.allowedCredentials.isEmpty || p.allowedCredentials.contains(pk.id)) {
                         choices.append(Choice(name:pk.user,detail:"Passkey") { [self] in
                             try assertKey(pk,vault:vault,rp:p.relyingPartyIdentifier,hash:p.clientDataHash)
@@ -197,7 +214,7 @@ final class Provider: ASCredentialProviderViewController {
                 _ = try await next.save(input,server:Server(next.state.server),passkey:fields)
                 try validate(vault)
                 try Storage.shared().commit(&next.state,replacing:vault.state.version)
-                next.publish()
+                _ = await Publisher.shared.publish(next).value
                 finished = true
                 completion()
             } catch { cancel(.failed) }

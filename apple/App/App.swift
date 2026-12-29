@@ -80,7 +80,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             present(alert,animated:true)
         }
     }
-    private lazy var session = Session(storage:Storage.shared,publish:{ vault in Self.publishing.async { vault.publish() } },prompt:{ [weak self] name in
+    private lazy var session = Session(storage:Storage.shared,publish:{ Publisher.shared.publish($0) },prompt:{ [weak self] name in
         guard let self else { throw Failure.locked }
         return try await self.confirm(name)
     }) { text in
@@ -133,7 +133,6 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .server(let code, _): return "http \(code)"
         }
     }
-    private static let publishing = DispatchQueue(label:"Ward.identities",qos:.utility)
     private(set) var vaultOpened = false
     private var policy = UnlockPolicy(mayAutoPrompt:true)
     private var isActive = false
@@ -303,6 +302,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     func didBecomeActive() {
         isActive = true
         inBackground = false
+        // Ward may have been turned on in Settings beside the open vault.
+        if !closed, vaultOpened { Task { [session] in await session.republish() } }
         guard !closed, !vaultOpened, Storage.hasSnapshot else { return }
         if eligibility == nil {
             refreshEligibility()

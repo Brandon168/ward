@@ -26,6 +26,8 @@ try {
   assert.deepEqual(await test(field,'username',login),[true,'fixture']);
   assert.deepEqual(await test(field,'password',login),[true,'example-only']);
   assert.deepEqual(await test(form,'form',login),[true,'fixture','example-only']);
+  assert.deepEqual(await test('<form><input name=u1 autocomplete="username webauthn"><input type=password name=p1 autocomplete="off webauthn"></form>','form',login),[true,'fixture','example-only']);
+  assert.deepEqual(await test('<form><input name=u1 autocomplete="username webauthn"><input type=password name=p1 autocomplete="off webauthn"></form>','username',login,'','input[name=u1]'),[true,'fixture','']);
   assert.deepEqual(await test('<input type=email>','form',login),[true,'fixture']);
   assert.deepEqual(await test('<input type=password>','form',login),[true,'example-only']);
   assert.deepEqual(await test(form,'password',login,'document.querySelectorAll("input")[1].focus()'),[false,'','']);
