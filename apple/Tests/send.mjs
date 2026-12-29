@@ -1,4 +1,5 @@
 // Replay the native fixture against a fresh loopback Vaultwarden only.
+import {checkEdits} from './send-edit.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {hkdfSync,pbkdf2Sync} from 'node:crypto';
@@ -74,3 +75,4 @@ for (const file of [false,true]) {
   assert.equal((await (await call(sends,undefined,owner,'GET')).json()).data.length,0);
   console.log(file ? 'Native 11 MiB + 3 byte file round trip passed' : 'Native password-protected text and access limit passed');
 }
+await checkEdits({fixture,call,owner,grant});

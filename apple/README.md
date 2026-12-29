@@ -125,6 +125,14 @@ each page. No private API, automatic submission or silent password update.
 Open Send from the unlocked vault, or choose Share with Send on a Secure Note.
 Review the name and text before tapping Create. The recipient sees both.
 This makes a separate copy. Edits to the original note do not update it.
+
+On iOS, open an existing Send and choose Edit Send. Save updates the same link.
+A file stays attached and cannot be replaced. Private notes stay with the owner.
+Set an expiration to stop access before deletion, or disable the Send temporarily.
+An existing password stays in place unless you confirm Remove password.
+Hide my email hides the sender address. Vaultwarden 1.37.5 rejects verification
+by recipient email. Ward leaves restricted Sends read-only in the editor.
+
 In Safari, unlock on an HTTPS page and choose Send beside the lock button.
 Use New Send or pick an eligible Secure Note to copy. The popup keeps the
 same tab, URL, storage revision and 60-second selection deadline as Fill.
@@ -144,5 +152,6 @@ For the local interoperability check, run apple/test.sh on a Mac first.
 Run `node apple/Tests/send.mjs PORT` only against a fresh throwaway
 Vaultwarden 1.37.5 on 127.0.0.1 with registration enabled and no SMTP.
 It creates a synthetic account, replays the Swift requests, decrypts the
-recipient payloads from the native link fragments with bw.js and deletes the test Sends. Discard the server
+recipient payloads from the native link fragments with bw.js, checks edits and
+recipient email rejection, and deletes the test Sends. Discard the server
 and its database afterwards.
