@@ -108,6 +108,10 @@ cancellation, background, biometric changes, duplicate prompts, wrong RP,
 swapped fields, app-group isolation, light/dark and narrow/wide layouts.
 Block release on any slower path, safety loss or feature regression.
 
+On 2026-12-29 the owner waived the reference speed comparison for the private
+iPhone build (build 5). Small timing differences do not hold it. The device
+checks above still need a real phone.
+
 This branch supports one account, explicit sync and online writes. Saved
 addresses match as on the desktop: base domain with the server's equivalent
 domains, host, starts with, exact, regular expression and never. The native

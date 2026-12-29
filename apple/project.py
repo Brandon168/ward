@@ -110,7 +110,7 @@ for name in ("AutoFill", "Safari", "App"):
     plist(name+".entitlements", entitlements)
     settings = dict(PRODUCT_BUNDLE_IDENTIFIER="$(WARD_ID)" + ("" if app else "."+name), PRODUCT_NAME=product,
                     INFOPLIST_FILE=".build/"+name+".plist", CODE_SIGN_ENTITLEMENTS=".build/"+name+".entitlements",
-                    PROVISIONING_PROFILE_SPECIFIER="$(WARD_"+name.upper()+"_PROFILE)", CURRENT_PROJECT_VERSION="1",
+                    PROVISIONING_PROFILE_SPECIFIER="$(WARD_"+name.upper()+"_PROFILE)", CURRENT_PROJECT_VERSION="5",
                     MARKETING_VERSION="0.1.0", APPLICATION_EXTENSION_API_ONLY="NO" if app else "YES",
                     SKIP_INSTALL="NO" if app else "YES", LD_RUNPATH_SEARCH_PATHS="$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks")
     own = [file(str(p.relative_to(root)), "sourcecode.swift") for p in sorted((root/name).glob("*.swift"))]
