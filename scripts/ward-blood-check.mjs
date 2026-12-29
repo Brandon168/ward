@@ -236,17 +236,19 @@ async function desktop(path) {
     const p = await b.newPage(url, {before:async p => {listen(p); await size(p,680,580); await scheme(p,'light');}});
     await p.waitFor("!!document.querySelector('#search')",4000).catch(async e => {console.log(await p.eval("document.body.innerText.slice(0,160)"));throw e;});
     assert.equal(await p.eval('document.activeElement.id'),'search');
+    const timing = !process.argv.includes('--functional');
     const results = await p.eval(`(() => {
+      const timing = ${timing};
       const q=document.querySelector('#search'), out = {};
-      for (let n=0;n<9;n++) for (const s of ['b','bank','user0042','zzz','']) {
-        const start=performance.now(); q.value=s;q.dispatchEvent(new Event('input'));
+      for (let n=0;n<(timing ? 9 : 1);n++) for (const s of ['b','bank','user0042','zzz','']) {
+        const start=timing && performance.now(); q.value=s;q.dispatchEvent(new Event('input'));
         document.querySelector('.list').offsetHeight;
-        (out[s]??=[]).push(performance.now()-start);
+        if (timing) (out[s]??=[]).push(performance.now()-start);
         if ((s==='zzz') !== !document.querySelector('.item')) throw Error('search mismatch');
       }
-      return {listed:performance.getEntriesByName('ward:list')[0].startTime,ms:Object.fromEntries(Object.entries(out).map(([k,v])=>[k,v.sort((a,b)=>a-b)[4]]))};
+      if (timing) return {listed:performance.getEntriesByName('ward:list')[0].startTime,ms:Object.fromEntries(Object.entries(out).map(([k,v])=>[k,v.sort((a,b)=>a-b)[4]]))};
     })()`);
-    console.log(path, 'synthetic 2000', JSON.stringify(results));
+    if (timing) console.log(path, 'synthetic 2000', JSON.stringify(results));
     await p.eval("document.querySelector('#search').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'})),0");
     assert.equal(await p.eval("document.querySelector('.sel b').textContent"),'Mail 1');
     await p.waitFor("document.querySelector('.dhead h1')?.textContent==='Mail 1'",3000);

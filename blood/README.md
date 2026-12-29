@@ -20,13 +20,49 @@ export VEIN_HOME=/path/to/vein
 export BLOOD_BIN=/path/to/blood-0.0.26/blood
 export BLOOD_WASM_LD=/usr/bin/wasm-ld
 export BLOOD_CACHE_MAX_GB=60
-scripts/ward-blood.sh test --list
-scripts/ward-blood.sh test
-(cd blood && "$BLOOD_BIN" test && "$BLOOD_BIN" check && "$BLOOD_BIN" lint)
-scripts/ward-blood.sh
-node scripts/ward-blood-search-check.mjs
-node scripts/ward-blood-check.mjs --compare
+export CHROMIUM=/path/to/chromium
 ```
+
+## Worker workflow
+
+Read [Blood AGENTS](https://github.com/anomalyco/blood/blob/dev/AGENTS.md)
+and the [0.0.26 skill](https://github.com/anomalyco/blood/blob/v0.0.26/skills/blood/SKILL.md).
+Apply Vein's [agent](https://github.com/jersco/vein/blob/v0.5.23/docs/agents.md)
+and [testing](https://github.com/jersco/vein/blob/v0.5.23/docs/testing.md)
+principles to the hosts. Ward uses headless list and split helpers. There
+is no Vein app loop for `vein do` or `vein test`. Test pure rules in Blood.
+In the actual DOM or native host, use synthetic data, locate controls by
+role and label, act, then assert visible state, focus and accessibility.
+Check narrow and wide layouts with long values, keyboard and touch as
+applicable. Wait for state changes and use screenshots for visual issues.
+
+* **Edit.** Run `scripts/ward-blood.sh changed "$BASE"` with the task's
+  starting commit. This passes changed Blood paths (committed, staged,
+  unstaged and untracked) to `blood test ... --all-reaching`. Deletions,
+  renames, package/workspace or builder changes widen to the full suite.
+  Alternatively use `scripts/ward-blood.sh test -k 'fold and navigate' core_tests.blood`
+  (paths relative to blood/). Add `--list` only to resolve unclear coverage.
+  Exercise uncovered entry points directly, using a dev build where useful.
+  Keep the same store and normal cache. Report executed and cached separately.
+* **Host only.** Skip unrelated compiler work. Run `node test.mjs` for
+  root logic. For candidate JS/CSS changes with unchanged WASM inputs,
+  run `node scripts/ward-blood-pack.mjs` with the verified dist/ward.wasm,
+  then `node scripts/ward-blood-search-check.mjs` for search or
+  `node scripts/ward-blood-check.mjs --functional` for popup and shared UI.
+  Use the affected browser flows in AGENTS.md and native checks below.
+* **Finish a candidate once.** Run `scripts/ward-blood.sh finish` with
+  Chromium available and sha256sum installed. This runs the native suite
+  once, check, lint, release build, packaging with candidate guard and
+  syntax checks, search parity and functional Chromium checks without
+  timing. Keep the printed SHA-256 lines and verify with `sha256sum -c`
+  from the root before reusing the same shared bundle across platforms.
+  Reuse only for matching source, toolchain and packaging inputs.
+  The no-argument builder still builds and packs only. Root CI runs
+  `./pack.sh` for the legacy zip and cannot certify this candidate.
+* **Separate slow checks.** Retain the security, integration, native and
+  release gates below and in AGENTS.md. Run
+  `node scripts/ward-blood-check.mjs --compare` separately for a requested
+  timing comparison. Keep performance runs out of routine verification.
 
 Load `dist/chromium/` unpacked in an isolated Chromium profile. It has
 the original manifest, extension ID, popup.html and permissions. Do not
