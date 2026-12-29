@@ -7,7 +7,10 @@ findings privately). Start with README.md, ROADMAP.md, docs/security-review.md a
 
 ## Repo
 
-- Plain JavaScript, Manifest V3, no build step and no dependencies. Keep it that way unless asked.
+- Keep the root MV3 extension dependency-free. The Blood/WASM candidate has its own build.
+  Read [the worker workflow](blood/README.md) and its pinned upstream guidance first.
+  Use `scripts/ward-blood.sh changed BASE` or a focused test during edits, host checks for host-only changes
+  and `scripts/ward-blood.sh finish` once for a candidate. Keep slow platform and release checks separate.
 - Remotes: `origin` is Brandon168/ward; `upstream` is BW Lite with push disabled. `gh repo set-default`
   is Brandon168/ward (otherwise gh resolves the `upstream` remote).
 - Version lives in `manifest.json`; bump it with user-visible changes and mention it in the commit subject, e.g. `(0.4.1)`.
@@ -33,7 +36,8 @@ node scripts/e2e-windows.mjs  # windows opened for a page show their buttons; To
 ```
 
 CI (.github/workflows/ci.yml) runs the guard, the tests and `./pack.sh` in one job, and the speed gate
-(`scripts/perf-gate.mjs`) in a second job beside it, on every push except pushes that only change Markdown or docs/.
+(`scripts/perf-gate.mjs`) in a second job beside it, on PRs and main pushes except docs-only changes.
+Its zip is the root extension. CI gives no Blood verdict. Run pack.sh before candidate assembly since it clears dist/.
 
 ## Speed
 
