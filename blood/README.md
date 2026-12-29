@@ -1,12 +1,28 @@
 # Ward Blood candidate
 
-Use a bootstrapped Vein 0.4.17 checkout at
-`be1d4ff55de9d6aabcc739f6ae0323cf46b4f228` with its Blood 0.0.23
-and WebAssembly linker. The build runs offline.
+Use [Vein v0.5.23](https://github.com/jersco/vein/tree/4fe58ca06a3fd4f8c7185381d05be2a0eccc8bc3)
+at `4fe58ca06a3fd4f8c7185381d05be2a0eccc8bc3` and the separate
+[Blood v0.0.26 release](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
+Vein's CLI selects 0.0.24. Ward reads the two headless components directly
+from Git and checks the compiler version before running it. No Vein bootstrap
+is needed. Verify the Blood archive against the release's SHA256SUMS.txt
+(Linux x86-64 SHA-256 `48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6`)
+and extract it with its adjacent `std-store`. Install Clang and LLD
+(including wasm-ld), Git and Node before going offline.
+
+From the Ward root, use absolute paths. The compiler and linker default to
+`.toolchain/blood-0.0.26/blood` and `.toolchain/web/bin/wasm-ld` under
+`VEIN_HOME`. Neither is looked up on PATH. Keep Blood's default per-checkout
+store warm across these commands.
 
 ```sh
 export VEIN_HOME=/path/to/vein
+export BLOOD_BIN=/path/to/blood-0.0.26/blood
+export BLOOD_WASM_LD=/usr/bin/wasm-ld
+export BLOOD_CACHE_MAX_GB=60
+scripts/ward-blood.sh test --list
 scripts/ward-blood.sh test
+(cd blood && "$BLOOD_BIN" test && "$BLOOD_BIN" check && "$BLOOD_BIN" lint)
 scripts/ward-blood.sh
 node scripts/ward-blood-search-check.mjs
 node scripts/ward-blood-check.mjs --compare
