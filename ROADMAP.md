@@ -1,5 +1,8 @@
 # Roadmap
 
+## Private desktop candidate (0.27.0)
+- Package the Blood extension for Chromium with the existing extension ID, permissions and storage format.
+
 ## Done (2026-11-06)
 - Seeded from BW Lite 1d77b9e; own extension ID, name, icon
 - CI: guard rails (`scripts/guard.mjs`: permissions, network call sites, URL literals, dynamic code, vendor

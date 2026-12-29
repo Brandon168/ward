@@ -60,8 +60,9 @@ applicable. Wait for state changes and use screenshots for visual issues.
 Load `dist/chromium/` unpacked in an isolated Chromium profile. It has
 the original manifest, extension ID, popup.html and permissions. Do not
 install it beside an existing Ward profile. The builder copies the guard
-inventory and runs the unmodified guard on the output. The repository's
-root extension and pack.sh build Ward 0.26.0 with Send. The parity
+inventory and runs the unmodified guard on the output. Both desktop builds
+use version 0.27.0 on this branch. Only the private Blood ZIP is intended
+for installation. The parity
 reference stays the pinned 0.25.6 package from f7c2521 (ward-parity.mjs).
 Running pack.sh clears dist, so build this candidate afterwards.
 
