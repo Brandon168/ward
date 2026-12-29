@@ -147,7 +147,7 @@ worker stays alive while the cold test stops just Ward's worker.
 usernames, `#search`, and the enabled, hit-testable Fill action for the current site's first login. It requires
 real result changes and an explicit empty state only for the deliberate misses. The browser driver also checks
 real input, Settings, lock, unlock, the closed menu and actual fill. Native DOM projection works for the current
-Vein UI. If controls change, update these probes against the visible controls and preserve the same content and
+Ward UI. If controls change, update these probes against the visible controls and preserve the same content and
 input assertions. A canvas renderer needs a binding from rendered text and row geometry to the presented frame,
 with hit testing and verified interaction. A mark, hidden accessibility mirror, empty container or compiled
 module alone cannot establish a usable screen.

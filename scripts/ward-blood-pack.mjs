@@ -3,6 +3,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const read = path => readFileSync(path, 'utf8');
@@ -28,8 +29,8 @@ const pack = read('scripts/guard-lock.json');
 for (const name of ['chromium', 'shared']) {
   rmSync('dist/' + name, {recursive: true, force: true});
   mkdirSync('dist/' + name);
-  put(name + '/LICENSE', read('LICENSE') + '\n' + ['LICENSE','pkg/BLOOD-LICENSE','pkg/THIRD-PARTY-NOTICES.md']
-    .map(f => read(process.env.VEIN_HOME + '/' + f)).join('\n'));
+  put(name + '/LICENSE', read('LICENSE') + '\n' + ['LICENSE','THIRD-PARTY-NOTICES.md','UNICODE-LICENSE.txt']
+    .map(f => read(join(dirname(process.env.BLOOD_BIN), f))).join('\n'));
 }
 for (const f of JSON.parse(pack).files) {
   if (f !== 'LICENSE') cpSync(f, 'dist/chromium/' + f);

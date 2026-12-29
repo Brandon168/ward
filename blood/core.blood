@@ -2,8 +2,7 @@ namespace ward
 
 @export("panes")
 pub fn panes(width: f32, selected: bool) -> u32 {
-    let layout = vein.split_columns(width, vein.SplitSpec { min: [300.0, 300.0, 300.0] }, [0.0, 0.0], if selected { 1 } else { 0 })
-    if layout.count == 2 { 3 } else if layout.first == 0 { 1 } else { 2 }
+    if width >= 600.0 { 3 } else if selected { 2 } else { 1 }
 }
 
 // One text. Every byte counts, NUL included.
@@ -128,15 +127,11 @@ pub fn screen(width: f32, selected: bool, editing: bool) -> u32 {
     panes(width, selected)
 }
 
-// Keep the search field focused while navigating Vein's headless list.
+// Keep the search field focused while navigating the results.
 @export("step")
 pub fn step(at: i32, count: i32, delta: i32) -> i32 {
     if count < 1 { return -1 }
-    let list = vein.bare.List {}
-    let next = std.num.max<i32>(0, std.num.min<i32>(count - 1, at + delta))
-    list.follow(.To(next.to_u64()), [])
-    if list.at is .Some(i) { return i.to_i32() }
-    -1
+    std.num.max<i32>(0, std.num.min<i32>(count - 1, at + delta))
 }
 
 // Ward URI modes. URL, regex and public suffix handling stay with the

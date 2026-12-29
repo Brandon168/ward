@@ -1,22 +1,16 @@
 # Ward Blood candidate
 
-Use [Vein v0.5.23](https://github.com/jersco/vein/tree/4fe58ca06a3fd4f8c7185381d05be2a0eccc8bc3)
-at `4fe58ca06a3fd4f8c7185381d05be2a0eccc8bc3` and the separate
-[Blood v0.0.26 release](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
-Vein's CLI selects 0.0.24. Ward reads the two headless components directly
-from Git and checks the compiler version before running it. No Vein bootstrap
-is needed. Verify the Blood archive against the release's SHA256SUMS.txt
+Use the [Blood v0.0.26 release](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
+Verify the Blood archive against the release’s SHA256SUMS.txt
 (Linux x86-64 SHA-256 `48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6`)
 and extract it with its adjacent `std-store`. Install Clang and LLD
 (including wasm-ld), Git and Node before going offline.
 
-From the Ward root, use absolute paths. The compiler and linker default to
-`.toolchain/blood-0.0.26/blood` and `.toolchain/web/bin/wasm-ld` under
-`VEIN_HOME`. Neither is looked up on PATH. Keep Blood's default per-checkout
-store warm across these commands.
+Set absolute paths. Keep the compiler beside its std-store, LICENSE,
+THIRD-PARTY-NOTICES.md and UNICODE-LICENSE.txt for packaging. Keep the
+default per-checkout store warm across commands.
 
 ```sh
-export VEIN_HOME=/path/to/vein
 export BLOOD_BIN=/path/to/blood-0.0.26/blood
 export BLOOD_WASM_LD=/usr/bin/wasm-ld
 export BLOOD_CACHE_MAX_GB=60
@@ -27,10 +21,7 @@ export CHROMIUM=/path/to/chromium
 
 Read [Blood AGENTS](https://github.com/anomalyco/blood/blob/dev/AGENTS.md)
 and the [0.0.26 skill](https://github.com/anomalyco/blood/blob/v0.0.26/skills/blood/SKILL.md).
-Apply Vein's [agent](https://github.com/jersco/vein/blob/v0.5.23/docs/agents.md)
-and [testing](https://github.com/jersco/vein/blob/v0.5.23/docs/testing.md)
-principles to the hosts. Ward uses headless list and split helpers. There
-is no Vein app loop for `vein do` or `vein test`. Test pure rules in Blood.
+Test pure rules in Blood.
 In the actual DOM or native host, use synthetic data, locate controls by
 role and label, act, then assert visible state, focus and accessibility.
 Check narrow and wide layouts with long values, keyboard and touch as
@@ -57,8 +48,10 @@ applicable. Wait for state changes and use screenshots for visual issues.
   timing. Keep the printed SHA-256 lines and verify with `sha256sum -c`
   from the root before reusing the same shared bundle across platforms.
   Reuse only for matching source, toolchain and packaging inputs.
-  The no-argument builder still builds and packs only. Root CI runs
-  `./pack.sh` for the legacy zip and cannot certify this candidate.
+  The no-argument builder still builds and packs only. CI runs
+  `./pack.sh` for the root zip first, then uploads the verified candidate
+  separately as `blood-candidate`. Extract it into `dist/` and run
+  `sha256sum -c dist/SHA256SUMS` from the root before reuse.
 * **Separate slow checks.** Retain the security, integration, native and
   release gates below and in AGENTS.md. Run
   `node scripts/ward-blood-check.mjs --compare` separately for a requested
@@ -80,9 +73,8 @@ the host-authorized rows, detail and fill actions.
 
 ## Implementation
 
-* `core.blood` uses Vein's headless list and split layout. The build takes
-  their pure components from the pinned SDK, without bringing in the GPU
-  host, persistence, snapshots, network or service worker. The WASM module
+* `core.blood` clamps list navigation and shows both panes at widths of
+  600 pixels and above. The WASM module
   must have no imports. Both bundles embed the same bytes from
   `dist/ward.wasm` so WebKit can open a local file without cross-file fetch.
 * `view.js` projects the list, selection, heading and controls onto Ward's
