@@ -109,7 +109,10 @@ jobs:
           "${CHROMIUM:?Missing Chromium on runner}" --version
           scripts/ward-blood.sh finish | tee "$RUNNER_TEMP/finish.log"
           grep -E '^[0-9a-f]{64}  dist/' "$RUNNER_TEMP/finish.log" >dist/SHA256SUMS
+          find dist/chromium -type f -print0 | sort -z | xargs -0 sha256sum >>dist/SHA256SUMS
           sha256sum -c dist/SHA256SUMS
+          # Check the private desktop zip here, never upload it to public Actions.
+          scripts/ward-blood-zip.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blood-candidate
