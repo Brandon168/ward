@@ -1,4 +1,4 @@
-// The same Vein list projection for both hosts. Keep DOM focus in the native
+// The same list projection for both hosts. Keep DOM focus in the native
 // search field and render only the leading batch of accessible Ward rows.
 //
 // A keystroke's search crosses into WASM in batches of about this many UTF-16

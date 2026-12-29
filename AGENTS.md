@@ -37,7 +37,7 @@ node scripts/e2e-windows.mjs  # windows opened for a page show their buttons; To
 
 CI (.github/workflows/ci.yml) runs the guard, the tests and `./pack.sh` in one job, and the speed gate
 (`scripts/perf-gate.mjs`) in a second job beside it, on PRs and main pushes except docs-only changes.
-Its zip is the root extension. CI gives no Blood verdict. Run pack.sh before candidate assembly since it clears dist/.
+Its zip is the root extension. The test job runs `scripts/ward-blood.sh finish` after pack.sh clears dist/ and uploads the Blood candidate separately.
 
 ## Speed
 

@@ -39,33 +39,13 @@ case $mode in
   *) echo 'Expected [test [selectors...] | changed BASE | finish | build]' >&2; exit 2 ;;
 esac
 
-v=${VEIN_HOME:?Set VEIN_HOME to an absolute Vein v0.5.23 checkout path}
-rev=4fe58ca06a3fd4f8c7185381d05be2a0eccc8bc3
-[[ $v == /* && $(git -C "$v" rev-parse HEAD) == "$rev" ]] || { echo 'Expected Vein v0.5.23' >&2; exit 1; }
-# Vein's own CLI still selects Blood 0.0.24. Never resolve the compiler on PATH.
-blood=${BLOOD_BIN:-$v/.toolchain/blood-0.0.26/blood}
+blood=${BLOOD_BIN:?Set BLOOD_BIN to the absolute Blood 0.0.26 binary path}
 export BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-60}
 [[ $blood == /* && -x $blood ]] || { echo "Missing Blood: $blood" >&2; exit 1; }
 version=$("$blood" --version)
 [[ $version == 'blood 0.0.26 ('*')' ]] || { echo "Expected Blood 0.0.26, got $version at $blood" >&2; exit 1; }
-echo "$version ($blood), Vein $rev ($v)"
+echo "$version ($blood)"
 
-mkdir -p .sdk/bare
-write_sdk() {
-  local content
-  content=$(cat)
-  if ! cmp -s "$1" - <<<"$content"; then
-    printf '%s\n' "$content" >"$1"
-  fi
-}
-# Extract only the layout math and list state. Ranges refer to the immutable
-# Git blobs above, including their derive attributes, never a working copy.
-echo 'Package { name: "vein" }' | write_sdk .sdk/package.blood
-echo 'Package { name: "vein.bare" }' | write_sdk .sdk/bare/package.blood
-git -C "$v" show "$rev:pkg/vein/shell/split.blood" |
-  sed -n '3p;65,120p' | write_sdk .sdk/split.blood  # SplitSpec through split_columns
-git -C "$v" show "$rev:pkg/vein/bare/list.blood" |
-  sed -n '3,20p;35,76p' | write_sdk .sdk/bare/list.blood  # ListTap, List and follow helpers
 if [[ $mode == test ]]; then
   "$blood" test "$@" --all-reaching
   exit 0
@@ -76,7 +56,7 @@ if [[ $mode == finish ]]; then
   "$blood" lint
 fi
 mkdir -p ../dist
-export BLOOD_WASM_LD=${BLOOD_WASM_LD:-$v/.toolchain/web/bin/wasm-ld}
+export BLOOD_WASM_LD=${BLOOD_WASM_LD:?Set BLOOD_WASM_LD to the absolute wasm-ld path}
 [[ $BLOOD_WASM_LD == /* && -x $BLOOD_WASM_LD ]] || { echo "Missing wasm-ld: $BLOOD_WASM_LD" >&2; exit 1; }
 "$blood" build ward --emit cdylib --target wasm32-unknown-unknown --release --opt s --lto full -o ../dist/ward.wasm
 node ../scripts/ward-blood-pack.mjs

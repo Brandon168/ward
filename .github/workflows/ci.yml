@@ -86,6 +86,39 @@ jobs:
         with:
           name: dist
           path: dist/*.zip
+      # pack.sh clears dist. Keep the candidate separate from the release zip.
+      - name: Verify Blood candidate
+        shell: bash
+        env:
+          BLOOD_CACHE_MAX_GB: '60'
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/blood-0.0.26"
+          mkdir "$sdk"
+          curl --fail --show-error --location --retry 3 -o "$sdk/blood.tgz" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+          echo "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  $sdk/blood.tgz" | sha256sum -c -
+          tar -xzf "$sdk/blood.tgz" -C "$sdk"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld
+          export BLOOD_BIN="$sdk/blood" BLOOD_WASM_LD=/usr/bin/wasm-ld
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          for c in /usr/local/share/chromium/chrome-linux/chrome "$(command -v chromium)" "$(command -v chromium-browser)"; do
+            if [ -x "$c" ]; then export CHROMIUM="$c"; break; fi
+          done
+          "${CHROMIUM:?Missing Chromium on runner}" --version
+          scripts/ward-blood.sh finish | tee "$RUNNER_TEMP/finish.log"
+          grep -E '^[0-9a-f]{64}  dist/' "$RUNNER_TEMP/finish.log" >dist/SHA256SUMS
+          sha256sum -c dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blood-candidate
+          if-no-files-found: error
+          path: |
+            dist/SHA256SUMS
+            dist/ward.wasm
+            dist/shared/
+            dist/chromium/
 
   # The speed gate (docs/performance.md): scripts/perf.mjs on this commit and the previous one, alternating rounds on this
   # runner; fails on a clear regression, a dropped frame or layout shift, or a hard ceiling (scripts/perf-thresholds.json).
