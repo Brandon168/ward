@@ -49,7 +49,10 @@ function form(fn, ...fields) {
 }
 function report(error) {
   const line = app.querySelector('.err');
-  if (line) line.textContent = error.message;
+  if (!line) return;
+  line.textContent = error.message;
+  // Safari's half-height sheet can cut the page off above it.
+  line.scrollIntoView({block:'nearest'});
 }
 async function run(control, fn) {
   if (control.disabled) return;
@@ -326,7 +329,9 @@ function facts(i) {
   }
   for (const url of i.uris || []) value('Website', url);
   if (!context.fillOnly) {
-    for (const [key,v] of Object.entries(i.card || i.identity || {})) value(caption(key), v, null, true);
+    // Swift dictionaries arrive in random order. The editor's order is fixed.
+    const data = i.card || i.identity || {};
+    for (const key of i.card ? CARD_FIELDS : IDENTITY_FIELDS) value(caption(key), data[key], null, true);
     value('Notes', i.notes, 'notes', true);
   }
   const fill = mode => request('fill', {id:i.id, mode});
@@ -334,7 +339,7 @@ function facts(i) {
     (actions & 2) && button('Edit', () => edit(i))), (actions & 1) &&
     h('div', {className:'inline wrap'}, button('Fill', () => fill('form'), 'primary'),
       (actions & 4) && button('Fill username', () => fill('username')), (actions & 8) && button('Fill password', () => fill('password'))),
-    !context.fillOnly && i.type === 2 && i.notes && button('Share with Send', () => request('openSend', {id:i.id})),
+    !context.fillOnly && i.type === 2 && i.notes && h('div', {className:'inline'}, button('Share with Send', () => request('openSend', {id:i.id}))),
     h('div', {className:'details card'}, ...cells), alertLine()].filter(Boolean);
 }
 function back() {

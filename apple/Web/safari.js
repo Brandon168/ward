@@ -201,6 +201,8 @@
       const h = document.createElement('h1');
       h.textContent = title;
       root.replaceChildren(button(back ? 'Back' : 'Done',back || closeSend,'link'),h,status);
+      // Safari retains the scrolled editor offset when showing the new Send.
+      window.scrollTo(0, 0);
     }
     async function list() {
       view('Send');

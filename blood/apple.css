@@ -1,3 +1,6 @@
+/* Safari sizes its floating popover from the content. 100dvh alone
+   feeds its initial 50pt height back into that measurement. */
+@media (max-width: 340px) { html:has(script[src="safari.js"]) body { min-height: 480px; } }
 :root:not(.popup) body:not(.window) {
   min-width: 0;
   height: 100dvh;
@@ -12,6 +15,8 @@
 .list button.item:hover { background: var(--panel); }
 .list button.item.sel { background: var(--raised); }
 .list button.item:focus-visible { outline-offset: -2px; }
+/* iOS keeps :hover on the last tapped element. It read as a second selection. */
+@media (hover: none) { .kv:hover, .list button.item:hover:not(.sel) { background: none; } }
 .kv .actions button.quiet { width: auto; padding-inline: 6px; }
 main > .inline + .card { margin-top: 12px; }
 .menu-back { position: fixed; inset: 0; z-index: 20; }
