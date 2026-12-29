@@ -47,6 +47,10 @@ the host-authorized rows, detail and fill actions.
   few hundred items a call, in one buffer that is zeroed before the call
   returns. Texts are joined by NUL. A batch holding a NUL or a lone
   surrogate falls back to one text at a time.
+  The vault's joined batches are kept from the first search until the view
+  is redrawn. Typing on joins only the hits, once they are under a quarter
+  of the vault: joining nearly all of them on each keystroke left garbage
+  whose collection landed on a later key.
 * Memory here is mostly Chromium's own code. Running hot in either JS or
   WASM loads its optimizing compiler, 2 to 4 MiB of pages. So no JS loops
   over bytes, no WASM call per item, a scan of 32 places at a time in small
