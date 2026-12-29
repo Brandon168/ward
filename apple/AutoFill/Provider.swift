@@ -1,18 +1,6 @@
 import AuthenticationServices
 import UIKit
 
-private extension ASCredentialServiceIdentifier {
-    var site: Site? {
-        switch type {
-        case .URL: return try? Site(identifier)
-        case .domain:
-            guard let site = try? Site("https://"+identifier), site.host == identifier.lowercased() else { return nil }
-            return site
-        default: return nil
-        }
-    }
-}
-
 final class Provider: ASCredentialProviderViewController {
     private var work: Task<Void,Never>?
     private var expiry: Task<Void,Never>?
@@ -28,7 +16,7 @@ final class Provider: ASCredentialProviderViewController {
     }
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        (content as? Gate)?.focus()
+        focus()
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -49,7 +37,11 @@ final class Provider: ASCredentialProviderViewController {
         next.frame = view.bounds
         next.autoresizingMask = [.flexibleWidth,.flexibleHeight]
         view.addSubview(next)
-        if next.window != nil { (next as? Gate)?.focus() }
+        if next.window != nil { focus() }
+    }
+    private func focus() {
+        (content as? Gate)?.focus()
+        (content as? Picker)?.focus()
     }
     private func cancel(_ code: ASExtensionError.Code = .userCanceled) {
         guard !finished else { return }
@@ -136,8 +128,8 @@ final class Provider: ASCredentialProviderViewController {
     private func validate(_ vault: Vault) throws {
         guard !finished, try Storage.shared().isCurrent(vault.state.version) else { throw Failure.changed }
     }
-    private func choose(_ title: String, _ choices: [Choice]) {
-        show(Picker(title,choices,cancel:{ [weak self] in self?.cancel() }) { [weak self] choice in
+    private func choose(_ title: String, _ choices: [Choice], note: String? = nil) {
+        show(Picker(title,choices,note:note,cancel:{ [weak self] in self?.cancel() }) { [weak self] choice in
             do { try choice.run() } catch { self?.cancel(.failed) }
         })
     }
@@ -159,13 +151,16 @@ final class Provider: ASCredentialProviderViewController {
             signature:signed.signature,clientDataHash:hash,authenticatorData:signed.auth,credentialID:pk.id))
         finished = true
     }
+    // Passkeys only ever appear for their own relying party. Passwords and codes
+    // for other sites are listed after the matches, to be picked by hand.
     private func list(_ ids: [ASCredentialServiceIdentifier], code: Bool = false, params: ASPasskeyCredentialRequestParameters? = nil) {
-        let sites = ids.compactMap(\.site)
+        var sites = ids.compactMap(\.site)
+        // An app's passkey request may name only its relying party, which iOS has checked.
+        if sites.isEmpty, let rp = params?.relyingPartyIdentifier, let site = Site.named(rp) { sites = [site] }
         open { [self] vault in
-            let sites = try sites.map(vault.widen)
             var choices: [Choice] = []
-            for item in vault.items where item.allowed {
-                if let p = params {
+            if let p = params {
+                for item in vault.items where item.allowed {
                     for pk in (try? item.passkeys()) ?? [] where pk.rp == p.relyingPartyIdentifier &&
                         (p.allowedCredentials.isEmpty || p.allowedCredentials.contains(pk.id)) {
                         choices.append(Choice(name:pk.user,detail:"Passkey") { [self] in
@@ -173,13 +168,19 @@ final class Provider: ASCredentialProviderViewController {
                         })
                     }
                 }
-                if sites.contains(where:item.matches), !item.login.str(code ? "totp" : "password").isEmpty {
-                    choices.append(Choice(name:item.summary.str("name"),detail:item.summary.str("username")) { [self] in
-                        try complete(item,vault:vault,code:code)
-                    })
+            }
+            let logins = try vault.candidates(sites.map(vault.widen),code:code)
+            choices += logins.map { login in
+                Choice(name:login.item.summary.str("name"),detail:login.item.summary.str("username"),sites:login.match ? nil : login.sites,search:login.sites) { [self] in
+                    try complete(login.item,vault:vault,code:code)
                 }
             }
-            choose(params?.relyingPartyIdentifier ?? sites.first?.host ?? "Ward",choices)
+            let kind = code ? "one-time codes" : params == nil ? "logins" : "passkeys or logins"
+            let note = choices.isEmpty ? "Ward has no \(kind) to fill." :
+                sites.isEmpty && ids.contains { $0.identifier.lowercased().hasPrefix("http:") } ? "This page isn't encrypted, so Ward suggests nothing. Search for a login to fill." :
+                sites.isEmpty ? "Ward can't match this request to a site. Search for a login to fill." :
+                "No \(kind) match. Search for a login to fill."
+            choose(params?.relyingPartyIdentifier ?? sites.first?.host ?? ids.lazy.compactMap(\.name).first ?? "Ward",choices,note:note)
         }
     }
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) { list(serviceIdentifiers) }

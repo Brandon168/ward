@@ -48,6 +48,22 @@ final class Publisher: @unchecked Sendable {
     }
 }
 
+extension ASCredentialServiceIdentifier {
+    // The page or app domain iOS asks for. Nil when it names no HTTPS site.
+    var site: Site? {
+        switch type {
+        case .URL: return (try? Site(identifier)) ?? Site.named(identifier)
+        case .domain: return Site.named(identifier)
+        default: return nil
+        }
+    }
+    // What to call a request Ward can't match.
+    var name: String? {
+        if #available(iOS 26.2, macOS 26.2, *), type == .app, let displayName, !displayName.isEmpty { return displayName }
+        return identifier.isEmpty ? nil : URL(string:identifier)?.host ?? identifier
+    }
+}
+
 extension Vault {
     func identities() -> [any ASCredentialIdentity] {
         var identities: [any ASCredentialIdentity] = []

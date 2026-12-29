@@ -165,6 +165,11 @@ copies drift ("design tokens in step").
   after it appeared or changed). × or Esc hands the request to the browser's own prompt. A page that moves or
   restyles the pill gets the passkey window instead, and so does anything the pill can't do (a locked vault, saving a
   passkey, a page Ward can't script): the window stays the fallback.
+- The iPhone AutoFill list (`apple/UI/Picker.swift`): the site as the title, Cancel, a "Search Ward" field (`--panel`, `--line`,
+  10px radius), then the rows. Matches lead with their username under the name. Under the section caption "Other logins"
+  every other login follows, its detail line starting with its saved site ("substack.com · ann@example.org"), so picking it is an
+  informed choice. With no match a muted line over the list says so and the field has the keyboard. A search without
+  results says what was searched. Its text follows the phone's text size.
 - Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when
   empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com"). A list that grants
   trust (Sign-in cards) is never offered for the current page: it adds through an `.inline` row under the list (input,

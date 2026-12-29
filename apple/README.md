@@ -72,7 +72,13 @@ extension with its own expanded entitlements before signing the app.
   secure field accepts the master password, and a wrong one can be retried.
   Cancelling biometrics ends the request. UI/Gate.swift and UI/Picker.swift
   replace each other in one view. Alerts would add their closing animations
-  to every fill. ES256
+  to every fill. The list shows matches for the site or app first, then every
+  other login (Core/Finder.swift) with its saved site, and searches them by
+  name, username and site. With no match the search field has the keyboard.
+  Picking one fills it once and saves nothing. Passkeys are listed only for
+  the relying party that asked. Reprompt and hidden-password entries never show.
+  A request with no usable site, or for a plain HTTP page, matches nothing
+  and still lists everything to pick from. ES256
   assertions bind the OS client data hash and RP. Registration saves a new
   encrypted entry before completing. On 26.2 and later the OS presents
   generated passwords. Saving and updating require confirmation.

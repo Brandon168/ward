@@ -517,6 +517,47 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let r1 = await p1.value
         let r2 = await p2.value
         try check(r1 && r2 && orderStore.snapshot() == [2,1])
+        // Picking by hand: matches lead, other logins follow with their saved site.
+        // Reprompt, code-less, password-less and non-login items never show.
+        func service(_ id: String, _ type: ASCredentialServiceIdentifier.IdentifierType) -> Site? { ASCredentialServiceIdentifier(identifier:id,type:type).site }
+        var shelf = [Object]()
+        for (name,user,uris,totp) in [("Zebra news","reader@example.org",["https://substack.com/sign-in"],"JBSWY3DPEHPK3PXP"),
+                                      ("Café Köln","ann@example.org",["https://cafe.example.net:8443/a","shop.example.net"],""),
+                                      ("Author","writer@example.org",["https://pub.substack.com"],""),("No site","loose",[],"")] as [(String,String,[String],String)] {
+            var login = try vault.encode(["name":name,"username":user,"password":"example-only-"+name,"totp":totp,"uris":uris])
+            login["id"] = UUID().uuidString
+            shelf.append(login)
+        }
+        for change in [["reprompt":1],["viewPassword":false],["login":shelf[0].obj("login").filter { $0.key != "password" && $0.key != "totp" }]] as [Object] {
+            shelf.append(shelf[0].merging(change.merging(["id":UUID().uuidString]) { $1 }) { $1 })
+        }
+        var shelfState = afState
+        shelfState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":shelf] as Object).json()
+        let shelfVault = try Vault(shelfState,pair.1)
+        func offered(_ sites: [Site], code: Bool = false) -> [String] {
+            shelfVault.candidates(sites,code:code).map { ($0.match ? "+" : "")+$0.item.summary.str("name") }
+        }
+        // The app's domain, its web page, a subdomain, any case: all the same login.
+        for id in ["substack.com","Substack.com","www.substack.com","substack.com."] {
+            try check(offered([service(id,.domain)!]) == ["+Author","+Zebra news","Café Köln","No site"])
+        }
+        for id in ["https://substack.com/sign-in","substack.com"] {
+            try check(offered([service(id,.URL)!]).prefix(2) == ["+Author","+Zebra news"])
+        }
+        try check(service("bücher.de",.domain)?.matches("https://bücher.de",mode:nil) == true)
+        for id in ["","substack.com/x","substack.com:8443","a@substack.com","sub stack.com"] { try check(service(id,.domain) == nil) }
+        try check(service("http://substack.com",.URL) == nil)
+        // No identifier, or an unknown site: nothing matches, everything is still there.
+        try check(offered([]) == ["Author","Café Köln","No site","Zebra news"] && offered([Site("https://evilsubstack.com")]) == offered([]))
+        try check(offered([],code:true) == ["Zebra news"] && offered([Site("https://substack.com")],code:true) == ["+Zebra news"])
+        try check(shelfVault.candidates([],code:false).map(\.sites) == [["pub.substack.com"],["cafe.example.net:8443","shop.example.net"],[],["substack.com"]])
+        let rows = Finder(shelfVault.candidates([],code:false).map { [$0.item.summary.str("name"),$0.item.summary.str("username")]+$0.sites })
+        try check(rows.find("  ").count == 4 && rows.find("CAFE koln") == [1] && rows.find("substack") == [0,3] && rows.find("substack reader") == [3])
+        try check(rows.find("loose") == [2] && rows.find("8443") == [1] && rows.find("password").isEmpty && rows.find("nothing here").isEmpty)
+        let many = Finder((0..<2000).map { ["Login \($0)","person\($0)@example.org","site\($0).example.com"] })
+        let started = DispatchTime.now().uptimeNanoseconds
+        try check(many.find("site1999 person") == [1999])
+        print("Manual pick checks passed. 2,000-login search ms",Double(DispatchTime.now().uptimeNanoseconds-started)/1e6)
         // Session.republish() republishes only while open, unexpired, and current.
         var republished = 0
         let repubSession = Session(storage:{afStorage},transport:noteServer.send,publish:{ _ in republished += 1 },prompt:{ _ in password },copy:{ _ in })

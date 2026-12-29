@@ -16,7 +16,7 @@ final class Gate: UIView, UITextFieldDelegate {
     private static let raised = token(0x232831,0xeef0f3)
     static let fg = token(0xe8ebf0,0x14171c)
     static let muted = token(0x8b93a1,0x6b7280)
-    private static let line = token(0x2a303a,0xe3e6ea)
+    static let line = token(0x2a303a,0xe3e6ea)
     static let accent = token(0x4f8cff,0x2f6fec)
     private static let err = token(0xff6b6b,0xc62828)
 
