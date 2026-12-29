@@ -21,14 +21,17 @@ export function ward() {
 
 // Public suffix rules by kind, one per line. A popup or a menu looks up one page, a handful of rules. As a Set the
 // list costs 5 ms and over half a MB in each document and worker, so search the text, and build the Set only when a
-// vault's worth of lookups comes along (sync).
+// vault's worth of lookups comes along (sync). Once built, swap `has` to the native Set method so bulk lookups never
+// heat this wrapper enough to load Chromium's optimizing compiler.
 function ruleList(text) {
-  let left = 24, set;
-  return { has: rule => {
-    if (!set && left-- > 0) return !rule.includes('\n') && text.includes('\n' + rule + '\n');
-    set ??= new Set(text.trim().split('\n'));
+  let left = 24;
+  const self = { has: rule => {
+    if (left-- > 0) return !rule.includes('\n') && text.includes('\n' + rule + '\n');
+    const set = new Set(text.trim().split('\n'));
+    self.has = set.has.bind(set);
     return set.has(rule);
   } };
+  return self;
 }
 
 // Blood's verdict for each mode and set of comparisons, asked once. A vault
