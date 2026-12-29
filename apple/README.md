@@ -52,6 +52,11 @@ list, item, edit, sign-in and two-step screens, their CSS and the Blood
 module) without a new install. These still need a new app: everything in
 Swift (the locked screen, AutoFill and its list, Send, vault, server and
 Keychain code), the Safari extension, permissions, icon and signing.
+A measured simulator trial with 2,000 logins kept AutoFill's picker native:
+native UIKit rendered in 51.5 ms (+0.3 MB extension footprint), whereas a
+`WKWebView` loading the shared page took 2,167.7 ms (1,871.8 ms before first
+request) and +7.8 MB in the extension process alone before WebKit's separate
+WebContent process.
 
 `scripts/ward-ui.mjs` reads its server, folders and key path from
 `~/.config/ward-ui.json` or `WARD_UI_CONFIG`
