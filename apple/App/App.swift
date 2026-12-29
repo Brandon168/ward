@@ -133,7 +133,9 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         case .server(let code, _): return "http \(code)"
         }
     }
-    private(set) var vaultOpened = false
+    private(set) var vaultOpened = false {
+        didSet { if vaultOpened, !oldValue { checkForUpdate() } }
+    }
     private var policy = UnlockPolicy(mayAutoPrompt:true)
     private var isActive = false
     private var inBackground = false
@@ -148,10 +150,29 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     private var requestTasks: [UUID: Task<Void,Never>] = [:]
     private var lockTask: Task<Void,Never>?
     private var gate: Gate?
-    private let index = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
+    private static let builtIn = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
+        .map { Page(version:setting("WardUIVersion").flatMap(Int.init) ?? 0,index:$0,downloaded:false) }
+    private static func setting(_ name: String) -> String? { Bundle.main.object(forInfoDictionaryKey:name) as? String }
+    private static let updates: Updates? = {
+        guard let builtIn, let key = setting("WardUIKey"), let source = setting("WardUIURL"), let host = setting("WardUIHost").flatMap(Int.init),
+              var root = try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+                .appendingPathComponent("UI",isDirectory:true) else { return nil }
+        try? FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? root.setResourceValues(values)
+        return Updates(builtIn:builtIn,host:host,key:key,source:source,root:root,defaults:.standard)
+    }()
+    // The verified page in this web view, and the only address trusted in it.
+    private var page: Page?
     // /var and /private/var are the same file on a device. Compare the
     // standardized, symlink-free path so a message is never dropped.
-    private lazy var entry: URL? = index?.resolvingSymlinksInPath().standardizedFileURL
+    private var entry: URL?
+    // What a downloaded page has done so far: asked for the list, drawn its
+    // locked screen, drawn the open list.
+    private var asked = false
+    private var proven: (locked: Bool, open: Bool) = (false,false)
+    private var watch: Task<Void,Never>?
     private var initial = true
     private var web: WKWebView?
     private var timeout: Task<Void,Never>?
@@ -174,8 +195,40 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         return next
     }
 
+    // Off the way of opening: it starts once the vault is open, or on the sign-in screen.
+    private func checkForUpdate() {
+        guard let updates = Self.updates else { return }
+        Task.detached(priority:.background) {
+            try? await Task.sleep(for:.seconds(1))
+            await updates.check()
+        }
+    }
+    // A downloaded page that never asks for the list, hangs, or can't draw what
+    // it gets gives way to the built-in copy. Only time on screen counts.
+    private func expectPage(_ browser: WKWebView) {
+        watch?.cancel()
+        guard page?.downloaded == true else { return }
+        watch = Task { [weak self, weak browser] in
+            var left = 40
+            while left > 0 {
+                do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+                guard let self, let browser, self.web === browser else { return }
+                if UIApplication.shared.applicationState == .active { left -= 1 }
+            }
+            if let self, let browser { self.abandon(browser) }
+        }
+    }
+    private func abandon(_ browser: WKWebView) {
+        guard !closed, web === browser, let page, page.downloaded else { return }
+        Self.updates?.reject(page)
+        cancelRequests()
+        mountWebView()
+    }
     private func mountWebView() {
-        guard let index else { return }
+        guard let page = Self.updates?.page() ?? Self.builtIn else { return }
+        let index = page.index
+        self.page = page
+        entry = index.resolvingSymlinksInPath().standardizedFileURL
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
         web?.removeFromSuperview()
         initial = true
@@ -194,6 +247,9 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         NSLayoutConstraint.activate([browser.topAnchor.constraint(equalTo:guide.topAnchor),browser.bottomAnchor.constraint(equalTo:guide.bottomAnchor),
                                      browser.leftAnchor.constraint(equalTo:guide.leftAnchor),browser.rightAnchor.constraint(equalTo:guide.rightAnchor)])
         web = browser
+        asked = false
+        proven = (false,false)
+        expectPage(browser)
         browser.loadFileURL(index,allowingReadAccessTo:index.deletingLastPathComponent())
     }
     private func note(for state: BiometricAvailability) -> String? {
@@ -298,10 +354,13 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         guard inBackground else { return }
         inBackground = false
         policy.willEnterForeground()
+        // Behind the native locked screen the page holds nothing yet, so a new one can take over.
+        if gate != nil, !vaultOpened, unlockTask == nil, let page, Self.updates?.hasNewer(than:page) == true { mountWebView() }
     }
     func didBecomeActive() {
         isActive = true
         inBackground = false
+        if !closed, !Storage.hasSnapshot { checkForUpdate() }
         // Ward may have been turned on in Settings beside the open vault.
         if !closed, vaultOpened { Task { [session] in await session.republish() } }
         guard !closed, !vaultOpened, Storage.hasSnapshot else { return }
@@ -467,9 +526,16 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 fresh.didEnterBackground()
             }
             window?.rootViewController = fresh
+        } else if page?.downloaded == true, !proven.locked, UIApplication.shared.applicationState == .active {
+            abandon(webView)
         } else {
             mountWebView()
         }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView) }
+    private func loadFailed(_ webView: WKWebView) {
+        if !asked { abandon(webView) }
     }
     @discardableResult func close() -> Task<Void,Never> {
         closed = true
@@ -482,6 +548,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         cancelUnlock(resetUI:false)
         cancelRequests()
         timeout?.cancel()
+        watch?.cancel()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
         web?.removeFromSuperview()
         web = nil
@@ -494,15 +561,33 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         initial = false
         decisionHandler(.allow)
     }
-    private func reply(_ message: Object, open: Bool = false) {
-        guard open, let gate else {
+    private func reply(_ message: Object, open: Bool = false, list: Bool = false) {
+        let proving = list && page?.downloaded == true && !(open ? proven.open : proven.locked)
+        guard proving || open && gate != nil, let web else {
             web?.callAsyncJavaScript("window.wardReceive(message)",arguments:["message":message],in:nil,in:.page,completionHandler:nil)
             return
         }
+        let gate = gate
         // Uncover the page on the frame that holds the list, not the locked screen under it.
-        web?.callAsyncJavaScript("window.wardReceive(message); await new Promise(requestAnimationFrame)",
-                                 arguments:["message":message],in:nil,in:.page) { [weak self] _ in
-            guard let self, !self.closed, self.vaultOpened, self.gate === gate else { return }
+        // The list marks itself when drawn (host.md). Every other screen has a control.
+        // The page may skip this reply for a newer one, so a new page gets a moment.
+        if proving { expectPage(web) }
+        web.callAsyncJavaScript("""
+            window.wardReceive(message);
+            const drawn = () => open ? performance.getEntriesByName('ward:list').length > 0 : !!document.querySelector('#app button, #app input');
+            const end = performance.now() + wait;
+            do await new Promise(requestAnimationFrame); while (!drawn() && performance.now() < end);
+            return drawn();
+            """,arguments:["message":message,"open":open,"wait":proving ? 3000 : 0],in:nil,in:.page) { [weak self,weak web] result in
+            guard let self, !self.closed, let web, self.web === web else { return }
+            if proving {
+                self.watch?.cancel()
+                // Locked again meanwhile: the page dropped the list, which says nothing about it.
+                guard !open || self.vaultOpened else { return }
+                guard case .success(let drawn) = result, drawn as? Bool == true else { return self.abandon(web) }
+                if open { self.proven.open = true } else { self.proven.locked = true }
+            }
+            guard open, self.vaultOpened, let gate, self.gate === gate else { return }
             gate.removeFromSuperview()
             self.gate = nil
         }
@@ -515,6 +600,10 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             return
         }
         let action = body.str("action")
+        if !asked, action == "list" {
+            asked = true
+            watch?.cancel()
+        }
         if action == "lock" {
             dismiss(animated:false)
             finishPrompt()
@@ -588,7 +677,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 envelope["error"] = Self.message(error)
             }
             if !Task.isCancelled, let self, !self.closed, self.requestGeneration == reqGen {
-                self.reply(envelope,open:action == "list" && envelope.obj("result")["locked"] as? Bool == false)
+                self.reply(envelope,open:action == "list" && envelope.obj("result")["locked"] as? Bool == false,
+                           list:action == "list" && envelope["error"] == nil)
             }
         }
         requestTasks[key] = task

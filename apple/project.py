@@ -70,6 +70,7 @@ def plist(name, value):
 base = config(dict(SDKROOT="iphoneos", IPHONEOS_DEPLOYMENT_TARGET="18.0", TARGETED_DEVICE_FAMILY="1,2",
                    SWIFT_VERSION="5.0", CLANG_ENABLE_MODULES="YES", CODE_SIGNING_ALLOWED="NO",
                    WARD_ID="org.example.Ward", WARD_GROUP="group.$(WARD_ID)", WARD_KEY_GROUP="$(AppIdentifierPrefix)$(WARD_ID)",
+                   WARD_UI_VERSION="0", WARD_UI_URL="", WARD_UI_KEY="",
                    DEVELOPMENT_TEAM="$(WARD_TEAM)", CODE_SIGN_STYLE="Manual",
                    HEADER_SEARCH_PATHS="$(SRCROOT)/.build/argon/include",
                    SWIFT_OBJC_BRIDGING_HEADER=".build/argon/include/argon2.h"))
@@ -92,6 +93,10 @@ for name in ("AutoFill", "Safari", "App"):
     if name != "Safari":
         entitlements["com.apple.developer.authentication-services.autofill-credential-provider"] = True
     if app:
+        # Where a newer shared page comes from (scripts/ward-ui.mjs settings). Empty in a plain checkout: no updates.
+        info.update(WardUIVersion="$(WARD_UI_VERSION)", WardUIURL="$(WARD_UI_URL)", WardUIKey="$(WARD_UI_KEY)",
+                    WardUIHost=(root.parent / "blood/host-version").read_text().strip(),
+                    NSLocalNetworkUsageDescription="Ward connects to your vault server and checks for app updates on your home network.")
         info.update(UILaunchScreen={"UIColorName":"Launch"},
                     UISupportedInterfaceOrientations=["UIInterfaceOrientation" + direction for direction in
                         ("Portrait","PortraitUpsideDown","LandscapeLeft","LandscapeRight")],
@@ -110,7 +115,7 @@ for name in ("AutoFill", "Safari", "App"):
     plist(name+".entitlements", entitlements)
     settings = dict(PRODUCT_BUNDLE_IDENTIFIER="$(WARD_ID)" + ("" if app else "."+name), PRODUCT_NAME=product,
                     INFOPLIST_FILE=".build/"+name+".plist", CODE_SIGN_ENTITLEMENTS=".build/"+name+".entitlements",
-                    PROVISIONING_PROFILE_SPECIFIER="$(WARD_"+name.upper()+"_PROFILE)", CURRENT_PROJECT_VERSION="7",
+                    PROVISIONING_PROFILE_SPECIFIER="$(WARD_"+name.upper()+"_PROFILE)", CURRENT_PROJECT_VERSION="8",
                     MARKETING_VERSION="0.1.0", APPLICATION_EXTENSION_API_ONLY="NO" if app else "YES",
                     SKIP_INSTALL="NO" if app else "YES", LD_RUNPATH_SEARCH_PATHS="$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks")
     own = [file(str(p.relative_to(root)), "sourcecode.swift") for p in sorted((root/name).glob("*.swift"))]

@@ -1,4 +1,5 @@
 """Check the built product itself, including both extension bundles."""
+import base64
 import os
 from pathlib import Path
 import plistlib
@@ -41,4 +42,9 @@ assert (app/'shared/ward.js').read_bytes() == (safari/'ward.js').read_bytes()
 assert (safari/'safari.js').read_bytes() == Path('Web/safari.js').read_bytes()
 assert base['UILaunchScreen']['UIColorName'] == 'Launch' and (app/'Assets.car').is_file()
 assert base['CFBundleIcons']['CFBundlePrimaryIcon']['CFBundleIconName'] == 'AppIcon'
+assert base['WardUIHost'] == Path('../blood/host-version').read_text().strip()
+if base['WardUIURL'] or base['WardUIKey']:
+    assert base['WardUIURL'].startswith('https://') and len(base64.b64decode(base['WardUIKey'],validate=True)) == 32
+    assert int(base['WardUIVersion']) > 0, 'An app with updates needs its built-in page version'
+print('Updates', 'from version '+base['WardUIVersion'] if base['WardUIURL'] else 'off')
 print('Verified embedded app, AutoFill, Safari and local UI assets', app)

@@ -24,6 +24,7 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
 @main struct Flow {
     static func main() async throws {
         try await sendFlow()
+        try await updateFlow()
         let generated = try generate(["maxlength: 20; required: digit; allowed: upper, lower, digit; max-consecutive: 1;"],symbols:false)
         try check(generated.count == 20 && generated.contains(where: { $0.isNumber }) && generated.allSatisfy { $0.isNumber || $0.isLetter })
         refuses { _ = try generate(["maxlength: 4"],symbols:true) }
