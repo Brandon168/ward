@@ -59,6 +59,64 @@ func sendFlow() async throws {
     try check(file.first?.content == "synthetic.bin" && !deleted)
     fixtures["fileLink"] = file.first?.link
     try fixtures.json().write(to:URL(fileURLWithPath:".build/send.json"))
+    for isFile in [false,true] {
+        var row = fixtures.obj(isFile ? "file" : "text")
+        row["id"] = UUID().uuidString.lowercased()
+        row["accessId"] = access
+        row["revisionDate"] = "r1"
+        row["expirationDate"] = "2027-01-01T10:00:00.000Z"
+        var writes = 0
+        let edits = try Server("example.org") { request in
+            if request.httpMethod == "GET" { return (200,row) }
+            try check(request.httpMethod == "PUT")
+            writes += 1
+            if request.url?.path.hasSuffix("/remove-password") == true {
+                row["password"] = nil
+                row["authType"] = 2
+            } else {
+                let data = request.httpBody ?? Data()
+                let body = try data.object()
+                try check(!String(decoding:data,as:UTF8.self).contains("synthetic"))
+                try check(body["password"] == nil && body["file"] == nil && body["fileLength"] == nil)
+                try check(body.str("deletionDate") == row.str("deletionDate"))
+                try check(body.str("expirationDate") == row.str("expirationDate"))
+                try check(body["authType"] as? Int == (isFile ? 2 : 1))
+                row.merge(body) { _, new in new }
+            }
+            row["revisionDate"] = "r\(writes+1)"
+            return (200,row)
+        }
+        let original = try WardSend(row,owner:owner,server:edits)
+        var edit = original.editDraft
+        edit.name = "synthetic edit"
+        edit.notes = "synthetic private"
+        edit.hideEmail = true
+        edit.disabled = true
+        if !isFile { edit.text = "synthetic revision" }
+        let saved = try await edits.sends(.update(original,edit),owner:owner,tokens:&tokens)[0]
+        try check(saved.link == original.link && saved.protected == original.protected)
+        try check(saved.name == edit.name && saved.notes == edit.notes && saved.hidden)
+        try check(saved.content == (isFile ? original.content : edit.text))
+        try check(saved.disabled && saved.hideEmail && saved.limit == original.limit)
+        do {
+            _ = try await edits.sends(.update(original,edit),owner:owner,tokens:&tokens)
+            fatalError("Stale update allowed")
+        } catch Failure.conflict {}
+        try check(writes == 1)
+        if !isFile {
+            let cleared = try await edits.sends(.removePassword(saved),owner:owner,tokens:&tokens)[0]
+            try check(!cleared.protected && cleared.link == original.link)
+        }
+        for auth in [0,99] {
+            row["authType"] = auth
+            let restricted = try WardSend(row,owner:owner,server:edits)
+            try check(!restricted.editable)
+            do {
+                _ = try await edits.sends(.update(restricted,edit),owner:owner,tokens:&tokens)
+                fatalError("Restricted update allowed")
+            } catch Failure.unsupported {}
+        }
+    }
     fail = true
     do {
         _ = try await server.sends(.create(draft),owner:owner,tokens:&tokens)

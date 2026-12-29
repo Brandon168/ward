@@ -11,6 +11,7 @@ struct SendScreen: View {
     @State private var importing = false
     @State private var busy = false
     @State private var copied = false
+    @State private var removingPassword = false
     @State private var deleting = false
     @State private var problem: String?
     @State private var operation: Task<Void,Never>?
@@ -44,11 +45,16 @@ struct SendScreen: View {
                 }
             }
             .disabled(busy)
-            .navigationTitle(composing ? "New Send" : "Send")
+            .navigationTitle(composing ? (selected == nil ? "New Send" : "Edit Send") : "Send")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
                     if composing || selected != nil {
                         Button(composing ? "Cancel" : "Back") {
+                            if composing && selected != nil {
+                                composing = false
+                                draft = SendDraft()
+                                return
+                            }
                             selected = nil
                             copied = false
                             composing = false
@@ -60,9 +66,12 @@ struct SendScreen: View {
                 ToolbarItem(placement:.confirmationAction) {
                     if busy { ProgressView() }
                     else if composing {
-                        Button("Create") { run(.create(draft)) }
+                        Button(selected == nil ? "Create" : "Save") {
+                            if let item = selected { run(.update(item,draft)) }
+                            else { run(.create(draft)) }
+                        }
                             .disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
-                                      (draft.file == nil && draft.text.isEmpty))
+                                      (selected?.isFile != true && draft.file == nil && draft.text.isEmpty))
                     }
                 }
             }
@@ -79,20 +88,42 @@ struct SendScreen: View {
         Form {
             Section {
                 TextField("Name",text:$draft.name)
-                if let file = draft.file {
+                if let item = selected, item.isFile {
+                    Text(item.content)
+                } else if let file = draft.file {
                     Text(file.name)
                     Button("Remove file") { draft.file = nil }
                 } else {
                     TextField("Text",text:$draft.text,axis:.vertical).lineLimit(3...10)
                     Toggle("Hide text until revealed",isOn:$draft.hidden)
-                    if draft.text.isEmpty { Button("Choose file") { importing = true } }
+                    if selected == nil && draft.text.isEmpty { Button("Choose file") { importing = true } }
                 }
             } footer: { Text("Recipients can see the name and content. This is a separate copy.") }
             Section("Access") {
-                Stepper("Delete after \(draft.days) days",value:$draft.days,in:1...30)
-                Stepper(draft.limit == 0 ? "Unlimited views" : "View limit: \(draft.limit)",value:$draft.limit,in:0...1000)
+                if draft.deletionDate != nil {
+                    DatePicker("Delete on",selection:date($draft.deletionDate),in:Date()...Date().addingTimeInterval(30*86400))
+                } else {
+                    Stepper("Delete after \(draft.days) days",value:$draft.days,in:1...30)
+                }
+                Toggle("Set expiration",isOn:Binding(get:{ draft.expirationDate != nil },set:{ enabled in
+                    draft.expirationDate = enabled ? Date().addingTimeInterval(3600).ISO8601Format() : nil
+                }))
+                if draft.expirationDate != nil {
+                    DatePicker("Expires",selection:date($draft.expirationDate))
+                }
+                Stepper(draft.limit == 0 ? "Unlimited views" : "View limit: \(draft.limit)",
+                        value:$draft.limit,in:0...max(1000,draft.limit))
                 Toggle("Hide my email",isOn:$draft.hideEmail)
-                SecureField("Optional password",text:$draft.password)
+                Toggle("Disable this Send",isOn:$draft.disabled)
+            }
+            Section {
+                if selected?.protected == true { Text("Password required") }
+                else { SecureField("Optional password",text:$draft.password) }
+            } footer: {
+                Text("Vaultwarden doesn’t support verification by recipient email. Share any password separately.")
+            }
+            Section("Private notes") {
+                TextField("Only visible to you",text:$draft.notes,axis:.vertical)
             }
         }
         .autocorrectionDisabled()
@@ -109,6 +140,15 @@ struct SendScreen: View {
         }
     }
 
+    private func date(_ field: Binding<String?>) -> Binding<Date> {
+        Binding(get:{
+            let value = field.wrappedValue ?? ""
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions.insert(.withFractionalSeconds)
+            return iso.date(from:value) ?? ISO8601DateFormatter().date(from:value) ?? Date()
+        },set:{ field.wrappedValue = $0.ISO8601Format() })
+    }
+
     private func detail(_ item: WardSend) -> some View {
         Form {
             Section {
@@ -116,7 +156,23 @@ struct SendScreen: View {
                 DisclosureGroup("Content") { Text(item.content) }
                 Text("Deletes \(item.deletion) UTC · \(item.accesses) views")
             }
-            if !item.disabled {
+            if item.editable {
+                Button("Edit Send") {
+                    copied = false
+                    draft = item.editDraft
+                    composing = true
+                }
+                if item.protected {
+                    Button("Remove password",role:.destructive) { removingPassword = true }
+                        .confirmationDialog("Remove the password? Anyone with the link could open this Send.",
+                                            isPresented:$removingPassword,titleVisibility:.visible) {
+                            Button("Remove password",role:.destructive) { run(.removePassword(item)) }
+                        }
+                }
+            } else {
+                Text("Ward can’t edit these access settings. Open the original client to manage this Send.")
+            }
+            if !item.disabled && item.editable {
                 Section {
                     Button(copied ? "Copied for 30 seconds" : "Copy link") {
                         UIPasteboard.general.setItems([["public.utf8-plain-text":item.link]],
@@ -127,7 +183,7 @@ struct SendScreen: View {
                 } footer: {
                     Text(item.protected ? "Share the password separately." : "Anyone with this link can open it.")
                 }
-            } else { Text("Disabled") }
+            } else if item.disabled { Text("Disabled") }
             Button("Delete Send",role:.destructive) { deleting = true }
                 .confirmationDialog("Stop sharing and delete this Send?",isPresented:$deleting,titleVisibility:.visible) {
                     Button("Delete Send",role:.destructive) {
@@ -145,7 +201,8 @@ struct SendScreen: View {
                 let rows = try await session.perform(action)
                 switch action {
                 case .list: items = rows
-                case .create:
+                case .create, .update, .removePassword:
+                    copied = false
                     draft = SendDraft()
                     composing = false
                     selected = rows.first
@@ -154,6 +211,12 @@ struct SendScreen: View {
                     selected = nil
                     copied = false
                 }
+            } catch Failure.conflict {
+                draft = SendDraft()
+                composing = false
+                selected = nil
+                items = []
+                problem = "This Send changed. Refresh Sends before editing again."
             } catch {
                 problem = "Check your connection and account restrictions. Refresh Sends before retrying a change."
             }
