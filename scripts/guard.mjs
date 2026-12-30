@@ -108,7 +108,9 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // 437,500 -> 442,000 (2026-12-30): Send-only SignalR skip in sync.js (~2.6 KB) and subtle motion in popup.js
 // (~2.3 KB: gliding filter pills, split detail crossfade, single-column slide, password reveal fade, sync spin; 0.28.0).
 // pageScriptsBytes is unchanged.
-const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 442_000 };
+// 442,000 -> 443,000 (2026-12-30): Archive (0.29.0): archive/unarchive calls in bw.js, the Archived chip and the details'
+// Archive link in popup.js, and archived items kept out of the service worker's matching (~850 bytes over; no page scripts).
+const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 443_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
