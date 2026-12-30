@@ -82,6 +82,16 @@ jobs:
         run: node test.mjs --integration
       - name: Build
         run: ./pack.sh
+      - name: Shared iOS/Safari web UI checks
+        run: |
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          for c in /usr/local/share/chromium/chrome-linux/chrome "$(command -v chromium)" "$(command -v chromium-browser)"; do
+            if [ -x "$c" ]; then export CHROMIUM="$c"; break; fi
+          done
+          "${CHROMIUM:?Missing Chromium on runner}" --version
+          node apple/shared.mjs
+          node apple/Tests/safari.mjs
+          node apple/Tests/picker.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

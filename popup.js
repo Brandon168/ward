@@ -63,12 +63,32 @@ function h(tag, props = {}, ...kids) {
 // What the view is made of is a class on <main> (popup.css lays it out by these): a :has() selector would be re-checked on every DOM change in the list, each keystroke.
 // A new view (not the first, so the popup paints at once; not a redraw of the same one) enters in 140 ms: opacity and
 // transform only, so nothing shifts or relayouts; none with reduced motion.
-let viewSig = null;
+const reducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const fadeEl = (el, ms = 140) => !reducedMotion() && el.animate?.({ opacity: [0, 1] }, { duration: ms, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+function glidePill(nav, active, animate) {
+  if (!active || !active.offsetWidth) return;
+  let pill = nav.querySelector('.pill');
+  if (!pill) { pill = h('span', { className: 'pill', ariaHidden: 'true' }); nav.prepend(pill); nav.classList.add('has-pill'); }
+  const prev = pill._at, left = active.offsetLeft, width = active.offsetWidth;
+  pill.style.left = `${left}px`;
+  pill.style.top = `${active.offsetTop}px`;
+  pill.style.width = `${width}px`;
+  pill.style.height = `${active.offsetHeight}px`;
+  if (animate && prev && !reducedMotion()) {
+    pill.animate?.([{ transform: `translateX(${prev.left - left}px) scaleX(${prev.width / width})` }, { transform: 'none' }],
+      { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  }
+  pill._at = { left, width };
+}
+let viewSig = null, viewSlide = 0, viewInstant = false;
 const render = (...kids) => {
   const parts = kids.filter((k) => k != null && k !== false && k !== '');
   const sig = parts[0] ? `${parts[0].tagName}.${parts[0].className} ${parts[0].textContent.slice(0, 24)}` : '';
-  if (viewSig !== null && sig !== viewSig && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    app.animate?.({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 140, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  const slide = viewSlide, instant = viewInstant;
+  viewSlide = 0; viewInstant = false;
+  if (!instant && viewSig !== null && (slide || sig !== viewSig) && !reducedMotion()) {
+    const tf = slide ? [`translateX(${slide > 0 ? 24 : -24}px)`, 'none'] : ['translateY(4px)', 'none'];
+    app.animate?.({ opacity: [0, 1], transform: tf }, { duration: slide ? 180 : 140, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }
   viewSig = sig;
   for (const [cls, tag] of [['has-split', 'split'], ['has-gate', 'gate'], ['has-header', 'HEADER']]) app.classList.toggle(cls, parts.some((k) => (tag === 'HEADER' ? k.tagName === tag : k.classList?.contains(tag))));
@@ -726,6 +746,7 @@ function unlockView(opts = {}) {
       await entered();
     }, 'Waiting for Touch ID…'),
   }, 'Unlock with Touch ID');
+  viewInstant = true;
   render(updateBanner(true), gate('Ward is locked', 'Unlock to fill your logins.',
     todo.length > 1 && h('h2', {}, usePassword ? 'Locked vaults · one password for all' : 'Locked vaults'),
     todo.map((a) => whoRow(vaultAvatar(a), a.label, a.email)),
@@ -1023,6 +1044,7 @@ const ICONS = {
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   open: 'M9 6l6 6-6 6',
+  back: 'M19 12H5M11 6l-6 6 6 6',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6',
   launch: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', // pop out into a mini window of its own
   globe: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9',
@@ -1221,14 +1243,15 @@ function vaultView() {
     // while typing, the pane follows once the typing pauses: a keystroke redraws the list, not the details too
     clearTimeout(paneTimer);
     const item = rows.find((r) => r.key === key)?.item;
-    if (typing && detail.firstChild) paneTimer = setTimeout(() => showDetail(item), 150);
-    else showDetail(item);
+    if (typing && detail.firstChild) paneTimer = setTimeout(() => showDetail(item, true), 150);
+    else showDetail(item, typing);
   };
   // The split view's detail pane: the selected item from the list's own entry, built when the selection changes (not
   // per keystroke while it stays). No decrypt: notes load when shown; a re-prompt item's secrets wait for its re-prompt.
   let detail = null, shownItem, paneTimer, typing = false;
-  const showDetail = (i) => {
+  const showDetail = (i, fromTyping = false) => {
     if (i === shownItem && detail.firstChild) return;
+    const had = !!detail.firstChild;
     shownItem = i;
     if (!i) return detail.replaceChildren(h('p', { className: 'empty' }, rows.length ? 'Select an item to see its details.' : ''));
     const k = keyOf(i), locked = !!i.reprompt && !answered.has(k), name = i.name || '(no name)';
@@ -1250,6 +1273,7 @@ function vaultView() {
       facts,
       edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`)].filter(Boolean));
     detail.scrollTop = 0;
+    if (had && !fromTyping) fadeEl(detail, 140);
     loadItem(i).then((full) => {
       if (shownItem !== i || !facts.isConnected) return;
       const next = card({ ...full, reprompt: i.reprompt });
@@ -1296,9 +1320,16 @@ function vaultView() {
     if (sentinel) more.observe(sentinel);
     return true;
   };
+  const kindChoices = [[0, 'All'], ...KINDS.map(([t, label]) => [t, label])];
+  const kindBtns = kindChoices.map(([t, label]) =>
+    h('button', { className: t === kind ? 'on' : '', onclick: () => { if (kind === t) return; kind = t; kindPicked = true; selectedKey = null; syncKinds(true); draw(); remember(); q.focus(); } }, label));
+  kinds.append(...kindBtns);
+  const syncKinds = (anim) => {
+    let on = kindBtns[0];
+    kindBtns.forEach((b, idx) => { const isOn = kindChoices[idx][0] === kind; b.classList.toggle('on', isOn); if (isOn) on = b; });
+    glidePill(kinds, on, anim);
+  };
   const draw = () => {
-    kinds.replaceChildren(...[[0, 'All'], ...KINDS.map(([t, label]) => [t, label])].map(([t, label]) =>
-      h('button', { className: t === kind ? 'on' : '', onclick: () => ((kind = t), (kindPicked = true), (selectedKey = null), draw(), remember(), q.focus()) }, label)));
     const s = q.value.trim().toLowerCase();
     const ofKind = kind ? vault.filter((i) => typeOf(i) === kind) : vault;
     const groups = [];
@@ -1340,7 +1371,7 @@ function vaultView() {
   const ago = last ? Math.round((Date.now() - last) / 60e3) : null;
   const barBtn = (name, title, onclick, id) => h('button', { title, onclick, id }, icon(name, 17));
   const syncBtn = barBtn('sync', `Sync now (Ctrl+S)${ago == null ? '' : ` · last synced ${ago < 1 ? 'just now' : ago < 120 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`}`}`,
-    () => run(syncBtn, document.getElementById('status'), syncAll), 'sync');
+    () => (syncBtn.classList.add('spinning'), run(syncBtn, document.getElementById('status'), syncAll).finally(() => syncBtn.classList.remove('spinning'))), 'sync');
   const stillLocked = locked().length;
   const split = splitView();
   const pane = split && h('div', { className: 'pane' }, (detail = h('div', { className: 'detail' })));
@@ -1360,6 +1391,7 @@ function vaultView() {
   if (!kindPicked && formPage && /checkout|payment|billing|\/pay\b|\/cart|\/order/i.test(new URL(pageUrl).pathname)
     && !here.length && vault.some((i) => typeOf(i) === 3)) kind = 3;
   kindPicked = true;
+  syncKinds(false);
   draw();
   focusOnOpen(q);
   if (restored) (restored = false, query && q.select()); // typing replaces the restored search
@@ -1726,9 +1758,16 @@ function generatorView({ type, use, back = vaultView, panel } = {}) {
     }) }, 'Fill');
     return b;
   };
+  const genTabs = [['password', 'Password'], ['passphrase', 'Passphrase'], ['username', 'Username']];
+  const tabs = h('nav', { className: 'kinds' }, ...genTabs.map(([t, l]) =>
+    h('button', { type: 'button', className: o.type === t ? 'on' : '', onclick: () => o.type !== t && set({ type: t }, true) }, l)));
+  const syncTabs = (anim) => {
+    let on = tabs.querySelector('button');
+    [...tabs.querySelectorAll('button')].forEach((b, idx) => { const isOn = genTabs[idx][0] === o.type; b.classList.toggle('on', isOn); if (isOn) on = b; });
+    glidePill(tabs, on, anim);
+  };
+  let tabsDrawn = false;
   const draw = () => {
-    const tabs = h('nav', { className: 'kinds' }, [['password', 'Password'], ['passphrase', 'Passphrase'], ['username', 'Username']]
-      .map(([t, l]) => h('button', { type: 'button', className: o.type === t ? 'on' : '', onclick: () => set({ type: t }, true) }, l)));
     const fills = panel && canFill && o.type !== 'username';
     copyBtn = h('button', { type: 'button', className: use || fills ? '' : 'primary', onclick: () => value && copy(copyBtn, value, o.type !== 'username') }, 'Copy');
     out.classList.toggle('words', o.type !== 'password'); // passphrases wrap at the separators, passwords anywhere
@@ -1745,6 +1784,8 @@ function generatorView({ type, use, back = vaultView, panel } = {}) {
           copyBtn, h('button', { type: 'button', title: 'Generate another', onclick: roll }, 'New'),
           h('button', { type: 'button', onclick: back }, use ? 'Cancel' : 'Done')), err));
     }
+    syncTabs(tabsDrawn);
+    tabsDrawn = true;
     roll();
   };
   draw();
@@ -1850,6 +1891,7 @@ function detailRows(item, { win = false, locked = false } = {}) {
         shown = !shown;
         val.textContent = shown ? v || ' ' : MASK;
         val.classList.toggle('masked', !shown);
+        fadeEl(val, 140);
         b.title = b.ariaLabel = shown ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`;
       }, (e) => status(e.message)));
       const eye = btn('eye', `Show ${label.toLowerCase()}`, show);
@@ -1880,7 +1922,7 @@ function detailRows(item, { win = false, locked = false } = {}) {
         bw.totp(item.totp).then((x) => shown && (val.textContent = x.code.replace(/^(\d{3})(\d{3})$/, '$1 $2')), () => {});
       };
       code._tick = () => (tick(), shown && paint());
-      const eye = btn('eye', 'Show one-time code', (b) => gate(() => ((shown = !shown), paint(), (b.title = b.ariaLabel = `${shown ? 'Hide' : 'Show'} one-time code`))));
+      const eye = btn('eye', 'Show one-time code', (b) => gate(() => ((shown = !shown), paint(), fadeEl(val, 140), (b.title = b.ariaLabel = `${shown ? 'Hide' : 'Show'} one-time code`))));
       val.addEventListener('click', () => !shown && eye.click());
       rows.push(h('div', { className: 'kv' }, h('div', { className: 'info' }, h('small', {}, 'One-time code'), val), h('div', { className: 'actions' }, eye, code)));
     }
@@ -1949,10 +1991,11 @@ function itemView(item, opts = {}) {
   const head = win ? promptHead(name) : [h('div', { className: 'bar' }, title(name), hacts)];
   if (win) head[0].append(hacts);
   if (win) (document.title = `${name} · Ward`), (popped.head = head[0]); // the title names it in the window switcher
+  if (!win && !splitView()) viewSlide = 1;
   render(...head,
     (accounts.length > 1 || readOnly) && h('p', { className: 'muted' }, accounts.length > 1 && vaultTag(item.a), readOnly && (accounts.length > 1 ? ' · read-only' : 'Read-only')),
     rows.length ? h('div', { className: 'details' }, ...rows) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.'),
-    h('div', { className: 'inline' }, h('button', { onclick: vaultView }, win ? 'Close' : 'Back')),
+    h('div', { className: 'inline' }, h('button', { onclick: () => { if (!win && !splitView()) viewSlide = -1; vaultView(); } }, win ? 'Close' : 'Back')),
     h('p', { id: 'status', className: 'err' }));
   (fillBtn || editBtn || app.querySelector('button'))?.focus();
 }

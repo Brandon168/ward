@@ -1,0 +1,100 @@
+/* Safari sizes its floating popover from the content. 100dvh alone
+   feeds its initial 50pt height back into that measurement. */
+@media (max-width: 340px) { html:has(script[src="safari.js"]) body { min-height: 480px; } }
+:root:not(.popup) body:not(.window) {
+  min-width: 0;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* Filter chips: matching pills across All, Logins, Notes, Cards, IDs with a gliding active indicator. */
+nav.kinds {
+  position: relative;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 2px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+nav.kinds::-webkit-scrollbar { display: none; }
+nav.kinds button {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+nav.kinds button.on { border-color: transparent; color: var(--fg); font-weight: 600; }
+nav.kinds:not(.has-pill) button.on { background: var(--raised); border-color: var(--line); }
+nav.kinds .pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  pointer-events: none;
+  transform-origin: left center;
+}
+/* Phone touch sizing: comfortable 15-16px type and generous 52-56px rows, while chips stay pills (never circles). */
+@media (pointer: coarse) {
+  body { font-size: 15px; line-height: 1.45; }
+  input, select, textarea, header input { font-size: 16px; }
+  button, .bar button, .actions button { min-height: 44px; min-width: 44px; }
+  .bar .hacts button { min-height: 36px; min-width: 0; padding: 0 14px; font-size: 13.5px; }
+  nav.kinds button { height: 36px; min-height: 36px; min-width: 0; padding: 0 13px; font-size: 13.5px; }
+  .item { min-height: 54px; padding: 8px 10px; gap: 12px; }
+  .av { width: 34px; height: 34px; border-radius: 8px; font-size: 15px; }
+  .av.big { width: 44px; height: 44px; border-radius: 11px; font-size: 20px; }
+  .info b { font-size: 15.5px; }
+  .info small { font-size: 13px; margin-top: 1px; }
+  .group { font-size: 11.5px; padding: 12px 10px 4px; }
+  .kv { min-height: 54px; padding: 10px 12px; gap: 10px; }
+  .kv small { font-size: 12.5px; margin-bottom: 2px; }
+  .kv .val { font-size: 15.5px; }
+  .kv .val.mono { font-size: 14.5px; }
+  .dhead h1 { font-size: 19px; }
+}
+.bar button.back-btn { margin-right: auto; }
+.list button.item { width: 100%; border: 0; background: none; text-align: start; }
+.list button.item:hover { background: var(--panel); }
+.list button.item.sel { background: var(--raised); }
+.list button.item:focus-visible { outline-offset: -2px; }
+.list button.item:active { transform: scale(.98); background: var(--raised); }
+/* iOS keeps :hover on the last tapped element. It read as a second selection. */
+@media (hover: none) { .kv:hover, .list button.item:hover:not(.sel) { background: none; } }
+.kv .actions button.quiet { width: 36px; padding: 0; }
+.kv .actions button.shown { color: var(--fg); }
+main > .inline + .card { margin-top: 12px; }
+/* Live one-time code with SVG countdown ring */
+.totp-live { display: inline-flex; align-items: center; gap: 10px; }
+.totp-code { font-variant-numeric: tabular-nums; letter-spacing: .04em; font-weight: 600; }
+.totp-ring { flex: none; transform: rotate(-90deg); }
+.totp-ring .track { stroke: var(--line); }
+.totp-ring .prog { stroke: var(--accent); transition: stroke-dashoffset .35s linear, stroke .15s; }
+.totp-ring.low .prog { stroke: var(--err); }
+.totp-sec { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 18px; }
+.totp-sec.low { color: var(--err); }
+/* Empty and no-match state */
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 36px 16px; text-align: center; }
+.empty-state .empty { padding: 0; margin: 0; }
+.empty-state .inline { justify-content: center; flex-wrap: wrap; }
+/* New item menu */
+.menu-back { position: fixed; inset: 0; z-index: 20; }
+@keyframes ward-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.newmenu { position: fixed; z-index: 21; min-width: 196px; max-width: calc(100vw - 24px); padding: 4px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+  box-shadow: 0 10px 30px #0004; display: flex; flex-direction: column; gap: 1px;
+  animation: ward-menu-in .12s cubic-bezier(.2, 0, 0, 1); }
+.newmenu button.item { width: 100%; border: 0; background: none; text-align: start; min-height: 44px; padding: 6px 8px; }
+.newmenu button.item:hover, .newmenu button.item:focus-visible { background: var(--panel); outline-offset: -2px; }
+.newmenu button.item:active { background: var(--raised); transform: scale(.98); }

@@ -25,6 +25,28 @@ assert.equal((await bw.totp('otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3
 assert.equal((await bw.totp('GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ', 1111111109e3)).code, '081804');
 assert.deepEqual(strip({ id: '1', name: 'Org', raw: { edit: false }, key: 'k', notes: 'n', fields: [], history: ['old'] }),
   { id: '1', name: 'Org', note: true, ro: true }, 'sync.js strip preserves ro and drops history');
+{
+  // SignalR ReceiveMessage invocation frame builder (mirrors Vaultwarden MessagePack layout).
+  const encStr = (s) => { const b = new TextEncoder().encode(s); return b.length < 32 ? [0xa0 | b.length, ...b] : [0xd9, b.length, ...b]; };
+  const frame = (target, args) => {
+    const body = [0x95, 0x01, 0x80, 0xc0, ...encStr(target), 0x90 | args.length, ...args.flat()];
+    return body.length < 128 ? [body.length, ...body] : [(body.length & 0x7f) | 0x80, body.length >> 7, ...body];
+  };
+  const note = (type) => [0x83, ...encStr('ContextId'), 0xc0, ...encStr('Type'), type, ...encStr('Payload'), 0x81, ...encStr('RevisionDate'), 0xd7, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
+  // Exact frame captured from Vaultwarden (Send create Type 12, delete Type 14).
+  const realCreate = '9c01950180c0ae526563656976654d6573736167659183a9436f6e746578744964c0a4547970650ca75061796c6f616483a24964d92432663265346530382d353130612d343063622d396665362d373230336133336663393631a6557365724964d92436626664353736612d626334662d343932372d623539642d313933343836303337346331ac5265766973696f6e44617465d7ffb0de94a06b32f8b7';
+  const hex = (s) => new Uint8Array(s.match(/../g).map((x) => parseInt(x, 16)));
+  assert.equal(hasInvocation(hex(realCreate)), false, 'captured Vaultwarden Send create frame skips /sync');
+  assert.equal(hasInvocation(hex(realCreate.replace('547970650c', '547970650e'))), false, 'captured Vaultwarden Send delete frame skips /sync');
+  assert.equal(hasInvocation(hex(realCreate.replace('547970650c', '5479706500'))), true, 'captured Vaultwarden cipher update frame triggers /sync');
+  for (const t of [12, 13, 14]) assert.equal(hasInvocation(new Uint8Array(frame('ReceiveMessage', [note(t)]))), false, `Send update type ${t} skips /sync`);
+  for (const t of [0, 5, 11]) assert.equal(hasInvocation(new Uint8Array(frame('ReceiveMessage', [note(t)]))), true, `vault update type ${t} triggers /sync`);
+  assert.equal(hasInvocation(new Uint8Array([...SIGNALR_PING, ...frame('ReceiveMessage', [note(12)])])), false, 'ping + Send skips /sync');
+  assert.equal(hasInvocation(new Uint8Array([...frame('ReceiveMessage', [note(12)]), ...frame('ReceiveMessage', [note(0)])])), true, 'Send + vault triggers /sync');
+  assert.equal(hasInvocation(new Uint8Array(frame('OtherTarget', [note(12)]))), true, 'unknown target fails safe to /sync');
+  assert.equal(hasInvocation(new Uint8Array([0x05, 0x95, 0x01, 0x80, 0xc0, 0xa0])), true, 'minimal/ambiguous invocation fails safe to /sync');
+  assert.equal(hasInvocation(new Uint8Array(frame('ReceiveMessage', [note(12), note(0)]))), true, 'mixed args fails safe to /sync');
+}
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7'), /digits/i);
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=100000'), /digits/i);
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=-1'), /period/i);
@@ -1730,7 +1752,7 @@ function makePopup(hash, initial = {}, options = {}) {
     window, top: window.top, parent: window.parent, location: { hash }, document, chrome,
     bw: bwHarness, qr: options.qr || { scanTab: async () => { throw new Error('No QR code found'); } }, fillTab: options.fillTab || (async () => false), withStateLock, mutateAccounts, clearSessionForLock, AUTO_LOCK_CHOICES, autoLockMinutes, touch, pin, storeSync, strip, fillFormTab: async () => 0, formFrameAllowed,
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: {},
-    crypto: globalThis.crypto || nodeCrypto.webcrypto, TextDecoder, URL, Intl, structuredClone,
+    crypto: globalThis.crypto || nodeCrypto.webcrypto, TextEncoder, TextDecoder, URL, Intl, structuredClone, innerWidth: 380,
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
     addEventListener: () => {}, ResizeObserver: class { observe() {} }, screen: { availHeight: 900 }, innerHeight: 600,
   };

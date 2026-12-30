@@ -165,6 +165,11 @@ copies drift ("design tokens in step").
   after it appeared or changed). × or Esc hands the request to the browser's own prompt. A page that moves or
   restyles the pill gets the passkey window instead, and so does anything the pill can't do (a locked vault, saving a
   passkey, a page Ward can't script): the window stays the fallback.
+- The iPhone AutoFill list (`apple/UI/Picker.swift`): the site as the title, Cancel, a "Search Ward" field (`--panel`, `--line`,
+  10px radius), then the rows. Matches lead with their username under the name. Under the section caption "Other logins"
+  every other login follows, its detail line starting with its saved site ("substack.com · ann@example.org"), so picking it is an
+  informed choice. With no match a muted line over the list says so and the field has the keyboard. A search without
+  results says what was searched. Its text follows the phone's text size.
 - Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when
   empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com"). A list that grants
   trust (Sign-in cards) is never offered for the current page: it adds through an `.inline` row under the list (input,
@@ -181,13 +186,18 @@ copies drift ("design tokens in step").
 
 ## Motion
 
-Ward glides rather than snaps, and never waits on motion (0.23.0; `docs/design/motion-0.23.0.png` shows before and after).
+Ward glides rather than snaps, and never waits on motion (0.23.0, expanded in 0.28.0; `docs/design/motion-0.23.0.png` shows the initial pass).
 
-- Only `opacity` and `transform` move, so nothing relayouts or shifts. Durations 100-160 ms; easing
+- Only `opacity` and `transform` move, so nothing relayouts or shifts. Durations 100-180 ms; easing
   `cubic-bezier(.2, 0, 0, 1)` for entering, linear for fading out.
-- Enter: the in-page menu, save bar and pill (`.box`, `ward-in` in the shared `THEME`) fade in and lift 4 px over 140 ms;
+- Enter and navigation: the in-page menu, save bar and pill (`.box`, `ward-in` in the shared `THEME`) fade in and lift 4 px over 140 ms;
   a new popup view (not the first paint, not a redraw of the same view) fades in and rises 4 px over 140 ms (`render()`).
+  In narrow/single-column views (phone and narrow browser windows), opening an item slides in from the right and Back slides back out over 180 ms.
+  In split view (toolbar popup and open Duo), switching items crossfades the detail pane over 140 ms with no blank flash.
   The generator panel slides in over 160 ms.
+- Filter chips (`nav.kinds`): every chip is a matching pill; switching filters glides the active `.pill` indicator over 180 ms using GPU-composited `transform`.
+- Controls: copy morphs the icon into a checkmark (`ward-check-in`, 160 ms) and returns cleanly after ~1.1-1.2 s; revealing a masked password or code fades opacity over 140 ms; Sync spins its icon while running (`ward-spin`); pressing a row or button shrinks slightly (`scale(.98)` / `scale(.97)`, 120 ms).
+- Hard limits: locking is always instant (never animated, so secrets never linger); typing in search never animates; no list cascades, blur effects, or spring bounce.
 - Leave: the in-page menu, save bar and pill fade out over 100 ms and take no clicks meanwhile (`fadeOut` in inpage.js).
 - States: background, border, colour, filter and shadow changes ease over 100 ms. Hover is one step up (`--panel` on
   rows, `--raised` on quiet buttons); press is one step further (`--line` on quiet buttons, `--raised` on rows,

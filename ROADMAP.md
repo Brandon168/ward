@@ -167,6 +167,14 @@
   also fixes 0.23.5's reopen, which never ran in a real browser: the field's `focusout` as the window lost the focus
   made menu.js forget it. A new login is saved from the save bar in one click (one vault, open) under the menu's click
   checks; the password stays in the extension. Per-page scripts did not grow.
+- Pure-JS iOS/Safari shared UI & polish (0.28.0): ported the shared iPhone/Safari web UI (`apple/Page/`, built by
+  `apple/shared.mjs` into `dist/shared/`) cleanly onto pure JavaScript with zero WASM/Blood; added Send-only SignalR
+  skip (Types 12–14) in `sync.js`; polished the iPhone web UI (icon-only Back/Lock/Send/Show controls, matching filter
+  pills for All/Logins/Notes/Cards/IDs, roomier phone rows and typography, split-only selection highlight, copy
+  checkmark morph + light haptic, empty-state Clear search / New login actions, live TOTP with SVG countdown ring and
+  Build 8 fallback); and added subtle GPU-composited motion across both the browser extension and iPhone web UI
+  (single-pane slide in/out, split detail crossfade, gliding filter pill, checkmark morph, password reveal fade,
+  spinning Sync icon, subtle press scale; instant lock and non-animated search typing; respects `prefers-reduced-motion`).
 - PIN unlock (0.24.0): Settings > Locking > Unlock with PIN wraps each open vault's 64-byte user key with AES-256-GCM
   (AAD = account ID) under a key derived from any non-empty PIN + random 32-byte salt (`pin.js`). Default mode
   ("Require master password on browser restart" ON) uses PBKDF2-SHA256 (600,000 iterations) in memory-only session

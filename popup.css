@@ -31,11 +31,15 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--accent); }
 button:disabled { opacity: .45; cursor: default; }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* motion (SYSTEM.md "Motion"): state changes ease over 100 ms; a press is one step down; views enter in 140 ms (render) */
-button, .item, .kv, header, input, textarea, select { transition: background-color .1s, border-color .1s, color .1s, filter .1s, box-shadow .1s; }
-button:active:not(:disabled) { filter: brightness(.94); }
+/* motion (SYSTEM.md "Motion"): state changes ease over 100 ms; presses shrink subtly (~120 ms); views enter in 140-180 ms (render) */
+button, .item, .kv, header, input, textarea, select { transition: background-color .1s, border-color .1s, color .1s, filter .1s, box-shadow .1s, transform .12s cubic-bezier(.2, 0, 0, 1); }
+button:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); }
 button.quiet:active:not(:disabled), .bar button:active:not(:disabled), .acts button:active:not(:disabled), .kv .actions button:active:not(:disabled) { background: var(--line); }
-.item:active { background: var(--raised); }
+.item:active { transform: scale(.98); background: var(--raised); }
+@keyframes ward-check-in { from { opacity: 0; transform: scale(.65); } to { opacity: 1; transform: none; } }
+@keyframes ward-spin { to { transform: rotate(360deg); } }
+.acts button.done svg, .kv .actions button.done svg, button.done svg { animation: ward-check-in .16s cubic-bezier(.2, 0, 0, 1); }
+button.spinning svg { animation: ward-spin .7s linear infinite; }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 button.link { border: 0; padding: 4px 0; background: none; color: var(--muted); }
 button.link:hover:not(:disabled) { color: var(--fg); }
@@ -65,10 +69,12 @@ header { display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 
 header:focus-within { border-color: var(--accent); }
 header svg { color: var(--muted); flex: none; }
 header input { border: 0; background: none; padding: 9px 0; font-size: 14px; }
-nav.kinds { display: flex; gap: 2px; margin: 0 0 4px; }
-nav.kinds button { border: 0; background: none; padding: 3px 8px; border-radius: 999px; color: var(--muted); font-size: 12px; }
-nav.kinds button.on { background: var(--raised); color: var(--fg); }
+nav.kinds { position: relative; display: flex; gap: 2px; margin: 0 0 4px; }
+nav.kinds button { position: relative; z-index: 1; border: 0; background: none; padding: 3px 8px; border-radius: 999px; color: var(--muted); font-size: 12px; }
+nav.kinds button.on { color: var(--fg); }
+nav.kinds:not(.has-pill) button.on { background: var(--raised); }
 nav.kinds button:hover { color: var(--fg); }
+nav.kinds .pill { position: absolute; top: 0; left: 0; z-index: 0; border-radius: 999px; background: var(--raised); pointer-events: none; transform-origin: left center; }
 
 /* the item list: quiet rows; the selected row (and a hovered one) shows its one-click actions */
 .list > .muted { margin: 0; } /* the empty note in a list (Never offered: None.) sits under its label */
