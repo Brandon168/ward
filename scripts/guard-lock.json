@@ -51,6 +51,9 @@
     "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqdMkwi09K7a87rh810bIA8h//XRe4Q6suf5VOHtDUfnfF8Y/cr5LJXR0KZkZy/Rc78caP9PxNgisEoUHjjfBojvUby3DYgAz1NDEiKzHPrsECijZzd2hTQQMe/bIjJV59xVHr1YqB0qDy1FFMhkJOOlgb7Fp6F8XBg/HVCxZL6jTErGwvO2MwRnT7cYTVBILhGMH0YX1GE0E7revnfbHZa/ONaimE0wVf8+2oKg/HToNMt+qS28WjTZ+SJYc+IEN0dXuE/HGrUHonjHuIV4/DLph6PnzcJXbeveDwuadbEG9PTMBin+LZ3L2Q/Xam7l8+5mcgb6hVID/XHq6zWVYLQIDAQAB"
   },
   "network": {
+    "attachments.js": {
+      "fetch": 2
+    },
     "background.js": {
       "fetch": 2,
       "WebSocket": 1,
@@ -62,7 +65,7 @@
       "scriptElement": 1
     },
     "popup.js": {
-      "dynamicImport": 1,
+      "dynamicImport": 10,
       "openWindow": 3
     },
     "qr.js": {
@@ -77,6 +80,9 @@
     },
     "sync.js": {
       "WebSocket": 1
+    },
+    "vault-tools.js": {
+      "dynamicImport": 5
     }
   },
   "urls": [
@@ -95,6 +101,7 @@
   ],
   "files": [
     "LICENSE",
+    "attachments.js",
     "autofill.js",
     "background.js",
     "bridge.js",
@@ -105,9 +112,11 @@
     "icons/128.png",
     "icons/16.png",
     "icons/48.png",
+    "import-export.js",
     "inpage.js",
     "manifest.json",
     "menu.js",
+    "offline-queue.js",
     "offscreen.html",
     "offscreen.js",
     "otp.js",
@@ -122,10 +131,13 @@
     "savebar.js",
     "send.js",
     "signin.js",
+    "ssh-key.js",
     "sync.js",
     "theme.js",
     "touch.js",
     "twostep.js",
+    "vault-health.js",
+    "vault-tools.js",
     "vendor/argon2.umd.min.js",
     "vendor/eff_large_wordlist.js",
     "vendor/hash-wasm.LICENSE",

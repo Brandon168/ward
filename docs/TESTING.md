@@ -35,6 +35,16 @@ Check `preview/ward-send.html` in both themes.
 - Lock from another window during creation. The draft must disappear without showing or copying a link.
   If interrupted after the server accepts a request, check the list and revoke any incomplete Send.
 
+## Vault screens (More, item actions, offline edits)
+
+With a throwaway Vaultwarden and a free TLS port:
+`SERVER=http://127.0.0.1:<port> FRONT_PORT=<tls-port> node scripts/e2e-vault.mjs`. It drives the real popup and checks
+the server with Ward's crypto: favorite, folders, collections, Move, Clone, bulk Trash (with the re-prompt), restore,
+delete forever, a generated SSH key, an attachment round trip, export (wrong password first), import, vault health,
+offline edit, conflict and offline delete. `node scripts/test-standalone-modules.mjs` covers the parsers, crypto and
+queue rules offline. Check the `preview/ward-{more,folders,trash,select,move,health,import,export,ssh,ssh-new,pending,
+archived}.html` views in both themes. Never try delete forever or import on a real vault.
+
 ## Checklist
 
 1. **Log in**: server `https://vault.example.com`. An `http://` address must be refused.
@@ -285,7 +295,7 @@ Check `preview/ward-send.html` in both themes.
 - Archive (0.29.0): `node test.mjs` checks that the service worker offers and fills no archived login; with
   `--integration` it archives and unarchives against Vaultwarden, checks that a cached entry picks up the change and
   that an edit keeps the item archived. `apple/test.sh` covers the same for the app session, AutoFill identities and
-  the picker; `apple/Tests/app-ui.mjs` the Archived chip and the chips' fit at every iPhone width.
+  the picker; `apple/Tests/app-ui.mjs` the iPhone's Archived chip and the chips' fit at every iPhone width.
 - Extension-internal peek bridge (0.25.1): `node test.mjs` checks that `wardPeekStatus`, `wardPeekMatches` and
   `wardPeekFill` reject web/content-script senders, never return secrets, honour `reprompt` and blocked sites, enforce
   the tab URL match guard, and invoke `fillTab`.

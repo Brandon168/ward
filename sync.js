@@ -8,7 +8,7 @@ import { withStateLock } from './coord.js';
 
 export const SYNC_EVERY_MIN = 5;
 export const strip = ({ raw, key, notes, fields, history, ...listFields }) =>
-  ({ ...listFields, ...(notes ? { note: true } : {}), ...(raw?.edit === false ? { ro: true } : {}) });
+  ({ ...listFields, ...(listFields.sshKey && { sshKey: { ...listFields.sshKey, privateKey: undefined } }), ...(notes ? { note: true } : {}), ...(raw?.edit === false ? { ro: true } : {}) });
 
 // The account's on-disk sync data (raw encrypted ciphers, profile keys, equivalent domains). Shared with popup.js.
 export async function storeSync(local, accountId, sync) {
@@ -24,7 +24,10 @@ export async function storeSync(local, accountId, sync) {
   const eq = { v: bw.DOMAINS_VERSION, groups: raw.filter(Array.isArray).map((g) => g.map((x) => bw.domainOf(x)).filter(Boolean)) };
   // only what decrypting needs; the rest of the profile (hint, names, security stamp) stays off disk
   const profile = { privateKey: sync.profile.privateKey, organizations: (sync.profile.organizations || []).map(({ id, key }) => ({ id, key })) };
-  await local.set({ [`${p}profile`]: profile, [`${p}ids`]: ids, [`${p}eq`]: eq, ...Object.fromEntries(sync.ciphers.map((c) => [`${p}c:${c.id}`, c])) });
+  // folder and collection names stay encrypted; the Browse view decrypts them when it opens
+  const folders = (sync.folders || []).map(({ id, name }) => ({ id, name }));
+  const collections = (sync.collections || []).map(({ id, name, organizationId, readOnly }) => ({ id, name, organizationId, readOnly }));
+  await local.set({ [`${p}profile`]: profile, [`${p}ids`]: ids, [`${p}eq`]: eq, [`${p}folders`]: folders, [`${p}collections`]: collections, ...Object.fromEntries(sync.ciphers.map((c) => [`${p}c:${c.id}`, c])) });
 }
 
 // One refresh at a time per account, from the latest stored tokens, so two contexts never spend the same

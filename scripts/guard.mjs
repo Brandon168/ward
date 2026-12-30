@@ -19,7 +19,7 @@ const LOCK = join(root, 'scripts/guard-lock.json');
 const update = process.argv.includes('--update');
 
 // Files the extension ships (keep in step with pack.sh).
-const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'send.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
+const SHIPPED = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'send.js', 'attachments.js', 'import-export.js', 'offline-queue.js', 'vault-health.js', 'vault-tools.js', 'ssh-key.js', 'theme.js', 'bw.js', 'background.js', 'bridge.js',
   'page.js', 'inpage.js', 'menu.js', 'autofill.js', 'coord.js', 'touch.js', 'pin.js', 'sync.js', 'gen.js', 'twostep.js', 'formfill.js', 'pill.js', 'qr.js', 'otp.js', 'qrspot.js', 'signin.js', 'savebar.js', 'offscreen.html', 'offscreen.js', 'icons', 'vendor', 'LICENSE'];
 const NOT_SHIPPED = new Set(['vendor/psl.sh', 'vendor/public_suffix_list.dat', 'vendor/wordlist.sh', 'vendor/eff_large_wordlist.txt']);
 // Scripts injected into web pages: they run on every site, so they get the tightest budget. inpage.js and menu.js are

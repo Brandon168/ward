@@ -82,12 +82,29 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   so available memory and the server’s limits apply. Keep Ward open during upload.
 
 - One list for every type: this site's logins first, then recent items, then everything (filter chips: All, Logins,
-  Cards, IDs, Notes, Archived). The selected row (this site's best match when Ward opens; any row you click) keeps its
+  Cards, IDs, Notes, SSH once you have a key, and **More**). The selected row (this site's best match when Ward opens; any row you click) keeps its
   one-click actions visible; other rows show them on hover: copy username, password, one-time code (a pie that
   empties as the code runs out), card number and security code, email, plus Fill where it can fill. Clicking a row only selects it.
 - Archive (0.29.0): **Archive** in an item's details keeps the item but takes it out of the lists, search, recents,
-  autofill, passkey sign-in and the right-click menu, on the desktop and the iPhone. The **Archived** chip lists those
+  autofill, passkey sign-in and the right-click menu, on the desktop and the iPhone. **More > Archived** lists those
   items and **Unarchive** brings one back. Same archive as the official Bitwarden apps (Vaultwarden 1.37 or newer).
+- Trash (0.30.0): **Delete** moves an item to Trash. **More > Trash** restores it or deletes it forever, after a
+  confirmation that says it can't be undone.
+- Favorites, folders and collections (0.30.0): favorites lead the list; **More** narrows it to Favorites, a folder or an
+  organization collection, and manages folders. An item's **Move…** sets its folder and an organization item's
+  collections. Creating organizations and collections stays in the web vault.
+- **Clone** copies an item into your vault (not its passkeys, password history or attachments). **More > Select several
+  items** moves, favorites, archives or trashes many at once.
+- SSH keys (0.30.0): view, copy, edit, generate a new Ed25519 key or paste an OpenSSH private key. Ward is not an SSH
+  agent.
+- Attachments (0.30.0): download, add (up to 100 MB) and delete files on an item. The toolbar popup opens a window to
+  choose a file.
+- **More > Vault health** lists reused, weak and unsecured (http) logins, checked on your computer only.
+- **More > Import / Export** (0.30.0): Bitwarden's unencrypted JSON and CSV. Export asks for the master password, and
+  the file holds every secret in plain text. Organization items, attachments and Sends are not exported.
+- Offline edits (0.30.0): with no connection, adding, editing, archiving and trashing an item are kept encrypted on this
+  computer and sent the next time Ward is open and reaches the server. If the item changed elsewhere meanwhile, Ward
+  asks which copy to keep. Folders, Move, Clone, attachments and bulk actions need a connection.
 - Item details (the row's › button): every value on one screen, passwords and hidden fields masked until you show
   them, a copy button per value, open the website; Edit is one click from there. The toolbar popup's detail pane holds every field
   too (custom fields, notes, password history) and scrolls when they don't fit. Open in a new window (top bar or edit

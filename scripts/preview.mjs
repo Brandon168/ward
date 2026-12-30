@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => readFileSync(join(root, f), 'utf8');
 // Dependency order: each module's imports are created first, so their blob URLs exist when it is rewritten.
-const MODULES = ['vendor/public_suffix_list.js', 'bw.js', 'qr.js', 'coord.js', 'autofill.js', 'touch.js', 'pin.js', 'sync.js', 'vendor/eff_large_wordlist.js', 'gen.js', 'send.js', 'popup.js'];
+const MODULES = ['vendor/public_suffix_list.js', 'bw.js', 'qr.js', 'coord.js', 'autofill.js', 'touch.js', 'pin.js', 'sync.js', 'vendor/eff_large_wordlist.js', 'gen.js', 'send.js',
+  'import-export.js', 'attachments.js', 'offline-queue.js', 'vault-health.js', 'ssh-key.js', 'vault-tools.js', 'popup.js'];
 // The popup refuses to run framed (window !== top), and a preview panel is a frame: in these sample-data copies only,
 // shadow `top` so the popup takes itself for the top window, and `location` so a copy opens as one of the windows
 // background.js opens (#pk=, #save=). The extension itself is unchanged.
@@ -28,7 +29,18 @@ const inline = (s) => s.replace(/<\/(script|style)/gi, '<\\/$1'); // keep embedd
 const VIEWS = [
   ['ward-send.html', 'Ward Send', 'send', ''],
   ['ward-popup.html', 'Ward popup', 'popup', ''],
-  ['ward-archived.html', 'Ward: archived items', 'archived', ''], // the Archived chip
+  ['ward-archived.html', 'Ward: archived items', 'archived', ''], // More > Archived
+  ['ward-more.html', 'Ward: More', 'more', ''], // folders, Trash, Archived, tools
+  ['ward-folders.html', 'Ward: folders', 'folders', ''],
+  ['ward-trash.html', 'Ward: Trash', 'trash', ''],
+  ['ward-select.html', 'Ward: select several', 'select', ''],
+  ['ward-move.html', 'Ward: move an item', 'move', ''],
+  ['ward-health.html', 'Ward: vault health', 'health', ''],
+  ['ward-import.html', 'Ward: import', 'import', ''],
+  ['ward-export.html', 'Ward: export', 'export', ''],
+  ['ward-ssh.html', 'Ward: SSH key', 'ssh', ''],
+  ['ward-ssh-new.html', 'Ward: new SSH key', 'ssh-new', ''],
+  ['ward-pending.html', 'Ward: offline changes waiting', 'pending', ''], // Review shows the conflict screen
   ['ward-login.html', 'Ward: first sign-in', 'login', ''], // no vault yet (loginView)
   ['ward-locked.html', 'Ward: locked', 'locked', ''], // the unlock screen: one vault
   ['ward-locked-touch.html', 'Ward: locked, Touch ID', 'locked-touch', ''],
@@ -73,7 +85,7 @@ for (const [file, name, view, hash] of VIEWS) {
 <script>
   const urls = {};
   for (const [name, src] of JSON.parse(document.getElementById('ward-modules').textContent)) {
-    const code = src.replace("import('./send.js')", () => 'import("' + urls['send.js'] + '")').replace(/from '\\.\\/([\\w/.-]+)'/g, (_, dep) => \`from '\${urls[dep]}'\`);
+    const code = src.replace(/import\\('\\.\\/([\\w-]+\\.js)'\\)/g, (all, dep) => (urls[dep] ? \`import("\${urls[dep]}")\` : all)).replace(/from '\\.\\/([\\w/.-]+)'/g, (_, dep) => \`from '\${urls[dep]}'\`);
     urls[name] = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
   }
   import(urls['popup.js']).catch((e) => (document.body.textContent = 'Preview failed: ' + e));

@@ -111,7 +111,8 @@ const source = JSON.stringify({ encrypted: false, folders: [{ id: 'f1', name: 'W
   { type: 2, name: 'Note', notes: '=1+1', secureNote: { type: 0 } },
   { type: 3, name: 'Card', card: { number: '4111111111111111', expMonth: '3', code: '123' } },
   { type: 4, name: 'Me', identity: { firstName: 'Ann', email: 'ann@example.com' } },
-  { type: 5, name: 'SSH' }, { type: 1, name: '' },
+  { type: 5, name: 'SSH', sshKey: { privateKey: 'priv', publicKey: 'ssh-ed25519 AAAA', keyFingerprint: 'SHA256:x' } },
+  { type: 6, name: 'Bank' }, { type: 1, name: '' },
 ] });
 
 // What the server would hand back after POST /ciphers/import, read with Ward's own vault decryption.
@@ -126,7 +127,7 @@ async function imported(parsed) {
 
 test('Import: dry run summary and validation', async () => {
   const p = ie.parseImport('\uFEFF' + source);
-  assert.equal(p.summary.text, '1 login, 1 note, 1 card, 1 identity, 1 folder, 2 skipped');
+  assert.equal(p.summary.text, '1 login, 1 note, 1 card, 1 identity, 1 SSH key, 1 folder, 2 skipped');
   assert.deepEqual(p.skipped.map((s) => s.reason), ['Unsupported item type', 'No name']);
   assert.throws(() => ie.parseImport('{"encrypted":true,"items":[]}'), /unencrypted/);
   assert.throws(() => ie.parseImport('{"nope":1}'), /not a Bitwarden/);
@@ -265,7 +266,7 @@ test('Import: one request, each cipher naming its user', async () => {
   reset();
   await ie.runImport(session, userKey, ie.parseImport(source));
   assert.deepEqual(server.log, ['POST /ciphers/import']);
-  assert.ok(server.imported.ciphers.length === 4 && server.imported.ciphers.every((c) => c.encryptedFor === 'user-1'));
+  assert.ok(server.imported.ciphers.length === 5 && server.imported.ciphers.every((c) => c.encryptedFor === 'user-1'));
   await assert.rejects(ie.runImport(session, userKey, ie.parseImport('type,name\n')), /Nothing/);
 });
 

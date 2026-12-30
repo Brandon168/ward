@@ -1,8 +1,8 @@
 // Import and export in Bitwarden's unencrypted JSON and CSV formats. Parsing and building are pure; only
 // runImport() talks to the server.
-import { api, b64, unb64, decrypt, encrypt, CARD_FIELDS, IDENTITY_FIELDS } from './bw.js';
+import { api, b64, unb64, decrypt, encrypt, CARD_FIELDS, IDENTITY_FIELDS, SSH_FIELDS } from './bw.js';
 
-const TYPES = { 1: 'logins', 2: 'notes', 3: 'cards', 4: 'identities' };
+const TYPES = { 1: 'logins', 2: 'notes', 3: 'cards', 4: 'identities', 5: 'sshKeys' };
 const CSV_COLUMNS = ['folder', 'favorite', 'type', 'name', 'notes', 'fields', 'reprompt', 'login_uri', 'login_username', 'login_password', 'login_totp'];
 const PASSKEY = ['credentialId', 'keyType', 'keyAlgorithm', 'keyCurve', 'keyValue', 'rpId', 'rpName', 'userHandle', 'userName',
   'userDisplayName', 'counter', 'discoverable'];
@@ -51,13 +51,14 @@ export function toBitwardenJSON(items, folders = []) {
       ...(type === 2 && { secureNote: { type: 0 } }),
       ...(type === 3 && { card: i.card || {} }),
       ...(type === 4 && { identity: i.identity || {} }),
+      ...(type === 5 && { sshKey: i.sshKey || {} }),
     };
   }) }, null, 2);
 }
 
 const cell = (v) => (/[",\r\n]|^\s|\s$/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v);
 
-// Bitwarden's CSV holds logins and secure notes only; cards and identities need JSON.
+// Bitwarden's CSV holds logins and secure notes only; cards, identities and SSH keys need JSON.
 export function toBitwardenCSV(items, folders = []) {
   const names = new Map(folders.map((f) => [f.id, f.name]));
   const rows = own(items).filter((i) => (i.type || 1) <= 2).map((i) => {
@@ -121,6 +122,7 @@ function fromJSON(data) {
       } }),
       ...(type === 3 && { card: pick(i.card, CARD_FIELDS) }),
       ...(type === 4 && { identity: pick(i.identity, IDENTITY_FIELDS) }),
+      ...(type === 5 && { sshKey: pick(i.sshKey, SSH_FIELDS) }),
     });
   }
   return { folders, items, skipped };
@@ -168,11 +170,11 @@ export function parseImport(text) {
     try { data = JSON.parse(text); } catch { throw new Error('The JSON file is damaged'); }
     parsed = fromJSON(data);
   } else parsed = fromCSV(text);
-  const summary = { logins: 0, notes: 0, cards: 0, identities: 0, folders: parsed.folders.length, skipped: parsed.skipped.length };
+  const summary = { logins: 0, notes: 0, cards: 0, identities: 0, sshKeys: 0, folders: parsed.folders.length, skipped: parsed.skipped.length };
   for (const i of parsed.items) summary[TYPES[i.type]]++;
   const count = (n, one, many = one + 's') => n && `${n} ${n === 1 ? one : many}`;
   summary.text = [count(summary.logins, 'login'), count(summary.notes, 'note'), count(summary.cards, 'card'),
-    count(summary.identities, 'identity', 'identities'), count(summary.folders, 'folder'),
+    count(summary.identities, 'identity', 'identities'), count(summary.sshKeys, 'SSH key'), count(summary.folders, 'folder'),
     summary.skipped && `${summary.skipped} skipped`].filter(Boolean).join(', ') || 'Nothing to import';
   return { ...parsed, summary };
 }
@@ -191,6 +193,7 @@ export async function encryptImport({ folders, items }, userKey) {
     if (i.type === 2) c.secureNote = { type: 0 };
     if (i.type === 3) c.card = await map(i.card, CARD_FIELDS);
     if (i.type === 4) c.identity = await map(i.identity, IDENTITY_FIELDS);
+    if (i.type === 5) c.sshKey = await map(i.sshKey, SSH_FIELDS);
     if (i.type === 1) {
       const l = i.login;
       c.login = { username: await e(l.username), password: await e(l.password), totp: await e(l.totp),

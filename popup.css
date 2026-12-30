@@ -240,3 +240,24 @@ main.has-split { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: c
 .update .link { margin-left: auto; color: var(--accent); font-weight: 600; }
 .update .link:disabled { opacity: 1; cursor: progress; } /* "Updating…": a state, not a faded button */
 .update.done { border-color: var(--ok); }
+/* More: folders, Trash, tools (vault-tools.js), and what the list is narrowed to. */
+nav.kinds button.morebtn { margin-left: auto; }
+.scope { display: flex; align-items: center; gap: 4px; margin: 0 0 2px; padding: 0 2px 0 8px; border-radius: var(--radius); background: var(--panel); }
+.scope span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+button.item.nav { width: 100%; flex: none; border: 0; background: none; text-align: left; min-height: 38px; padding: 4px 6px; }
+button.item.nav:hover:not(:disabled) { background: var(--panel); }
+.item .av.plain { background: var(--raised); color: var(--muted); }
+.item .count { color: var(--muted); font-size: 11.5px; }
+.list.nav h2 { margin: 10px 6px 2px; }
+label.item.pick { margin: 0; cursor: pointer; flex: none; color: var(--fg); }
+label.item.pick input, label.check input { flex: none; }
+.picks { justify-content: space-between; margin: 8px 0 2px; }
+.picks label.check { margin: 0; }
+.under { column-gap: 14px; margin-top: 8px; }
+.under .archive { margin-left: auto; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; }
+textarea.secret { -webkit-text-security: disc; }
+.update[hidden] { display: none; }
+.list.nav { max-height: none; overflow: visible; }
+.list.picklist { max-height: 340px; }
+form.inline + .inline, .list.picklist + .inline { margin-top: 10px; }

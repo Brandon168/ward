@@ -61,6 +61,18 @@ const status = (e) => Number(e.message.match(/ failed \((\d{3})\)/)?.[1]) || 0;
 const stale = (e) => status(e) === 409 || (status(e) === 400 && /out of date/i.test(e.message));
 const NOOP = { delete: (c) => c.deletedDate, archive: (c) => c.archivedDate, unarchive: (c) => !c.archivedDate };
 
+// The item as it will be once its queued edits land: what the details and the edit form show meanwhile.
+export async function overlay(storage, account, userKey, item) {
+  let out = item;
+  for (const e of await load(storage, account, userKey)) {
+    if (e.id !== item.id || !e.v) continue;
+    const { name, notes, username, password, totp, uris, match, card, identity, sshKey, fields } = e.v;
+    const set = { name, notes, username, password, totp, uris, m: match, card, identity, sshKey, fields: fields?.some((f) => f.keep != null) ? undefined : fields };
+    out = { ...out, ...Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined)) };
+  }
+  return out;
+}
+
 // Sends one entry. Returns the server's cipher (or null when it answers with none).
 async function send(s, userKey, e) {
   if (e.op === 'create') return saveCipher(s, userKey, null, e.v);

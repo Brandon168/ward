@@ -10,7 +10,8 @@ const list = [
   { id: 'am', name: 'Amazon', username: 'ann@example.com', password: 'pw3', uris: ['https://amazon.com'], a: 'v' },
   { id: 've', name: 'Vercel', username: 'brandon@example.com', password: 'pw4', uris: ['https://vercel.com'], a: 'v' },
   { id: 'nf', name: 'Netflix', username: 'family@example.com', password: 'pw5', uris: ['https://netflix.com'], a: 'v', reprompt: true },
-  { id: 'px', name: 'Proxmox', username: 'root@pam', password: 'pw6', uris: ['https://192.168.1.10:8006'], a: 'v' },
+  { id: 'px', name: 'Proxmox', username: 'root@pam', password: 'pw6', uris: ['https://192.168.1.10:8006'], a: 'v', folder: 'f-home', fav: true },
+  { id: 'sk', type: 5, name: 'Deploy key', uris: [], sshKey: { publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPreviewOnly', keyFingerprint: 'SHA256:previewOnlyFingerprint0000000000000000000' }, a: 'v', folder: 'f-work' },
   { id: 'vi', type: 3, name: 'Visa', uris: [], card: { brand: 'Visa', number: '4111111111111111', code: '123', expMonth: '3', expYear: '2029', cardholderName: 'Ann Lee' }, a: 'v' },
   { id: 'ho', type: 4, name: 'Home', uris: [], identity: { firstName: 'Ann', lastName: 'Lee', city: 'Springfield', email: 'ann@example.com' }, a: 'v' },
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
@@ -22,7 +23,7 @@ const LOCKED = ['locked', 'locked-touch', 'locked-touch-asking', 'locked-pin', '
 const locked = LOCKED.includes(view);
 // Every vault has its KDF (the unlock needs it); the busy view's is slow enough to see the wait.
 const kdf = view === 'locked-busy' ? { kdf: 0, kdfIterations: 2000000 } : { kdf: 0, kdfIterations: 600000 };
-const accounts = view === 'login' ? [] : [{ id: 'v', server: 'https://bw.example', email: 'me@example.com', label: 'Personal', lastSync: Date.now(), kdf }];
+const accounts = view === 'login' ? [] : [{ id: 'v', server: 'https://bw.example', email: 'me@example.com', label: 'Personal', lastSync: Date.now(), kdf, tokens: { access: 'preview', refresh: 'preview', expires: Date.now() + 864e5 } }];
 if (view === 'locked-several') accounts.push({ id: 'w', server: 'https://vault.company.example', email: 'ann@company.example', label: 'Work', lastSync: Date.now() - 3600e3, kdf });
 const area = (data) => ({
   get: async (k) => { const keys = k == null ? Object.keys(data) : Array.isArray(k) ? k : typeof k === 'string' ? [k] : Object.keys(k); return Object.fromEntries(keys.filter((x) => x in data).map((x) => [x, data[x]])); },
@@ -77,9 +78,10 @@ window.wardPreviewSeed = async (bw) => {
     wf: { notes: 'Network: Home-5G\nPassword: correct-horse-battery' },
   };
   localData['v:profile'] = { privateKey: await e('preview') };
+  localData['v:folders'] = [{ id: 'f-home', name: await e('Home lab') }, { id: 'f-work', name: await e('Work') }];
   for (const i of list) {
     const x = extra[i.id] || {};
-    const raw = { id: i.id, type: i.type || 1, archivedDate: i.archivedDate ?? null, revisionDate: '2026-11-08T00:00:00Z', name: await e(i.name), notes: await e(x.notes), reprompt: i.reprompt ? 1 : 0,
+    const raw = { favorite: !!i.fav, folderId: i.folder || null, id: i.id, type: i.type || 1, archivedDate: i.archivedDate ?? null, revisionDate: '2026-11-08T00:00:00Z', name: await e(i.name), notes: await e(x.notes), reprompt: i.reprompt ? 1 : 0,
       fields: x.fields ? await fields(x.fields) : null,
       passwordHistory: x.history ? await Promise.all(x.history.map(async ([pw, at]) => ({ password: await e(pw), lastUsedDate: at }))) : null };
     if (raw.type === 1) raw.login = { username: await e(i.username), password: await e(i.password), totp: await e(i.totp),
@@ -88,7 +90,19 @@ window.wardPreviewSeed = async (bw) => {
         userName: await e(p.userName), creationDate: p.creationDate }))) };
     if (i.card) raw.card = Object.fromEntries(await Promise.all(Object.entries(i.card).map(async ([f, v]) => [f, await e(v)])));
     if (i.identity) raw.identity = Object.fromEntries(await Promise.all(Object.entries(i.identity).map(async ([f, v]) => [f, await e(v)])));
+    if (i.sshKey) raw.sshKey = { publicKey: await e(i.sshKey.publicKey), keyFingerprint: await e(i.sshKey.keyFingerprint), privateKey: await e('-----BEGIN OPENSSH PRIVATE KEY-----\npreview only\n-----END OPENSSH PRIVATE KEY-----') };
     localData[`v:c:${i.id}`] = raw;
+  }
+  localData['v:ids'] = list.map((i) => i.id);
+  // Trash reads the server: two sample items, no network
+  if (view === 'trash') {
+    const gone = await Promise.all([['t1', 'Old router admin', 'admin'], ['t2', 'Closed bank account', 'ann@example.com']].map(async ([id, name, user]) => ({
+      id, type: 1, name: await e(name), login: { username: await e(user), uris: [] }, revisionDate: '2026-12-01T00:00:00Z', deletedDate: '2026-12-20T00:00:00Z' })));
+    window.fetch = async () => new Response(JSON.stringify({ profile: localData['v:profile'], ciphers: gone }));
+  }
+  if (view === 'pending') {
+    localData['v:queue'] = await e(JSON.stringify([{ qid: '1', op: 'update', id: 'gh', name: 'GitHub', at: 1, conflict: { revision: '2026-12-30T00:00:00Z' }, v: {} },
+      { qid: '2', op: 'delete', id: 'am', name: 'Amazon', at: 2 }]));
   }
   // every vault gets a user key wrapped under a key the typed password can't reproduce: a wrong password says so
   for (const a of accounts) a.protectedKey = await e('preview-user-key');
@@ -114,10 +128,25 @@ window.wardPreviewSeed = async (bw) => {
     for (let n = 0; n < 50 && !document.querySelector('button[title="Generator"]'); n++) await new Promise((r) => setTimeout(r, 50));
     return document.querySelector('button[title="Generator"]')?.click();
   }
-  if (view === 'archived') { // the Archived chip
-    const chip = () => [...document.querySelectorAll('nav.kinds button')].find((b) => b.textContent === 'Archived');
-    for (let n = 0; n < 50 && !chip(); n++) await new Promise((r) => setTimeout(r, 50));
-    return chip()?.click();
+  const press = async (label, within = 'button') => { // wait for a button by its text (or title), then click it
+    const find = () => [...document.querySelectorAll(within)].find((b) => b.textContent === label || b.querySelector('b')?.textContent === label || b.title === label);
+    for (let n = 0; n < 60 && !find(); n++) await new Promise((r) => setTimeout(r, 50));
+    find()?.click();
+  };
+  const MORE = { more: [], archived: ['Archived'], folders: ['Manage folders'], trash: ['Trash'], select: ['Select several items'], health: ['Vault health'],
+    import: ['Import'], export: ['Export'], 'ssh-new': ['New SSH key'] };
+  if (MORE[view]) {
+    await press('More');
+    for (const label of MORE[view]) await press(label);
+    return;
+  }
+  if (view === 'pending') return press('Review');
+  if (view === 'move' || view === 'ssh') {
+    const name = view === 'ssh' ? 'Deploy key' : 'Proxmox';
+    for (let n = 0; n < 60 && !document.querySelector('.item'); n++) await new Promise((r) => setTimeout(r, 50));
+    [...document.querySelectorAll('.item')].find((el) => el.querySelector('b')?.textContent.startsWith(name))?.click();
+    if (view === 'move') return press('Move…');
+    return;
   }
   if (view !== 'item') return;
   for (let n = 0; n < 50 && !document.querySelector('.item.sel button[title^="Open"]'); n++) await new Promise((r) => setTimeout(r, 50));

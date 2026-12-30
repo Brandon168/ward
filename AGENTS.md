@@ -29,6 +29,7 @@ node scripts/e2e-fields.mjs    # which login fields get the in-page menu, and th
 node scripts/e2e-otp.mjs      # the one-time code on the next page: otp.js's field rules in real pages; run after touching otp.js
 node scripts/e2e-signin.mjs   # sign in after filling: bwliteFill's submit rules in real pages; run after touching inpage.js's fill
 xvfb-run -a node scripts/e2e-qr.mjs       # Scan for one-time codes: a real tab capture and jsQR decode, and qrspot.js on images/SVG/canvas (no Vaultwarden needed); run after touching qr.js or qrspot.js
+SERVER=http://127.0.0.1:8099 node scripts/e2e-vault.mjs  # More, item actions, attachments, import/export, offline queue through the real popup; run after touching vault-tools.js or those
 node scripts/e2e-windows.mjs  # windows opened for a page show their buttons; Touch ID in the popup, going back to the page after an unlock, the save bar's one click (parts run side by side, each under xvfb-run); run after touching any of them
 ```
 

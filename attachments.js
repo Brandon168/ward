@@ -81,7 +81,7 @@ const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)
 
 // The "Attachments" block of an item's details or edit view. h: popup.js's element builder. onChange(): sync, then
 // draw the item again. guard(fn): the item's master password re-prompt, if it has one.
-export function attachmentsSection({ h, session, item, readOnly = item.raw?.edit === false, onChange, guard = (fn) => fn() }) {
+export function attachmentsSection({ h, session, item, readOnly = item.raw?.edit === false, onChange, guard = (fn) => fn(), pick }) {
   const error = h('p', { className: 'err', role: 'alert' }), list = h('div', {});
   const act = (button, fn) => guard(async () => {
     button.disabled = true;
@@ -104,6 +104,6 @@ export function attachmentsSection({ h, session, item, readOnly = item.raw?.edit
     if (file) act(add, async () => { add.textContent = 'Uploading…'; try { await uploadAttachment(session, item, file); await onChange(); } finally { add.textContent = 'Add file'; } });
     picker.value = '';
   } });
-  const add = !readOnly && button('Add file', () => picker.click(), 'link');
+  const add = !readOnly && button('Add file', () => (pick ? pick() : picker.click()), 'link');
   return h('div', {}, h('h2', {}, 'Attachments'), list, ...(add ? [add, picker] : []), error);
 }

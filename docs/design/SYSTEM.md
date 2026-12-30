@@ -102,8 +102,18 @@ copies drift ("design tokens in step").
   generator view with Use and Cancel (`generatorView({ use, back })`), as does the one-column list.
 - Archive (0.29.0): archiving is light and reversible, so it is a quiet `.link`, never `.danger` and never a
   confirmation. **Archive** (or **Unarchive** on an archived item) sits pushed right under the details, apart from Move to
-  trash. The list's last chip, **Archived**, is the only place archived items show; they have no Fill. The popup's chips
-  say "IDs" so all six fit the 300px column.
+  trash. **More > Archived** (the iPhone app: its Archived chip) is the only place archived items show; they have no Fill. The
+  popup's chips say "IDs" so they fit the 300px column.
+- More (0.30.0): the last chip opens `.list.nav`, rows of `button.item.nav` (a muted `.av.plain` icon, the name, a
+  `.count`) under `h2` sections. Picking a folder, collection, Favorites or Archived narrows the list; `.scope` under the
+  chips names it with a × to show everything. This replaces the Archived chip in the popup.
+- Item actions: one row of `.link`s under the details (`.inline.wrap.under`): Favorite, Move…, Clone, Attach…, then
+  Archive pushed right. Files sit above them under an `h2`.
+- Selecting several (`vault-tools.js` `bulkView`): `label.item.pick` rows with a checkbox, "Select all" and the count
+  above, one action row under the list with the destructive action as `.danger`. Anything that can't be undone gets its
+  own view that names what goes and says so; a re-prompt item asks for the master password there.
+- Waiting offline changes: the `.update` banner (`#pending`) with a `.link` "Review"; each change is a `.card` with its
+  choices.
 - Forms: `label` wraps its input (`field()`); checkboxes are `label.check`. A field with several controls (a login's URLs)
   is a `div.field` (same look as a label): its caption in a `span`, one `.inline` row per entry (input, then a `select`
   with an `ariaLabel`, then a `.quiet` remove icon), then a `.link` add button ("Add URL").

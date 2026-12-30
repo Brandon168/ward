@@ -79,7 +79,9 @@ jobs:
       - name: Offline and integration tests
         env:
           MAILPIT: http://localhost:8025
-        run: node test.mjs --integration
+        run: |
+          node scripts/test-standalone-modules.mjs
+          node test.mjs --integration
       - name: Build
         run: ./pack.sh
       - name: Shared iOS/Safari web UI checks

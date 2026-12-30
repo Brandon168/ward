@@ -227,10 +227,14 @@ export async function api(s, path, method = 'GET', body) {
 
 // --- vault --------------------------------------------------------------
 
-// Item types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity (Ward shows all four).
+// Item types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity, 5 SSH key.
 export const CARD_FIELDS = ['cardholderName', 'brand', 'number', 'expMonth', 'expYear', 'code'];
 export const IDENTITY_FIELDS = ['title', 'firstName', 'middleName', 'lastName', 'address1', 'address2', 'address3', 'city', 'state',
   'postalCode', 'country', 'company', 'email', 'phone', 'ssn', 'username', 'passportNumber', 'licenseNumber'];
+export const SSH_FIELDS = ['privateKey', 'publicKey', 'keyFingerprint'];
+// Per user and per share, so they can change without moving revisionDate: list entries re-read them on every sync.
+const placed = (c) => ({ archivedDate: c.archivedDate || undefined, fav: c.favorite || undefined, folder: c.folderId || undefined,
+  cols: c.collectionIds?.length ? c.collectionIds : undefined, org: c.organizationId || undefined });
 const nonEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 // Brand from the card number's prefix, with Bitwarden's brand names.
 export function cardBrand(number) {
@@ -251,25 +255,31 @@ const collator = { compare: (a, b) => (collatorObj ||= new Intl.Collator()).comp
 // Custom fields (Bitwarden's text 0, hidden 1, checkbox 2 and linked 3 fields), as { type, name, value, linkedId? }.
 const decFields = (c, key) => (c.fields?.length ? Promise.all(c.fields.map(async (f) => ({ type: f.type ?? 0,
   name: await decStr(f.name, key), value: await decStr(f.value, key), ...(f.linkedId != null && { linkedId: f.linkedId }) }))) : undefined);
+export async function organizationKeys(profile, userKey) {
+  const priv = profile.privateKey && (await decrypt(profile.privateKey, userKey)), keys = {};
+  for (const o of profile.organizations || []) if (o.key) keys[o.id] = await rsaDecrypt(o.key, priv);
+  return keys;
+}
 // prev: Map of id -> earlier result; entries whose revisionDate is unchanged are reused instead of decrypted again.
 // full: also decrypt custom fields (an item opened in the popup; the list never needs them, so a sync skips them).
 export async function decryptVault(sync, userKey, prev, full) {
-  const priv = sync.profile.privateKey && (await decrypt(sync.profile.privateKey, userKey));
-  const orgKeys = {};
-  for (const o of sync.profile.organizations || []) if (o.key) orgKeys[o.id] = await rsaDecrypt(o.key, priv);
-  const out = await Promise.all(sync.ciphers.filter((c) => [1, 2, 3, 4].includes(c.type) && !c.deletedDate).map(async (c) => {
-    // Archiving is per user (Vaultwarden keeps it apart from the cipher), so it doesn't move revisionDate.
-    const archivedDate = c.archivedDate || undefined, old = prev?.get(c.id);
-    if (old?.rev === c.revisionDate) return withDomains(old.archivedDate === archivedDate ? old : { ...old, archivedDate, ...(old.raw && { raw: c }) });
+  const orgKeys = await organizationKeys(sync.profile, userKey);
+  const out = await Promise.all(sync.ciphers.filter((c) => [1, 2, 3, 4, 5].includes(c.type) && !c.deletedDate).map(async (c) => {
+    // Archive, favorite and folder are per user (Vaultwarden keeps them apart from the cipher).
+    const where = placed(c), old = prev?.get(c.id);
+    if (old?.rev === c.revisionDate) return withDomains(Object.entries(where).every(([k, v]) => String(old[k]) === String(v)) ? old
+      : { ...old, ...where, ...(old.raw && { raw: c }) });
     try {
       const key = c.key ? await decrypt(c.key, orgKeys[c.organizationId] || userKey) : orgKeys[c.organizationId] || userKey;
       if (c.type !== 1) { // Ward: secure notes, cards, identities. uris: [] keeps them out of every site match.
         const [name, notes] = await Promise.all([c.name, c.notes].map((x) => decStr(x, key)));
         const base = { id: c.id, rev: c.revisionDate, type: c.type, raw: c, key, name, notes, uris: [],
-          archivedDate, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined, fields: full ? await decFields(c, key) : undefined };
+          ...where, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined, fields: full ? await decFields(c, key) : undefined };
         const dec = async (obj, fields) => nonEmpty(Object.fromEntries(await Promise.all(fields.map(async (k) => [k, await decStr(obj?.[k], key)]))));
         if (c.type === 3) return { ...base, card: await dec(c.card, CARD_FIELDS) };
         if (c.type === 4) return { ...base, identity: await dec(c.identity, IDENTITY_FIELDS) };
+        // the private key is decrypted only when the item is opened: list entries never hold it
+        if (c.type === 5) return { ...base, sshKey: await dec(c.sshKey, full ? SSH_FIELDS : SSH_FIELDS.slice(1)) };
         return base;
       }
       const l = c.login || {};
@@ -283,7 +293,7 @@ export async function decryptVault(sync, userKey, prev, full) {
       const history = full && c.passwordHistory?.length ? await Promise.all(c.passwordHistory.map(async (p) =>
         ({ password: await decStr(p.password, key), at: typeof p.lastUsedDate === 'string' ? p.lastUsedDate : undefined }))) : undefined;
       return withDomains({ id: c.id, rev: c.revisionDate, raw: c, key, name, notes, username, password, totp, uris, m, passkeys, history,
-        fields: full ? await decFields(c, key) : undefined, archivedDate, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }); // undefined keeps the cached JSON small
+        fields: full ? await decFields(c, key) : undefined, ...where, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }); // undefined keeps the cached JSON small
     } catch (e) {
       console.warn('Skipping undecryptable item', c.id, e);
     }
@@ -308,7 +318,7 @@ async function encFields(c, v, key) {
   }));
   c.fields = out.length ? out : null;
 }
-// Ward: notes, cards and identities. v: { type, name, notes, card?, identity?, fields? }; fields this client doesn't
+// Ward: notes, cards, identities and SSH keys. v: { type, name, notes, card?, identity?, sshKey?, fields? }; fields this client doesn't
 // show (attachments, password history) are sent back untouched, as for logins.
 async function saveOther(s, userKey, item, v, type) {
   if (item?.raw?.edit === false) throw new Error('This item is read-only');
@@ -322,6 +332,7 @@ async function saveOther(s, userKey, item, v, type) {
   if (type === 2) c.secureNote = { type: 0, ...(c.secureNote || {}) };
   if (type === 3) c.card = await enc(CARD_FIELDS, { ...v.card, brand: v.card?.brand || cardBrand(v.card?.number) }, c.card);
   if (type === 4) c.identity = await enc(IDENTITY_FIELDS, v.identity, c.identity);
+  if (type === 5) c.sshKey = await enc(SSH_FIELDS, v.sshKey, c.sshKey);
   await encFields(c, v, key);
   return send(s, item, c);
 }
@@ -336,7 +347,7 @@ async function send(s, item, c) {
 
 export async function saveCipher(s, userKey, item, v) {
   const type = item?.raw?.type ?? v?.type ?? 1;
-  if ([2, 3, 4].includes(type)) return saveOther(s, userKey, item, v, type);
+  if ([2, 3, 4, 5].includes(type)) return saveOther(s, userKey, item, v, type);
   if (item?.raw?.edit === false) throw new Error('This login is read-only');
   if (item && (!item.raw || typeof item.raw !== 'object' || !item.id)) throw new Error('Login data is incomplete; sync and try again');
   if (!v || !Array.isArray(v.uris)) throw new Error('Login URLs are invalid');

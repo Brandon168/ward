@@ -219,12 +219,16 @@
   Never on page load, never for a login that asks for the master password. Settings > Autofill "Sign in automatically
   after filling" (on by default, as 1Password ships it) with a per-site off list and a "Don't sign in automatically on
   <site>" button for the current page. `scripts/e2e-signin.mjs` checks the form rules in Chromium.
+- Parity wave (0.30.0, extension): Trash (restore, delete forever), folders, favorites, collections, SSH keys, clone,
+  bulk actions, attachments, Bitwarden JSON/CSV import and export, vault health, Send editing and an offline edit queue
+  with a conflict screen. All in modules loaded when opened. Not included: SSO, organization policies and admin,
+  Emergency Access, Duo two-step, encrypted export. The queue is sent while Ward is open, not from the background.
+
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
    platform ("Windows Hello" on Windows). Try Windows Hello
    (Windows 11 25H2 and Chrome 147 or newer are needed for PRF).
-2. Offline edit queue (edits made offline are sent on reconnect; the server's `lastKnownRevisionDate` refuses
-   conflicts).
+2. Send the offline edit queue from the service worker too, without waiting for Ward to be opened.
 3. Security review leftovers: M4 (server-controlled equivalent domains and match types), L2, L4, L5, M6
    (replace Never lock with Touch ID).
 4. Cards and identities: card fill in more payment providers' frames as they turn up; Ward's in-page menu
