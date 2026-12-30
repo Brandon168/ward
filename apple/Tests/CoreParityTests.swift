@@ -62,9 +62,20 @@ private func pinTests() throws {
     try expect(!store().isSet)
     try expect(fails { _ = try store().unlock("1234", passwordAt:now) } as? PinError == .notSet)
     try expect(fails { try store().set("", key:userKey) } as? PinError == .empty)
-    // The real 600,000 rounds, once.
+    // A record made by pin.js createRecord(…, persist: true): PIN "2468",
+    // account "acct", vault key bytes 0…63. Synthetic.
+    let salt = Data(base64Encoded:"sv8LLK7R02wfsv/hQ3HU8RDJeh0L6w1iz2Jrx1gFPjA=")!
+    let derived = try PinStore.savedKDF.derive("2468", salt)
+    try expect(derived.base64EncodedString() == "B9+FSI2LbU9cxGKxka/ZFow4giCPKiyXrB7bV2izcsM=")
+    let webIv = Data(base64Encoded:"W4OL/538g+nu8k1C")!
+    let webSealed = Data(base64Encoded:"E8STMeKJlOYVcYss8ymxzvv/8KRL53tvEIbji4aB1pdRSvkPVCYZlhYqNKE1P1joM3HUaBY61YOAAFedyQYMYA18+/BFB71aiVwpAVDOhNg=")!
+    let web = try AES.GCM.open(AES.GCM.SealedBox(combined:webIv + webSealed), using:SymmetricKey(data:derived),
+                               authenticating:Data("acct".utf8))
+    try expect(web == Data((0..<64).map { UInt8($0) }))
+    // The saved PIN uses it; the in-memory one stays on PBKDF2.
     try store().set("1234", key:userKey)
     try expect(store().isSet)
+    try expect(store().backing.update { $0?.kdf } == .argon2id(iterations:3, memory:64, parallelism:4))
     try expect(store().unlock("1234", passwordAt:now).bytes == userKey.bytes)
     // Sealed on disk, and useless under another account's id.
     let sealed = try Data(contentsOf:file)
@@ -72,7 +83,6 @@ private func pinTests() throws {
     _ = fails { _ = try store("other").unlock("1234", passwordAt:now) }
 
     var quick = store()
-    quick.rounds = 1000
     try quick.set("9999", key:userKey)
     for remaining in [4, 3, 2, 1] {
         try expect(fails { _ = try quick.unlock("0000", passwordAt:now) } as? PinError == .wrong(remaining:remaining))
@@ -101,6 +111,8 @@ private func pinTests() throws {
     session.rounds = 1000
     try session.set("pass phrase", key:userKey)
     try expect(session.unlock("pass phrase", passwordAt:.distantPast).bytes == userKey.bytes)
+    try expect(session.backing.update { $0?.kdf } == .pbkdf2(iterations:1000))
+    try expect(PinStore(accountId:"a", backing:MemoryPinBacking()).rounds == 600_000)
     try expect(!exists(file))
 
     let suite = "ward.parity." + UUID().uuidString
@@ -157,9 +169,8 @@ private func accountTests() throws {
     defer { defaults.removePersistentDomain(forName:suite) }
     for profile in [a, b] {
         LockPreferences(defaults:defaults, prefix:profile.namespace).timeoutMinutes = 5
-        var pin = PinStore(accountId:profile.accountId,
+        let pin = PinStore(accountId:profile.accountId,
                            backing:FilePinBacking(folder:registry.folder(profile), key:deviceKey, accountId:profile.accountId))
-        pin.rounds = 1000
         try pin.set("1", key:userKey)
         try OfflineQueue(folder:registry.folder(profile), key:deviceKey, accountId:profile.accountId)
             .add(.delete, UUID().uuidString, revision:"r1")
