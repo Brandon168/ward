@@ -1,11 +1,164 @@
 /* Safari sizes its floating popover from the content. 100dvh alone
    feeds its initial 50pt height back into that measurement. */
 @media (max-width: 340px) { html:has(script[src="safari.js"]) body { min-height: 480px; } }
+:root {
+  --sa-top: env(safe-area-inset-top, 0px);
+  --sa-right: env(safe-area-inset-right, 0px);
+  --sa-bottom: env(safe-area-inset-bottom, 0px);
+  --sa-left: env(safe-area-inset-left, 0px);
+  --duo-rail: 0px;
+  --duo-rail-top: 0px;
+  --duo-rail-bottom: 0px;
+  --duo-band-lift: 0px;
+  --duo-band-trailing: 0px;
+}
+/* Full-screen edge-to-edge iPhone & iPhone Duo layout: no boxed safe-area padding on body,
+   no artificial 560px column cap, content scrolls under top/bottom safe areas, and Duo poses
+   place actions in the 84pt side rail (closed / landscape) or lift the top bar beside the
+   top-right clock/camera (open portrait). */
 :root:not(.popup) body:not(.window) {
   min-width: 0;
   height: 100dvh;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: 0;
+  overflow: hidden;
 }
+:root:not(.popup) body:not(.window) > main {
+  max-width: none;
+  margin: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: max(12px, calc(var(--sa-top) - var(--duo-band-lift)))
+           max(12px, var(--sa-right))
+           calc(var(--sa-bottom) + 20px)
+           max(12px, var(--sa-left));
+}
+:root:not(.popup) body:not(.window) > main.has-header,
+:root:not(.popup) body:not(.window) > main.has-split {
+  overflow: hidden;
+  padding-bottom: 0;
+}
+:root:not(.popup) body:not(.window) > main.has-split {
+  padding-left: 0;
+  padding-right: 0;
+}
+:root:not(.popup) body:not(.window) > main.has-header .list {
+  padding-bottom: calc(var(--sa-bottom) + 16px);
+}
+:root:not(.popup) body:not(.window) > main.has-split .bar.top {
+  margin: 0;
+  min-height: var(--duo-band-lift);
+  padding: 0 calc(max(12px, var(--sa-right)) + var(--duo-band-trailing)) 8px max(12px, var(--sa-left));
+}
+:root:not(.popup) body:not(.window) > main:not(.has-split) > .bar {
+  margin-top: 0;
+  min-height: var(--duo-band-lift);
+  padding-right: var(--duo-band-trailing);
+}
+:root:not(.popup) body:not(.window) > main.has-split .split {
+  margin: 0;
+  grid-template-columns: clamp(230px, 40%, 310px) minmax(0, 1fr);
+}
+:root:not(.popup) body:not(.window) > main.has-split .side {
+  padding: 8px 8px 0 max(12px, var(--sa-left));
+}
+:root:not(.popup) body:not(.window) > main.has-split .side .list {
+  padding-bottom: calc(var(--sa-bottom) + 16px);
+}
+:root:not(.popup) body:not(.window) > main.has-split .detail {
+  padding: 14px max(16px, var(--sa-right)) calc(var(--sa-bottom) + 20px) 16px;
+}
+:root:not(.popup) body:not(.window) > main.has-gate {
+  padding-top: calc(var(--sa-top) + 16px);
+}
+/* Action group: inline inside .bar normally; fixed vertical rail inside the Duo side strip when active. */
+.rail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex: none;
+}
+:root[data-duo-rail="right"] body:not(.window) > main {
+  padding-right: calc(var(--duo-rail) + 10px);
+}
+:root[data-duo-rail="left"] body:not(.window) > main {
+  padding-left: calc(var(--duo-rail) + 10px);
+}
+:root[data-duo-rail="right"] body:not(.window) > main.has-split {
+  padding-right: var(--duo-rail);
+}
+:root[data-duo-rail="left"] body:not(.window) > main.has-split {
+  padding-left: var(--duo-rail);
+}
+:root[data-duo-rail="right"] body:not(.window) > main.has-split .bar.top {
+  padding-right: 12px;
+}
+:root[data-duo-rail="left"] body:not(.window) > main.has-split .bar.top {
+  padding-left: 12px;
+}
+:root[data-duo-rail="right"] body:not(.window) > main.has-split .detail {
+  padding-right: 16px;
+}
+:root[data-duo-rail="left"] body:not(.window) > main.has-split .side {
+  padding-left: 12px;
+}
+:root[data-duo-rail="right"] .rail-actions,
+:root[data-duo-rail="left"] .rail-actions {
+  position: fixed;
+  top: var(--duo-rail-top);
+  bottom: var(--duo-rail-bottom);
+  width: var(--duo-rail);
+  z-index: 15;
+  margin: 0;
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+:root[data-duo-rail="right"] .rail-actions { right: 0; }
+:root[data-duo-rail="left"] .rail-actions { left: 0; }
+:root[data-duo-rail="right"] .rail-actions button,
+:root[data-duo-rail="left"] .rail-actions button {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--fg);
+}
+:root[data-duo-rail="right"] .rail-actions button:active:not(:disabled),
+:root[data-duo-rail="left"] .rail-actions button:active:not(:disabled) {
+  background: var(--raised);
+}
+:root[data-duo-rail="right"] .bar.top-single,
+:root[data-duo-rail="left"] .bar.top-single {
+  margin-bottom: 6px;
+  min-height: 24px;
+}
+/* Delete / Move to trash control */
+.delete-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.delete-row button.danger { margin-left: 0; }
+.delete-row button.danger.confirm {
+  background: var(--err);
+  border-color: var(--err);
+  color: #fff;
+  font-weight: 600;
+}
+.delete-note { font-size: 12.5px; color: var(--muted); }
 /* Filter chips: matching pills across All, Logins, Notes, Cards, IDs with a gliding active indicator. */
 nav.kinds {
   position: relative;

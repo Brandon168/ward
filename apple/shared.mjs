@@ -89,9 +89,10 @@ function project(vault, here, recent, textOf, siteHost) {
 
 function vaultLayout(pane, search, buttons, kinds, list, status, update, foot) {
   const brand = h('span', { className: 'brand' }, 'Ward');
-  if (pane) render(h('div', { className: 'bar top' }, brand, search, ...buttons), update,
+  const actions = h('div', { className: 'rail-actions' }, ...buttons);
+  if (pane) render(h('div', { className: 'bar top' }, brand, search, actions), update,
     h('div', { className: 'split' }, h('div', { className: 'side' }, kinds, list, status, foot), pane));
-  else render(h('div', { className: 'bar' }, brand, ...buttons), update, search, kinds, list, status, foot);
+  else render(h('div', { className: 'bar top-single' }, brand, actions), update, search, kinds, list, status, foot);
 }
 
 function detailHead(item, ...buttons) {

@@ -86,6 +86,7 @@ struct Item {
     func detail() throws -> Object {
         guard allowed else { throw Failure.authentication }
         var result = summary
+        result["edit"] = raw["edit"] as? Bool != false
         result["revision"] = raw.str("revisionDate")
         result["notes"] = try key.text(raw.str("notes"))
         if type == 1 {

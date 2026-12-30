@@ -1,7 +1,8 @@
 // Only the bundled top-level Apple application owns this channel. Web pages
 // never receive a bridge, vault data or an event handler.
 const waiting = new Map();
-let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null;
+let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null, onLayout = null;
+window.wardLayout = () => onLayout?.();
 const NEW_TYPES = [[1, 'Login', 'key', 'var(--accent)'], [2, 'Secure Note', 'note', '#6b7280'], [3, 'Card', 'card', '#374151'], [4, 'Identity', 'person', '#0891b2']];
 const CHIP_KINDS = [[0, 'All'], [1, 'Logins'], [2, 'Notes'], [3, 'Cards'], [4, 'IDs']];
 const totpTimers = new Set();
@@ -215,8 +216,19 @@ function openNewMenu(anchor) {
   function place() {
     const rect = anchor.getBoundingClientRect();
     const mw = menu.offsetWidth || 196, mh = menu.offsetHeight || 192;
-    const left = Math.max(12, Math.min(rect.right - mw, innerWidth - mw - 12));
-    const top = rect.bottom + 6 + mh <= innerHeight - 12 ? rect.bottom + 6 : Math.max(12, rect.top - mh - 6);
+    const rail = document.documentElement.dataset.duoRail || '';
+    const railW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--duo-rail')) || 0;
+    let left, top;
+    if (rail === 'right') {
+      left = Math.max(12, Math.min(rect.left, innerWidth - railW) - mw - 8);
+      top = Math.max(12, Math.min(rect.top, innerHeight - mh - 12));
+    } else if (rail === 'left') {
+      left = Math.min(innerWidth - mw - 12, Math.max(rect.right, railW) + 8);
+      top = Math.max(12, Math.min(rect.top, innerHeight - mh - 12));
+    } else {
+      left = Math.max(12, Math.min(rect.right - mw, innerWidth - mw - 12));
+      top = rect.bottom + 6 + mh <= innerHeight - 12 ? rect.bottom + 6 : Math.max(12, rect.top - mh - 6);
+    }
     menu.style.left = left + 'px';
     menu.style.top = top + 'px';
   }
@@ -382,6 +394,11 @@ function showList() {
     select(next.item, split);
   };
   vaultLayout(pane, h('header', {}, icon('search'), q), buttons, kinds, list, status);
+  onLayout = () => {
+    if (!kinds.isConnected) return;
+    updateChips(false);
+    if (closeNewMenu) dispatchEvent(new Event('resize'));
+  };
   updateChips(false);
   draw(false);
   if (matchMedia('(pointer:fine)').matches) q.focus();
@@ -451,6 +468,34 @@ function totpRow(i) {
   return row;
 }
 
+function deleteControl(i) {
+  if (context.fillOnly || !i.id || i.edit === false) return null;
+  const wrap = h('div', {className:'delete-row'});
+  const showIdle = () => {
+    const trigger = h('button', {
+      type:'button', className:'danger', title:'Move to trash (restorable for 30 days)',
+      onclick:showConfirm
+    }, 'Move to trash');
+    wrap.replaceChildren(trigger);
+  };
+  const showConfirm = () => {
+    const confirmBtn = button('Confirm move to trash', async () => {
+      await request('delete', {id:i.id});
+      request('haptic', {style:'success'}).catch(() => {});
+      current = editing = chosen = null;
+      await refresh();
+    }, 'danger confirm');
+    const cancelBtn = h('button', {type:'button', className:'link', onclick:showIdle}, 'Cancel');
+    wrap.replaceChildren(
+      h('span', {className:'delete-note'}, 'Moves to Vaultwarden trash (30 days).'),
+      h('div', {className:'inline'}, confirmBtn, cancelBtn)
+    );
+    confirmBtn.focus();
+  };
+  showIdle();
+  return wrap;
+}
+
 function facts(i) {
   const actions = actionsFor(typeOf(i), !!context.canFill, !!context.fillOnly);
   const cells = [];
@@ -494,11 +539,11 @@ function facts(i) {
   }
   const fill = mode => request('fill', {id:i.id, mode});
   return [detailHead(i,
-    (actions & 2) && button('Edit', () => edit(i))), (actions & 1) &&
+    (actions & 2) && i.edit !== false && button('Edit', () => edit(i))), (actions & 1) &&
     h('div', {className:'inline wrap'}, button('Fill', () => fill('form'), 'primary'),
       (actions & 4) && button('Fill username', () => fill('username')), (actions & 8) && button('Fill password', () => fill('password'))),
     !context.fillOnly && i.type === 2 && i.notes && h('div', {className:'inline'}, button('Share with Send', () => request('openSend', {id:i.id}))),
-    h('div', {className:'details card'}, ...cells), alertLine()].filter(Boolean);
+    h('div', {className:'details card'}, ...cells), deleteControl(i), alertLine()].filter(Boolean);
 }
 function back() {
   viewSlide = -1;
@@ -512,9 +557,11 @@ function back() {
 function single(slideIn = true) {
   closeNewMenu?.(false);
   clearTotpTimers();
+  onLayout = null;
   if (slideIn) viewSlide = 1;
   const backBtn = h('button', {type:'button', className:'back-btn', title:'Back', ariaLabel:'Back', onclick:back}, icon('back', 18));
-  render(h('div', {className:'bar'}, backBtn, tool('lock', 'Lock vault', lock)), ...facts(current));
+  const actions = h('div', {className:'rail-actions'}, tool('lock', 'Lock vault', lock));
+  render(h('div', {className:'bar'}, backBtn, actions), ...facts(current));
   if (matchMedia('(pointer:fine)').matches) backBtn.focus();
 }
 function caption(key) {
@@ -545,8 +592,9 @@ function edit(i) {
     url.focus();
   }, 'link');
   const itemKind = KINDS.find(([k]) => k === typeOf(i))[2];
+  onLayout = null;
   viewSlide = 1;
-  render(h('div', {className:'bar'}, title(i.id ? 'Edit item' : 'New ' + itemKind), tool('lock', 'Lock vault', lock)),
+  render(h('div', {className:'bar'}, title(i.id ? 'Edit item' : 'New ' + itemKind), h('div', {className:'rail-actions'}, tool('lock', 'Lock vault', lock))),
     form(async () => {
       const item = {...i, name:name.value, notes:notes.value};
       if (section) item[section] = Object.fromEntries(extras.map(([key, control]) => [key,control.value]));
@@ -561,7 +609,7 @@ function edit(i) {
     }, field('Name', name), login && field('Username', user), login && field('Password', password),
     login && urlRows, login && add, login && field('One-time code secret', totp),
     extras.map(([key, control]) => field(caption(key),control)),
-    field('Notes', notes), submit('Save'), button('Cancel', back, 'link')));
+    field('Notes', notes), submit('Save'), button('Cancel', back, 'link'), deleteControl(i)));
   name.focus();
 }
 document.addEventListener('keydown', e => {
