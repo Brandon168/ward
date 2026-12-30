@@ -45,7 +45,8 @@ private struct VaultScreen: View {
     var body: some View {
         ZStack {
             if layout.usesSplit { split } else { stack }
-            if layout.usesRail {
+            // In one column an open item has the system's Back button in that same gutter.
+            if layout.usesRail && (layout.usesSplit || model.selection == nil) {
                 WardRail(layout: layout) { VaultActions(model: model).menuStyle(.button).buttonStyle(WardIconStyle()) }
             }
             if layout.usesBand { band }

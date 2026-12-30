@@ -9,10 +9,14 @@ struct ItemListView: View {
     @State private var deletingPicked = false
 
     var body: some View {
-        list
-            .safeAreaInset(edge: .top, spacing: 0) { FilterBar(model: model) }
-            .refreshable { await model.refresh() }
-            .overlay { empty }
+        // Stacked, not inset: inside the list's safe area the chips never drew under the search drawer.
+        VStack(spacing: 0) {
+            FilterBar(model: model)
+            list
+                .refreshable { await model.refresh() }
+                .overlay { empty }
+        }
+            .background(WardPalette.groupedBg.ignoresSafeArea())
             .navigationTitle(split ? "Ward" : title)
             .navigationBarTitleDisplayMode(.inline)
             // Beside the clock the lifted bar carries search and actions instead.
@@ -311,6 +315,8 @@ private struct FilterBar: View {
             .padding(.vertical, 6)
         }
         .scrollIndicators(.hidden)
+        // Without this the chips slide on under the clock and camera beside them.
+        .clipped()
         .background(WardPalette.groupedBg)
         .animation(reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.18), value: model.filter)
     }

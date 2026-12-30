@@ -207,6 +207,7 @@ struct SignInView: View {
                     .wardRow()
                 SecureField("Master password", text: $model.password)
                     .textContentType(.password)
+                    .submitLabel(.go)
                     .onSubmit { model.signIn() }
                     .wardRow()
             }
