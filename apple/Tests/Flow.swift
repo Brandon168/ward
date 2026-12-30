@@ -210,6 +210,19 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         refuses { _ = try Site("http://example.org") }
         refuses { _ = try key.decrypt(item.login.str("password")+"A") }
         try check(otp("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8",now:59) == "94287082")
+        let totp59 = try otpDetails("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8",now:59)
+        try check(totp59.code == "94287082" && totp59.left == 1 && totp59.period == 30)
+        let totp60 = try otpDetails("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8",now:60)
+        try check(totp60.left == 30 && totp60.period == 30 && totp60.code != totp59.code)
+        let totpMid = try otpDetails("JBSWY3DPEHPK3PXP",now:74.9)
+        try check(totpMid.code.count == 6 && totpMid.left == 16 && totpMid.period == 30)
+        let totp60s119 = try otpDetails("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=6&period=60&algorithm=SHA256",now:119)
+        let totp60s120 = try otpDetails("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=6&period=60&algorithm=SHA256",now:120)
+        try check(totp60s119.left == 1 && totp60s119.period == 60 && totp60s120.left == 60 && totp60s120.period == 60 && totp60s119.code != totp60s120.code)
+        refuses { _ = try otpDetails("") }
+        refuses { _ = try otpDetails("JBSWY3DPEHPK3PXP",now:-1) }
+        refuses { _ = try otpDetails("JBSWY3DPEHPK3PXP",now:.nan) }
+        refuses { _ = try otpDetails("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=0",now:59) }
         let pk = try item.passkeys()[0], hash = Data("challenge".utf8).digest
         let assertion = try measure("Passkey") { try pk.sign(rp:site.host,hash:hash) }
         let secret = try key.text(item.login.rows("fido2Credentials")[0].str("keyValue"))
@@ -462,6 +475,72 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         _ = try await noteSession.call("save",["item":["id":noteId,"type":2,"revision":"r1","name":"Meeting note updated","notes":"Updated body"]])
         let noteUpdated = try await noteSession.call("detail",["id":noteId])
         try check(noteUpdated.str("name") == "Meeting note updated" && noteUpdated.str("notes") == "Updated body")
+        // Session totp action: live code + remaining seconds + period, reprompt enforcement,
+        // missing/unknown/codeless rejection, and locked rejection.
+        let totpDir = folder.appendingPathComponent("totp-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:totpDir,withIntermediateDirectories:false)
+        let totpStorage = Storage(folder:totpDir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in pair.1.bytes },enroll:{_,_ in})
+        var totpState = pair.0
+        var openTotp = try vault.encode(["name":"Open OTP","username":"u@example.org","password":"example-only-pw","totp":"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=60"])
+        let openTotpId = UUID().uuidString
+        openTotp["id"] = openTotpId
+        var guardedTotp = try vault.encode(["name":"Guarded OTP","username":"g@example.org","password":"example-only-pw","totp":"JBSWY3DPEHPK3PXP"])
+        let guardedTotpId = UUID().uuidString
+        guardedTotp["id"] = guardedTotpId
+        guardedTotp["reprompt"] = 1
+        var noTotp = try vault.encode(["name":"No OTP","username":"n@example.org","password":"example-only-pw"])
+        let noTotpId = UUID().uuidString
+        noTotp["id"] = noTotpId
+        totpState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[openTotp,guardedTotp,noTotp]] as Object).json()
+        try totpStorage.commit(&totpState,replacing:nil)
+        var promptReply = "wrong-password"
+        var promptCount = 0
+        let totpSession = Session(storage:{totpStorage},transport:noteServer.send,publish:{ _ in },prompt:{ _ in
+            promptCount += 1
+            return promptReply
+        },copy:{ _ in })
+        // Locked vault rejects totp.
+        do {
+            _ = try await totpSession.call("totp",["id":openTotpId])
+            fatalError("Locked session returned TOTP")
+        } catch Failure.locked {}
+        _ = try await totpSession.unlockBiometric()
+        // Valid item returns code, left and period.
+        let openResult = try await totpSession.call("totp",["id":openTotpId])
+        let openCode = openResult.str("code")
+        let openLeft = openResult["left"] as? Int ?? 0
+        let openPeriod = openResult["period"] as? Int ?? 0
+        try check(openCode.count == 6 && openCode.allSatisfy(\.isNumber) && (1...60).contains(openLeft) && openPeriod == 60)
+        // Missing id, unknown id and item without totp are rejected.
+        do {
+            _ = try await totpSession.call("totp",[:])
+            fatalError("Missing id accepted for totp")
+        } catch Failure.invalid {}
+        do {
+            _ = try await totpSession.call("totp",["id":UUID().uuidString])
+            fatalError("Unknown id accepted for totp")
+        } catch Failure.changed {}
+        do {
+            _ = try await totpSession.call("totp",["id":noTotpId])
+            fatalError("Item without totp accepted")
+        } catch Failure.invalid {}
+        // Reprompt item rejects wrong master password, then accepts the right one and caches the grant.
+        do {
+            _ = try await totpSession.call("totp",["id":guardedTotpId])
+            fatalError("Wrong reprompt password returned TOTP")
+        } catch Failure.authentication {}
+        try check(promptCount == 1)
+        promptReply = password
+        let guardedResult = try await totpSession.call("totp",["id":guardedTotpId])
+        try check(guardedResult.str("code").count == 6 && (1...30).contains(guardedResult["left"] as? Int ?? 0) && guardedResult["period"] as? Int == 30 && promptCount == 2)
+        let guardedAgain = try await totpSession.call("totp",["id":guardedTotpId])
+        try check(guardedAgain.str("code").count == 6 && promptCount == 2)
+        await totpSession.lock()
+        do {
+            _ = try await totpSession.call("totp",["id":openTotpId])
+            fatalError("Relocked session returned TOTP")
+        } catch Failure.locked {}
+        print("TOTP details, rollover, and Session totp checks passed")
         // AutoFill identity publish retries cleanly after a disabled-store failure, preserves
         // call ordering, skips disallowed items, and survives a malformed passkey record.
         let afDir = folder.appendingPathComponent("af-" + UUID().uuidString)

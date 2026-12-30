@@ -223,7 +223,7 @@ struct VaultKey {
     }
 }
 
-func otp(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) throws -> String {
+func otpDetails(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) throws -> (code: String, left: Int, period: Int) {
     var seed = input, digits = 6, period = 30, algorithm = "SHA1"
     if input.lowercased().hasPrefix("otpauth:") {
         let query = URLComponents(string: input)?.queryItems ?? []
@@ -233,7 +233,7 @@ func otp(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) thro
         period = Int(get("period") ?? "30") ?? 0
         algorithm = (get("algorithm") ?? algorithm).uppercased().replacingOccurrences(of: "-", with: "")
     }
-    guard [6,8].contains(digits), (1...86400).contains(period) else { throw Failure.invalid }
+    guard [6,8].contains(digits), (1...86400).contains(period), now.isFinite, now >= 0 else { throw Failure.invalid }
     var key = Data(), bits = 0, buffer: UInt8 = 0
     for ch in seed.uppercased() where !ch.isWhitespace && ch != "=" && ch != "-" {
         guard let v = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567").firstIndex(of: ch) else { throw Failure.invalid }
@@ -244,7 +244,9 @@ func otp(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) thro
         }
     }
     guard !key.isEmpty else { throw Failure.invalid }
-    let counter = withUnsafeBytes(of: UInt64(now / Double(period)).bigEndian) { Data($0) }
+    let seconds = UInt64(floor(now))
+    let window = UInt64(period)
+    let counter = withUnsafeBytes(of: (seconds / window).bigEndian) { Data($0) }
     func sign<H: HashFunction>(_ h: H.Type) -> Data { Data(HMAC<H>.authenticationCode(for: counter, using: SymmetricKey(data: key))) }
     let tag: Data
     switch algorithm {
@@ -255,5 +257,11 @@ func otp(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) thro
     }
     let offset = Int(tag.last! & 15)
     let number = tag[offset..<offset+4].reduce(0) { ($0 << 8) | Int($1) } & 0x7fffffff
-    return String(("00000000" + String(number)).suffix(digits))
+    let code = String(("00000000" + String(number)).suffix(digits))
+    let left = period - Int(seconds % window)
+    return (code: code, left: left, period: period)
+}
+
+func otp(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) throws -> String {
+    try otpDetails(input, now: now).code
 }
