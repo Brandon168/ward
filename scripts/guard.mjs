@@ -110,7 +110,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // pageScriptsBytes is unchanged.
 // 442,000 -> 443,000 (2026-12-30): Archive (0.29.0): archive/unarchive calls in bw.js, the Archived chip and the details'
 // Archive link in popup.js, and archived items kept out of the service worker's matching (~850 bytes over; no page scripts).
-const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 443_000 };
+// 443,000 -> 545,000 (2026-12-30): the parity wave (0.30.0): attachments, import/export, vault health and the offline
+// edit queue (~31 KB), Send editing (~6.5 KB), and Trash, folders, favorites, collections, SSH keys, clone and bulk
+// actions (~55 KB). The new screens are modules the popup imports only when one is opened; no page scripts.
+const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 545_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
