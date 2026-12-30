@@ -25,10 +25,47 @@ private struct OcclusionProbe: View {
     }
 }
 
-// Reports touches, so reading and scrolling keep an open vault open.
+// Reports touches so reading keeps an open vault open, and dismisses the search keyboard on a tap outside inputs.
 private final class ActivityWindow: UIWindow {
+    private var tapStart: CGPoint?
+    private var tapKept = false
+
     override func sendEvent(_ event: UIEvent) {
-        if event.type == .touches { (rootViewController as? Host)?.active() }
+        if event.type == .touches, let host = rootViewController as? Host {
+            host.active()
+            if host.vaultOpened, host.presentedViewController == nil,
+               let touches = event.allTouches, touches.count == 1, let touch = touches.first,
+               touch.window === self {
+                switch touch.phase {
+                case .began:
+                    tapStart = touch.location(in: self)
+                    tapKept = Host.keepsKeyboard(touch)
+                case .moved:
+                    if let start = tapStart {
+                        let p = touch.location(in: self)
+                        if hypot(p.x - start.x, p.y - start.y) > 14 { tapStart = nil }
+                    }
+                case .ended:
+                    let shouldDismiss = tapStart != nil && !tapKept
+                    tapStart = nil
+                    tapKept = false
+                    super.sendEvent(event)
+                    if shouldDismiss {
+                        endEditing(true)
+                        dismissKeyboard()
+                    }
+                    return
+                case .cancelled:
+                    tapStart = nil
+                    tapKept = false
+                default:
+                    break
+                }
+            } else {
+                tapStart = nil
+                tapKept = false
+            }
+        }
         super.sendEvent(event)
     }
 }
@@ -272,6 +309,14 @@ final class Host: UIViewController {
         host.view.backgroundColor = Gate.bg
         vaultView = host
         embed(host,below:gate)
+    }
+    static func keepsKeyboard(_ touch: UITouch) -> Bool {
+        var current: UIView? = touch.view
+        while let view = current {
+            if view is UITextField || view is UITextView || view is UISearchBar { return true }
+            current = view.superview
+        }
+        return KeyboardKeepView.contains(touch)
     }
     private func lockedScreenShown() {
         if vaultOpened { lockNow(explicit:false) }

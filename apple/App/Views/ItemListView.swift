@@ -77,7 +77,7 @@ struct ItemListView: View {
             ForEach(items) { item in
                 Group {
                     if model.picked != nil { ItemRow(item: item) }
-                    else if split { Button { model.selection = item.id } label: { ItemRow(item: item) }.tint(WardPalette.fg) }
+                    else if split { Button { dismissKeyboard(); model.selection = item.id } label: { ItemRow(item: item) }.tint(WardPalette.fg) }
                     else { NavigationLink(value: item.id) { ItemRow(item: item) } }
                 }
                     .listRowBackground(split && model.selection == item.id ? WardPalette.raised : WardPalette.row)
@@ -244,11 +244,23 @@ struct ItemListView: View {
 private struct SystemSearch: ViewModifier {
     @Bindable var model: VaultModel
     let enabled: Bool
+    @State private var presented = false
+
     func body(content: Content) -> some View {
         if enabled {
-            content.searchable(text: $model.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search vault")
+            content.searchable(text: $model.search, isPresented: $presented,
+                               placement: .navigationBarDrawer(displayMode: .always), prompt: "Search vault")
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .onReceive(NotificationCenter.default.publisher(for: .wardDismissSearch)) { _ in
+                    if presented && model.search.isEmpty { presented = false }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    if presented && model.search.isEmpty { presented = false }
+                }
+                .onChange(of: model.phase) { _, phase in
+                    if phase != .open { presented = false }
+                }
         } else {
             content
         }
@@ -291,14 +303,14 @@ private struct FilterBar: View {
                     pill(label(filter), selected: model.filter == filter) { model.filter = filter }
                 }
                 Menu {
-                    Button("No folder") { model.filter = .folder(nil) }
+                    Button("No folder") { dismissKeyboard(); model.filter = .folder(nil) }
                     ForEach(model.folders) { folder in
-                        Button(folder.name) { model.filter = .folder(folder.id) }
+                        Button(folder.name) { dismissKeyboard(); model.filter = .folder(folder.id) }
                     }
                     if !model.collections.isEmpty {
                         Section("Collections") {
                             ForEach(model.collections) { collection in
-                                Button(collection.name) { model.filter = .collection(collection.id) }
+                                Button(collection.name) { dismissKeyboard(); model.filter = .collection(collection.id) }
                             }
                         }
                     }
@@ -312,6 +324,7 @@ private struct FilterBar: View {
             .padding(.vertical, 6)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         // Without this the chips slide on under the clock and camera beside them.
         .clipped()
         .background(WardPalette.groupedBg)
@@ -336,7 +349,10 @@ private struct FilterBar: View {
         return filter == .favorites ? "Favorites" : "All"
     }
     private func pill(_ text: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { chip(text, selected: selected) }
+        Button {
+            dismissKeyboard()
+            action()
+        } label: { chip(text, selected: selected) }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }

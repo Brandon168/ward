@@ -54,10 +54,49 @@ enum WardPalette {
     }
 }
 
+extension Notification.Name {
+    static let wardDismissSearch = Notification.Name("ward.dismissSearch")
+}
+
+@MainActor
+func dismissKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    NotificationCenter.default.post(name: .wardDismissSearch, object: nil)
+}
+
+// Marks a SwiftUI search container (such as the Duo open-portrait search pill) so tapping its
+// icon, padding, or clear button does not trigger tap-outside keyboard dismissal.
+@MainActor
+final class KeyboardKeepView: UIView {
+    static let live = NSHashTable<UIView>.weakObjects()
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { Self.live.add(self) } else { Self.live.remove(self) }
+    }
+    static func contains(_ touch: UITouch) -> Bool {
+        for view in live.allObjects {
+            guard view.window != nil, !view.isHidden, view.alpha > 0 else { continue }
+            if view.bounds.contains(touch.location(in: view)) { return true }
+        }
+        return false
+    }
+}
+
+struct KeyboardKeepAnchor: UIViewRepresentable {
+    func makeUIView(context: Context) -> KeyboardKeepView {
+        let view = KeyboardKeepView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ uiView: KeyboardKeepView, context: Context) {}
+}
+
 extension View {
     // A grouped list or form in Ward's surfaces.
     func wardGrouped() -> some View {
         scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
             .background(WardPalette.groupedBg.ignoresSafeArea())
     }
     func wardRow() -> some View { listRowBackground(WardPalette.row) }

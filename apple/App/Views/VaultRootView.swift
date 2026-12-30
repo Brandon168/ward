@@ -41,6 +41,8 @@ struct LockedPlaceholder: View {
 private struct VaultScreen: View {
     @Bindable var model: VaultModel
     @Environment(\.duoLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         ZStack {
@@ -62,6 +64,9 @@ private struct VaultScreen: View {
         } message: {
             Text(model.problem ?? "")
         }
+        .onChange(of: layout.usesBand) { _, _ in searchFocused = false }
+        .onChange(of: model.phase) { _, phase in if phase != .open { searchFocused = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .wardDismissSearch)) { _ in searchFocused = false }
     }
 
     // Two fixed columns. NavigationSplitView lays the list over the item on a narrow unfolded screen.
@@ -99,6 +104,12 @@ private struct VaultScreen: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(WardPalette.muted)
                 TextField("Search vault", text: $model.search)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        searchFocused = false
+                        dismissKeyboard()
+                    }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !model.search.isEmpty {
@@ -110,8 +121,22 @@ private struct VaultScreen: View {
             .padding(.horizontal, 10)
             .frame(height: 40)
             .background(WardPalette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(KeyboardKeepAnchor())
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onTapGesture { searchFocused = true }
+            if searchFocused {
+                Button("Done") {
+                    searchFocused = false
+                    dismissKeyboard()
+                }
+                .font(.body.weight(.medium))
+                .foregroundStyle(WardPalette.accent)
+                .padding(.horizontal, 4)
+                .accessibilityLabel("Close keyboard")
+            }
             VaultActions(model: model).labelStyle(.iconOnly).menuStyle(.button).buttonStyle(WardIconStyle())
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: searchFocused)
         .frame(height: DuoLayout.barHeight)
         .padding(.leading, max(12, layout.left))
         .padding(.trailing, max(12, layout.bandTrailing))
