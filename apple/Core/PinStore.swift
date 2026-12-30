@@ -57,9 +57,37 @@ struct SealedFile {
     }
 }
 
+// pin.js: PBKDF2 for the in-memory PIN, Argon2id for the one kept on disk.
+enum PinKDF: Codable, Equatable {
+    case pbkdf2(iterations: Int)
+    // memory is in MiB, as in pin.js.
+    case argon2id(iterations: Int, memory: Int, parallelism: Int)
+
+    // The same Argon2 C code as the account KDF (KDF.derive), but over the raw
+    // PIN and salt as pin.js does it.
+    func derive(_ pin: String, _ salt: Data) throws -> Data {
+        let secret = Data(pin.utf8)
+        switch self {
+        case .pbkdf2(let iterations):
+            guard iterations > 0, iterations <= Int(UInt32.max) else { throw Failure.invalid }
+            return try KDF.pbkdf(secret, salt, UInt32(iterations))
+        case .argon2id(let iterations, let memory, let parallelism):
+            guard (1...10).contains(iterations), (16...1024).contains(memory), (1...16).contains(parallelism) else { throw Failure.kdfUnsupported }
+            var out = Data(count:32)
+            let status = secret.withUnsafeBytes { p in salt.withUnsafeBytes { s in out.withUnsafeMutableBytes { result in
+                argon2id_hash_raw(UInt32(iterations), UInt32(memory * 1024), UInt32(parallelism), p.baseAddress, p.count,
+                                  s.baseAddress, s.count, result.baseAddress, result.count)
+            }}}
+            // Fails when the memory can't be had (extensions have little).
+            guard status == 0 else { throw Failure.invalid }
+            return out
+        }
+    }
+}
+
 struct PinRecord: Codable {
     var version = 1
-    let iterations: Int
+    let kdf: PinKDF
     let salt: Data
     // AES-256-GCM (nonce, ciphertext, tag) of the 64-byte vault key, AAD = account id, as in pin.js.
     let wrapped: Data
@@ -105,31 +133,30 @@ enum PinError: Error, Equatable {
     case wiped
 }
 
-// PIN unlock for one account: PBKDF2-SHA256 wraps the vault key; the fifth wrong
-// PIN wipes the record. Any non-empty PIN is accepted.
+// PIN unlock for one account: a key derived from the PIN wraps the vault key;
+// the fifth wrong PIN wipes the record. Any non-empty PIN is accepted.
 struct PinStore {
     static let iterations = 600_000
+    // pin.js LOCAL_ARGON2.
+    static let savedKDF = PinKDF.argon2id(iterations:3, memory:64, parallelism:4)
     static let maxFails = 5
     static let passwordEveryDays = 14
 
     let accountId: String
     let backing: PinBacking
+    // PBKDF2 rounds of the in-memory PIN.
     var rounds = PinStore.iterations
     var passwordDays = PinStore.passwordEveryDays
 
     var isSet: Bool { (try? backing.update { $0 != nil }) ?? false }
 
-    private func wrappingKey(_ pin: String, _ salt: Data, _ rounds: Int) throws -> SymmetricKey {
-        guard rounds > 0, rounds <= Int(UInt32.max) else { throw Failure.invalid }
-        return SymmetricKey(data:try KDF.pbkdf(Data(pin.utf8), salt, UInt32(rounds)))
-    }
-
     func set(_ pin: String, key: VaultKey) throws {
         guard !pin.isEmpty else { throw PinError.empty }
         let salt = try Data.random(32)
-        let box = try AES.GCM.seal(key.bytes, using:wrappingKey(pin, salt, rounds), authenticating:Data(accountId.utf8))
+        let kdf = backing.persists ? Self.savedKDF : .pbkdf2(iterations:rounds)
+        let box = try AES.GCM.seal(key.bytes, using:SymmetricKey(data:kdf.derive(pin, salt)), authenticating:Data(accountId.utf8))
         guard let wrapped = box.combined else { throw Failure.invalid }
-        let record = PinRecord(iterations:rounds, salt:salt, wrapped:wrapped)
+        let record = PinRecord(kdf:kdf, salt:salt, wrapped:wrapped)
         try backing.update { $0 = record }
     }
 
@@ -153,7 +180,7 @@ struct PinStore {
             return current
         }
         guard let record else { throw PinError.wiped }
-        let secret = try wrappingKey(pin, record.salt, record.iterations)
+        let secret = SymmetricKey(data:try record.kdf.derive(pin, record.salt))
         let plain = try? AES.GCM.open(AES.GCM.SealedBox(combined:record.wrapped), using:secret, authenticating:Data(accountId.utf8))
         guard let plain else {
             let remaining: Int = try backing.update { current in
