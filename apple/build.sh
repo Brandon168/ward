@@ -7,6 +7,9 @@ case "${1:-device}" in
   *) echo "Usage: apple/build.sh [device|simulator]" >&2; exit 2 ;;
 esac
 ./argon.sh
+if [ ! -f ../dist/shared/index.html ]; then
+  node shared.mjs
+fi
 python3 project.py
 xcodebuild -project Ward.xcodeproj -scheme Ward -configuration Release -destination "$destination" \
   -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO -quiet build

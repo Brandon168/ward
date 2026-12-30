@@ -1,0 +1,11 @@
+{
+  "appTarget": "Ward",
+  "device": "iphone",
+  "kitDir": "apple/Simless",
+  "project": "apple/Ward.xcodeproj",
+  "scheme": "Ward",
+  "sourceDirs": [
+    "apple"
+  ],
+  "testTarget": ""
+}

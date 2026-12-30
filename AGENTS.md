@@ -85,7 +85,21 @@ Preview:
   preview) and the README block between `<!-- compare:start -->` and `<!-- compare:end -->` (image, alt text, text
   table for search engines and screen readers). Never edit that block by hand. Keep every claim measured or read
   from the manifests or the repository.
-- docs/design/ holds SYSTEM.md, the original UI mockups (option E was chosen) and 0.4.0 screenshots.
+- docs/design/ holds SYSTEM.md and motion-0.23.0.png.
 - The popup refuses to run framed; only the generated preview drops that check. Never weaken it in popup.js.
+
+## iOS / Apple tooling
+
+- `apple/test.sh` runs the native Swift core, parity, Send and view-model tests on a Mac without booting a Simulator.
+- `apple/test.sh --simless` uses `simless` (configured via `.simless.json`) for fast headless SwiftUI `#Preview`
+  renders and hot-reload view checks with zero Simulator overhead. Keep XCUITests, foldable/Duo poses, and AutoFill or
+  Safari extension checks on real Simulators or Linux `x86sim`.
+- `apple/sim.sh slim <udid>` (or `apple/sim.sh install <udid>`) slims throwaway Mac Simulator clones offline before
+  booting via `simslim on <udid> --no-boot --except connectivity` (opt out with `WARD_SIMSLIM=0`; leave golden
+  templates untouched).
+- Offload standard iPhone UI passes to slimmed Linux `x86sim` (CT 128) configured with `preset lean`, `wallet=off`, and
+  `A64_DROP` for idle simulator-present daemons while **always keeping `com.apple.cloudd` ON** (dropping `cloudd` makes
+  `securityd` spin at ~1.9 cores). Reserve the Mac for Duo foldable poses, Safari/AutoFill extension checks, and release
+  signing.
 
 - A local pre-push hook (not in the repo) blocks pushes whose tree holds personal details. If it fires, replace them with example.com / 192.0.2.x values; never push with --no-verify.

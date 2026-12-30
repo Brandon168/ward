@@ -13,20 +13,18 @@ if not (shared / "index.html").is_file() or any(p.is_symlink() for p in shared.r
     sys.exit("Build the shared Ward UI into dist/shared first (local files only)")
 if not (build / "argon/include/argon2.h").is_file():
     sys.exit("Run apple/argon.sh first")
-for name in ("shared", "Safari"):
-    dst = build / name
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(shared, dst)
-    if name == "Safari":
-        shutil.copytree(root / "Web", dst, dirs_exist_ok=True)
-        html = (dst / "index.html").read_text()
-        if "<script" not in html:
-            sys.exit("Missing shared Ward script")
-        (dst / "index.html").write_text(html.replace("<script", '<script src="safari.js"></script>\n  <script', 1))
+dst = build / "Safari"
+if dst.exists():
+    shutil.rmtree(dst)
+shutil.copytree(shared, dst)
+shutil.copytree(root / "Web", dst, dirs_exist_ok=True)
+html = (dst / "index.html").read_text()
+if "<script" not in html:
+    sys.exit("Missing shared Ward script")
+(dst / "index.html").write_text(html.replace("<script", '<script src="safari.js"></script>\n  <script', 1))
 
 # The native locked screen copies popup.css tokens. Fail if they drift apart.
-css = (shared / "popup.css").read_text()
+css = (root.parent / "popup.css").read_text()
 themes = [dict(re.findall(r"--([\w-]+): #(\w+)", css[css.index(rule):].split("}")[0])) for rule in (":root {", ':root[data-theme="light"]')]
 for name, *pair in re.findall(r"let (\w+) = token\(0x(\w+),0x(\w+)\)", (root / "UI/Gate.swift").read_text()):
     want = [(v * 2 if len(v) == 3 else v) for v in (theme[name] for theme in themes)]
@@ -55,6 +53,7 @@ def file(path, kind):
 
 def config(settings):
     items = [obj("XCBuildConfiguration", name=name, buildSettings={**settings,
+             "ENABLE_TESTABILITY": "NO" if name == "Release" else "YES",
              "SWIFT_OPTIMIZATION_LEVEL": "-O" if name == "Release" else "-Onone"})
              for name in ["Debug","Release"]]
     return obj("XCConfigurationList", buildConfigurations=items, defaultConfigurationName="Release",

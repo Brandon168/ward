@@ -2,7 +2,7 @@
 
 Ward must look and behave like one product everywhere it shows up. This file is the reference for every UI change.
 If a change needs something this file doesn't cover, add it here in the same change, rather than inventing a
-one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward-0.4.0-*.png` show it shipped.
+one-off.
 
 ## Surfaces
 

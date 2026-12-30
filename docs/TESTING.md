@@ -295,7 +295,7 @@ archived}.html` views in both themes. Never try delete forever or import on a re
 - Archive (0.29.0): `node test.mjs` checks that the service worker offers and fills no archived login; with
   `--integration` it archives and unarchives against Vaultwarden, checks that a cached entry picks up the change and
   that an edit keeps the item archived. `apple/test.sh` covers the same for the app session, AutoFill identities and
-  the picker; `apple/Tests/app-ui.mjs` the iPhone's Archived chip and the chips' fit at every iPhone width.
+  the picker.
 - Extension-internal peek bridge (0.25.1): `node test.mjs` checks that `wardPeekStatus`, `wardPeekMatches` and
   `wardPeekFill` reject web/content-script senders, never return secrets, honour `reprompt` and blocked sites, enforce
   the tab URL match guard, and invoke `fillTab`.

@@ -1,7 +1,36 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+
+run_simless() {
+  local bin
+  bin=$(command -v simless || true)
+  if [[ -z "$bin" && -x "$HOME/.local/bin/simless" ]]; then bin="$HOME/.local/bin/simless"; fi
+  if [[ -z "$bin" ]]; then
+    echo "simless not found in PATH or ~/.local/bin/simless" >&2
+    exit 1
+  fi
+  ./argon.sh
+  if [[ ! -f ../dist/shared/index.html ]]; then node shared.mjs; fi
+  python3 project.py
+  (
+    cd ..
+    trap '"$bin" down >/dev/null 2>&1 || true' EXIT
+    "$bin" up --no-tests
+    "$bin" render all
+  )
+}
+
+if [[ ${1:-} == --simless ]]; then
+  run_simless
+  exit 0
+fi
+
 ./argon.sh
+if [[ ! -f .build/psl.txt ]]; then
+  if [[ ! -f ../dist/shared/index.html ]]; then node shared.mjs; fi
+  python3 project.py
+fi
 if [[ ${1:-} != --native-only ]]; then node Tests/fixture.mjs; fi
 (
   cd .build/argon

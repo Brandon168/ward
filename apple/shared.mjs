@@ -1,5 +1,5 @@
-// Build the pure-JS shared web UI for the iPhone app (dist/shared/) and
-// Safari web extension test copy (apple/.build/Safari/), with zero WASM/Blood.
+// Build the pure-JS shared web UI for the Safari web extension popup
+// (dist/shared/ and apple/.build/Safari/), with zero WASM/Blood.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

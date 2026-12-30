@@ -16,9 +16,25 @@ From the repository root run
 apple/build.sh
 apple/build.sh simulator
 apple/test.sh
+apple/test.sh --simless
 node apple/Tests/safari.mjs
 node apple/Tests/picker.mjs
 ```
+
+### Fast SwiftUI & Simulator workflows
+
+* **Headless SwiftUI view checks (`simless`):** `.simless.json` configures `simless` for the `Ward` scheme. Run
+  `apple/test.sh --simless` on a Mac for fast headless `#Preview` renders and hot-reload view checks without booting a
+  Simulator. Keep XCUITests, foldable/Duo poses, and AutoFill/Safari extension checks on real Simulators or Linux
+  `x86sim`.
+* **Slimmed Mac Simulators (`simslim`):** for throwaway/CI Mac Simulator clones, run
+  `apple/sim.sh slim <udid>` (or `apple/sim.sh install <udid> [Ward.app]`) before booting. It invokes
+  `simslim on <udid> --no-boot --except connectivity` to cut Simulator RAM and speed up UI runs while leaving golden
+  templates untouched. Set `WARD_SIMSLIM=0` to opt out.
+* **Slimmed Linux `x86sim` (CT 128):** offload standard iPhone UI passes to the slimmed Linux `x86sim` host (`preset lean`,
+  `wallet=off`, and `A64_DROP` for idle simulator-present daemons while **always keeping `com.apple.cloudd` ON** —
+  dropping `cloudd` causes `securityd` to spin at ~1.9 cores). Reserve the Mac for Duo fold poses, extension checks,
+  and release signing.
 
 The build downloads the Argon2 reference source once, checks its SHA-256,
 uses the portable C backend, and includes its license. For offline builds
