@@ -2,7 +2,17 @@
 // never receive a bridge, vault data or an event handler.
 const waiting = new Map();
 let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null, onLayout = null;
-window.wardLayout = () => onLayout?.();
+window.wardLayout = () => {
+  if (context.locked === false && !editing) {
+    const mode = screen();
+    const isSplit = !!app.querySelector('.split');
+    const isSingle = !!app.querySelector('.back-btn');
+    if (mode === 3 && !isSplit) { viewInstant = true; return showList(); }
+    if (mode === 2 && !isSingle) { viewInstant = true; return single(false); }
+    if (mode === 1 && (isSplit || isSingle)) { viewInstant = true; return showList(); }
+  }
+  onLayout?.();
+};
 const NEW_TYPES = [[1, 'Login', 'key', 'var(--accent)'], [2, 'Secure Note', 'note', '#6b7280'], [3, 'Card', 'card', '#374151'], [4, 'Identity', 'person', '#0891b2']];
 const CHIP_KINDS = [[0, 'All'], [1, 'Logins'], [2, 'Notes'], [3, 'Cards'], [4, 'IDs']];
 const totpTimers = new Set();
