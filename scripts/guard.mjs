@@ -105,7 +105,10 @@ const PAGE_SCRIPTS = ['page.js', 'bridge.js', 'inpage.js', 'menu.js'];
 // first-party 421,000 -> 423,500 (2026-12-24): right-click > Fill username here / Fill password here (0.25.3; autofill.js and
 // background.js, ~2.2 KB); pageScriptsBytes is unchanged.
 // 423,500 -> 437,500: encrypted Send (0.26.0), loaded only from the popup on demand. No page scripts.
-const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 437_500 };
+// 437,500 -> 442,000 (2026-12-30): Send-only SignalR skip in sync.js (~2.6 KB) and subtle motion in popup.js
+// (~2.3 KB: gliding filter pills, split detail crossfade, single-column slide, password reveal fade, sync spin; 0.28.0).
+// pageScriptsBytes is unchanged.
+const BUDGET = { pageScriptsBytes: 39_500, firstPartyJsBytes: 442_000 };
 
 const read = (f) => readFileSync(join(root, f), 'utf8');
 const sha256 = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex');
