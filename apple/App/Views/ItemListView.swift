@@ -64,10 +64,6 @@ struct ItemListView: View {
                 .wardGrouped()
                 .environment(\.editMode, .constant(.active))
                 .safeAreaInset(edge: .bottom, spacing: 0) { bulkBar(picked.count) }
-        } else if split {
-            List(selection: $model.selection) { rows }
-                .listStyle(.insetGrouped)
-                .wardGrouped()
         } else {
             List { rows }
                 .listStyle(.insetGrouped)
@@ -80,8 +76,9 @@ struct ItemListView: View {
         return Section {
             ForEach(items) { item in
                 Group {
-                    if model.picked == nil { NavigationLink(value: item.id) { ItemRow(item: item) } }
-                    else { ItemRow(item: item) }
+                    if model.picked != nil { ItemRow(item: item) }
+                    else if split { Button { model.selection = item.id } label: { ItemRow(item: item) }.tint(WardPalette.fg) }
+                    else { NavigationLink(value: item.id) { ItemRow(item: item) } }
                 }
                     .listRowBackground(split && model.selection == item.id ? WardPalette.raised : WardPalette.row)
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { leading(item) }

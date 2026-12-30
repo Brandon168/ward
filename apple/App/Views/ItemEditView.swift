@@ -184,6 +184,20 @@ struct ItemEditView: View {
                 }
                 .wardRow()
             }
+            // Never over a key that is already there.
+            if path == \VaultItem.sshKey, (draft.sshKey["privateKey"] ?? "").isEmpty {
+                Button { draft.sshKey = SSHKey.generate(comment: draft.name) } label: {
+                    Label("Generate new key", systemImage: "wand.and.stars")
+                }
+                .wardRow()
+            }
+        }
+        .onChange(of: draft.sshKey["privateKey"]) { _, text in
+            // A pasted key brings its public key and fingerprint.
+            if let fields = SSHKey.parse(text ?? "") {
+                draft.sshKey["publicKey"] = fields["publicKey"]
+                draft.sshKey["keyFingerprint"] = fields["keyFingerprint"]
+            }
         }
     }
 

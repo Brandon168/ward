@@ -756,10 +756,31 @@ private func live(_ base: URL) async throws {
     print("live offline queue ok")
 }
 
+// A new key must be one ssh-keygen reads, with the public key and fingerprint Ward shows.
+private func sshTests() throws {
+    let made = SSHKey.generate(comment: "synthetic key")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("ward-ssh-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data((made["privateKey"] ?? "").utf8).write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    let keygen = Process(), out = Pipe()
+    keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+    keygen.arguments = ["-y", "-f", file.path]
+    keygen.standardOutput = out
+    try keygen.run()
+    let printed = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    keygen.waitUntilExit()
+    try expect(keygen.terminationStatus == 0 && printed.hasPrefix(made["publicKey"] ?? "missing"), "ssh-keygen reads the new key")
+    try expect(SSHKey.parse(made["privateKey"] ?? "") == made, "parse round trip")
+    try expect(made["keyFingerprint"]?.hasPrefix("SHA256:") == true, "fingerprint")
+    try expect(SSHKey.parse("not a key") == nil && SSHKey.parse("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----") == nil, "junk")
+}
+
 @main struct CoreParityTests {
     static func main() async throws {
         setvbuf(stdout, nil, _IOLBF, 0)
         try pinTests()
+        try sshTests()
         try accountTests()
         try await attachmentTests()
         try transferTests()

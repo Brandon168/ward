@@ -64,25 +64,23 @@ private struct VaultScreen: View {
         }
     }
 
+    // Two fixed columns. NavigationSplitView lays the list over the item on a narrow unfolded screen.
     private var split: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            ItemListView(model: model, split: true)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 310, max: 380)
-                .toolbar(removing: .sidebarToggle)
-        } detail: {
+        HStack(spacing: 0) {
+            NavigationStack { ItemListView(model: model, split: true) }
+                .frame(width: min(max(layout.width * 0.42, 260), 340))
+            Divider().ignoresSafeArea()
             NavigationStack {
                 if let id = model.selection {
                     ItemDetailView(model: model, id: id).id(id)
                 } else {
                     ContentUnavailableView("Select an item", systemImage: "lock.shield")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(WardPalette.groupedBg.ignoresSafeArea())
                         .toolbar(layout.usesBand ? .hidden : .automatic, for: .navigationBar)
                 }
             }
         }
-        .navigationSplitViewStyle(.balanced)
-        // A narrow unfolded screen must not collapse back into one column.
-        .environment(\.horizontalSizeClass, .regular)
     }
 
     private var stack: some View {
