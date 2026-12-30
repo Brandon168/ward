@@ -106,6 +106,24 @@ try {
   assert(menuRect.r <= 382 && menuRect.l >= 0, `New menu should sit left of right rail: ${JSON.stringify(menuRect)}`);
   await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
 
+  // 1b. Host width jumping past 600 before WKWebView innerWidth updates must switch cleanly to split without crashing on click
+  await page.eval(`window.wardLayout({ width: 678, height: 466, top: 0, right: 84, bottom: 0, left: 0, railSide: 'right', railWidth: 84, railTop: 8, railBottom: 86, bandLift: 0, bandTrailing: 0 })`);
+  await page.waitFor('document.querySelector(".split") && document.querySelector(".detail .dhead")', 2000);
+  await page.eval(`[...document.querySelectorAll('.list .item')].find(b => b.innerText.includes('Example Login')).click()`);
+  await page.waitFor('document.querySelector(".detail .dhead h1")?.textContent === "Example Login"', 2000);
+  assert.equal(await page.eval(`document.querySelector('.err')?.textContent || ''`), '');
+
+  // Return to narrow portrait, then resize wider via viewport alone (without wardLayout) and verify click never errors
+  await applyDuo(page, { width: 466, height: 678, top: 0, right: 84, bottom: 34, left: 0, railSide: 'right', railWidth: 84, railTop: 190, railBottom: 34, bandLift: 0, bandTrailing: 0 });
+  await page.waitFor('!!document.querySelector(".back-btn")', 2000);
+  await page.eval('document.querySelector(".back-btn").click()');
+  await page.waitFor('!document.querySelector(".split") && !document.querySelector(".back-btn")', 2000);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 678, height: 466, deviceScaleFactor: 2, mobile: true });
+  await page.waitFor('document.querySelector(".split") && document.querySelector(".detail .dhead")', 2000);
+  await page.eval(`[...document.querySelectorAll('.list .item')].find(b => b.innerText.includes('Travel Note')).click()`);
+  await page.waitFor('document.querySelector(".detail .dhead h1")?.textContent === "Travel Note"', 2000);
+  assert.equal(await page.eval(`document.querySelector('.err')?.textContent || ''`), '');
+
   // 2. Open portrait Duo (669x951, top 82, bandLift 54, bandTrailing 144, corner clock 525..669 x 0..82)
   await applyDuo(page, { width: 669, height: 951, top: 82, right: 0, bottom: 34, left: 0, railSide: '', railWidth: 0, railTop: 0, railBottom: 0, bandLift: 54, bandTrailing: 144 });
   await page.waitFor('document.querySelector(".split")', 2000);

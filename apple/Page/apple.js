@@ -1,16 +1,20 @@
 // Only the bundled top-level Apple application owns this channel. Web pages
 // never receive a bridge, vault data or an event handler.
 const waiting = new Map();
-let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null, onLayout = null;
-window.wardLayout = () => {
-  if (context.locked === false && !editing) {
-    const mode = screen();
-    const isSplit = !!app.querySelector('.split');
-    const isSingle = !!app.querySelector('.back-btn');
-    if (mode === 3 && !isSplit) { viewInstant = true; return showList(); }
-    if (mode === 2 && !isSingle) { viewInstant = true; return single(false); }
-    if (mode === 1 && (isSplit || isSingle)) { viewInstant = true; return showList(); }
-  }
+let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null, onLayout = null, hostWidth = 0;
+function reconcileLayout() {
+  if (context.locked !== false || editing) return false;
+  const mode = screen();
+  const isSplit = !!app.querySelector('.split');
+  const isSingle = !!app.querySelector('.back-btn');
+  if (mode === 3 && !isSplit) { viewInstant = true; showList(current); return true; }
+  if (mode === 2 && !isSingle) { viewInstant = true; single(false); return true; }
+  if (mode === 1 && (isSplit || isSingle)) { viewInstant = true; showList(); return true; }
+  return false;
+}
+window.wardLayout = (m) => {
+  if (Number(m?.width) > 0) hostWidth = Number(m.width);
+  if (reconcileLayout()) return;
   onLayout?.();
 };
 const NEW_TYPES = [[1, 'Login', 'key', 'var(--accent)'], [2, 'Secure Note', 'note', '#6b7280'], [3, 'Card', 'card', '#374151'], [4, 'Identity', 'person', '#0891b2']];
@@ -162,14 +166,10 @@ window.addEventListener('pagehide', () => { if (context.locked === false) reset(
 window.addEventListener('pageshow', e => { if (e.persisted && !app.children.length) refresh().catch(report); });
 
 const width = matchMedia('(min-width: 600px)');
-const screen = () => screenOf(innerWidth, !!current, !!editing);
-width.addEventListener('change', () => {
-  if (context.locked === false && !editing) {
-    viewInstant = true;
-    if (screen() === 2) single(false);
-    else showList();
-  }
-});
+const screen = () => screenOf(hostWidth || innerWidth, !!current, !!editing);
+const onResize = () => { hostWidth = 0; reconcileLayout(); };
+addEventListener('resize', onResize);
+width.addEventListener('change', onResize);
 function tool(name, label, fn) {
   return h('button', {type:'button', title:label, ariaLabel:label, onclick:e => run(e.currentTarget, fn)}, icon(name, 17));
 }
@@ -249,7 +249,7 @@ function openNewMenu(anchor) {
   addEventListener('resize', place);
   options[0].focus();
 }
-function showList() {
+function showList(initialDetail = null) {
   closeNewMenu?.(false);
   clearTotpTimers();
   const split = screen() === 3;
@@ -335,6 +335,7 @@ function showList() {
       // reach the picker, even if a host returns extra fields in its reply.
       current = context.fillOnly ? item : full;
       if (screen() === 2) single(true);
+      else if (!detail) { viewInstant = true; showList(current); }
       else {
         clearTotpTimers();
         const had = !!detail.firstChild;
@@ -389,8 +390,18 @@ function showList() {
     const keep = rows.findIndex(r => r.item === chosen);
     do { more(); } while (drawn <= keep);
     // Highlight and auto-open the selected item ONLY in split view (>= 600px).
-    if (split) select(rows[Math.max(0, keep)]?.item, true, fromTyping);
-    else { chosen = rows[Math.max(0, keep)]?.item || null; selected = null; }
+    if (split) {
+      const target = rows[Math.max(0, keep)]?.item;
+      if (initialDetail && target && target.id === initialDetail.id) {
+        select(target, false, fromTyping);
+        current = initialDetail;
+        detail.replaceChildren(...facts(current));
+        initialDetail = null;
+      } else {
+        initialDetail = null;
+        select(target, true, fromTyping);
+      }
+    } else { chosen = rows[Math.max(0, keep)]?.item || null; selected = null; }
   }
   list.onscroll = () => { if (list.scrollTop + list.clientHeight + 200 >= list.scrollHeight) more(); };
   q.oninput = () => { query = q.value; chosen = null; draw(true); };
