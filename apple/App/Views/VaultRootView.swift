@@ -74,7 +74,11 @@ private struct VaultScreen: View {
         HStack(spacing: 0) {
             NavigationStack { ItemListView(model: model, split: true) }
                 .frame(width: min(max(layout.width * 0.42, 260), 340))
-            Divider().ignoresSafeArea()
+            if layout.usesBand {
+                Divider().ignoresSafeArea(edges: .bottom)
+            } else {
+                Divider().ignoresSafeArea()
+            }
             NavigationStack {
                 if let id = model.selection {
                     ItemDetailView(model: model, id: id).id(id)
@@ -84,6 +88,15 @@ private struct VaultScreen: View {
                         .background(WardPalette.groupedBg.ignoresSafeArea())
                         .toolbar(layout.usesBand ? .hidden : .automatic, for: .navigationBar)
                 }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if layout.usesBand {
+                VStack(spacing: 0) {
+                    FilterBar(model: model)
+                    Divider()
+                }
+                .background(WardPalette.groupedBg)
             }
         }
     }
@@ -141,6 +154,9 @@ private struct VaultScreen: View {
         .padding(.leading, max(12, layout.left))
         .padding(.trailing, max(12, layout.bandTrailing))
         .padding(.top, max(0, layout.top - layout.bandLift))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: max(layout.top, DuoLayout.barHeight), alignment: .top)
+        .background(WardPalette.groupedBg)
         .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
     }

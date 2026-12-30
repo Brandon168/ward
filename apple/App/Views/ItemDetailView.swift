@@ -33,6 +33,7 @@ struct ItemDetailView: View {
         }
         .listStyle(.insetGrouped)
         .wardGrouped()
+        .wardBandTopMargin(layout.usesSplit && layout.usesBand)
         .navigationTitle(model.item(id)?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(layout.usesSplit && layout.usesBand ? .hidden : .automatic, for: .navigationBar)

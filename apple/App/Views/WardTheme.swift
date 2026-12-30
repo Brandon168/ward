@@ -99,6 +99,9 @@ extension View {
             .scrollDismissesKeyboard(.immediately)
             .background(WardPalette.groupedBg.ignoresSafeArea())
     }
+    @ViewBuilder func wardBandTopMargin(_ active: Bool) -> some View {
+        if active { contentMargins(.top, 10, for: .scrollContent) } else { self }
+    }
     func wardRow() -> some View { listRowBackground(WardPalette.row) }
     func wardAppearance(_ appearance: Appearance) -> some View {
         preferredColorScheme(appearance == .system ? nil : appearance == .light ? .light : .dark)

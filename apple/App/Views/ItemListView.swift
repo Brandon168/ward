@@ -10,8 +10,9 @@ struct ItemListView: View {
 
     var body: some View {
         // Stacked, not inset: inside the list's safe area the chips never drew under the search drawer.
+        // In open portrait (usesBand), VaultScreen places FilterBar full-width above the split instead.
         VStack(spacing: 0) {
-            FilterBar(model: model)
+            if !layout.usesBand { FilterBar(model: model) }
             list
                 .refreshable { await model.refresh() }
                 .overlay { empty }
@@ -62,12 +63,14 @@ struct ItemListView: View {
             List(selection: Binding(get: { picked }, set: { model.picked = $0 })) { rows }
                 .listStyle(.insetGrouped)
                 .wardGrouped()
+                .wardBandTopMargin(layout.usesBand)
                 .environment(\.editMode, .constant(.active))
                 .safeAreaInset(edge: .bottom, spacing: 0) { bulkBar(picked.count) }
         } else {
             List { rows }
                 .listStyle(.insetGrouped)
                 .wardGrouped()
+                .wardBandTopMargin(layout.usesBand)
         }
     }
 
@@ -291,7 +294,7 @@ struct ItemRow: View {
 }
 
 // Matching pills, scrolling sideways. Switching filters glides the highlight.
-private struct FilterBar: View {
+struct FilterBar: View {
     @Bindable var model: VaultModel
     @Namespace private var space
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
