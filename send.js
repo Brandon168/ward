@@ -12,20 +12,28 @@ async function derive(seed) {
   }, key, 512));
 }
 
-async function prepare(owner, { name, text, file, days, limit, password }) {
+const DAY = 86400000;
+const iso = (ms) => new Date(ms).toISOString();
+const passwordKey = async (password, seed) => {
+  const p = await crypto.subtle.importKey('raw', utf8(password), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: seed, iterations: 100000, hash: 'SHA-256' }, p, 256));
+};
+// datetime-local holds local time to the minute: an untouched field keeps the stored value exactly.
+const local = (value) => (value ? iso(Date.parse(value) - new Date(value).getTimezoneOffset() * 60000).slice(0, 16) : '');
+const picked = (input, stored) => (input.value === local(stored) ? stored ?? null : input.value ? iso(new Date(input.value)) : null);
+const isProtected = (row) => !!row.password || row.authType === 1;
+// Vaultwarden cannot verify recipients by email: never rewrite a restricted or unfamiliar Send as an ordinary link.
+const editable = (row) => [undefined, null, 1, 2].includes(row.authType) && !row.emails && !!row.revisionDate && !!row.deletionDate;
+
+export async function prepare(owner, { name, text, file, days, limit, password, notes, hidden = true, hideEmail = true,
+  disabled = false, expiration }) {
   const seed = crypto.getRandomValues(new Uint8Array(16)), key = await derive(seed);
-  const expires = new Date(Date.now() + days * 86400000).toISOString();
   const body = {
-    key: await encrypt(seed, owner), name: await encrypt(name, key), type: file ? 1 : 0,
-    hideEmail: true, disabled: false, authType: password ? 1 : 2,
-    deletionDate: expires, expirationDate: expires, ...(limit && { maxAccessCount: limit }),
+    key: await encrypt(seed, owner), name: await encrypt(name, key), notes: notes ? await encrypt(notes, key) : null,
+    type: file ? 1 : 0, hideEmail, disabled, authType: password ? 1 : 2,
+    deletionDate: iso(Date.now() + days * DAY), expirationDate: expiration || null, ...(limit && { maxAccessCount: limit }),
   };
-  if (password) {
-    const p = await crypto.subtle.importKey('raw', utf8(password), 'PBKDF2', false, ['deriveBits']);
-    body.password = b64(await crypto.subtle.deriveBits({
-      name: 'PBKDF2', salt: seed, iterations: 100000, hash: 'SHA-256',
-    }, p, 256));
-  }
+  if (password) body.password = await passwordKey(password, seed);
   let data;
   if (file) {
     const binary = await encrypt(await file.arrayBuffer(), key, true);
@@ -33,18 +41,37 @@ async function prepare(owner, { name, text, file, days, limit, password }) {
     body.fileLength = binary.size;
     data = new FormData();
     data.append('data', binary, body.file.fileName);
-  } else body.text = { text: await encrypt(text, key), hidden: true };
+  } else body.text = { text: await encrypt(text, key), hidden };
   return { body, data, seed };
 }
 
-async function read(row, owner, server, expected) {
+// PUT replaces every setting, so start from the stored row and change only what was asked. A missing password is kept.
+export async function changes(owner, row, patch) {
+  valid(editable(row));
+  const seed = await decrypt(row.key, owner), key = await derive(seed);
+  const { name, notes, text, hidden, password, limit, ...plain } = patch;
+  valid(!password || !isProtected(row));
+  const max = limit === undefined ? row.maxAccessCount : limit;
+  return {
+    key: row.key, type: row.type, name: name === undefined ? row.name : await encrypt(name, key),
+    notes: notes === undefined ? row.notes ?? null : notes ? await encrypt(notes, key) : null,
+    ...(!row.type && { text: { text: text === undefined ? row.text.text : await encrypt(text, key),
+      hidden: hidden ?? row.text.hidden ?? true } }),
+    hideEmail: row.hideEmail ?? false, disabled: row.disabled ?? false, authType: password || isProtected(row) ? 1 : 2,
+    deletionDate: row.deletionDate, expirationDate: row.expirationDate ?? null, ...plain,
+    ...(max && { maxAccessCount: max }), ...(password && { password: await passwordKey(password, seed) }),
+  };
+}
+
+export async function read(row, owner, server, expected) {
   valid(/^[a-f0-9-]{36}$/i.test(row.id) && /^[\w-]{22}$/.test(row.accessId));
   const seed = await decrypt(row.key, owner);
   if (expected) valid(url64(seed) === url64(expected));
   const key = await derive(seed);
-  const name = new TextDecoder().decode(await decrypt(row.name, key));
+  const open = async (v) => (v ? new TextDecoder().decode(await decrypt(v, key)) : '');
+  const [name, notes, text] = await Promise.all([row.name, row.notes, row.type ? null : row.text?.text].map(open));
   const link = server + '/#/send/' + row.accessId + '/' + url64(seed);
-  return { row, name, link };
+  return { row, name, notes, text, link, protected: isProtected(row), editable: editable(row) };
 }
 
 export function openSend(ui, account, note) {
@@ -83,13 +110,39 @@ export function openSend(ui, account, note) {
     error.textContent = '';
     section.replaceChildren(...parts);
   };
-  const fail = () => { if (active()) error.textContent = 'Could not finish. Check your Sends before trying again.'; };
-  function entry({ row, name, link }) {
+  const fail = (e) => { if (active()) error.textContent = e?.message.startsWith('This Send changed') ? e.message
+    : 'Could not finish. Check your Sends before trying again.'; };
+  // Refuse to overwrite a change made elsewhere since this list was read, and check what the server says it saved.
+  async function save(item, patch) {
+    const path = '/' + item.row.id, latest = await request(path);
+    if (latest.revisionDate !== item.row.revisionDate) {
+      throw new Error('This Send changed. Open All Sends again before editing it.');
+    }
+    const saved = await read(patch ? await request(path, 'PUT', await changes(owner, latest, patch))
+      : await request(path + '/remove-password', 'PUT'), owner, server);
+    valid(saved.row.id === item.row.id && saved.link === item.link
+      && saved.protected === (!!patch && (item.protected || !!patch.password)));
+    return saved;
+  }
+  // One click, one request: a second click waits, and a failure leaves the button usable.
+  const act = (label, fn, className) => {
+    const b = button(label, async () => {
+      b.disabled = true;
+      error.textContent = '';
+      try { await fn(); } catch (e) { b.disabled = false; fail(e); }
+    }, className);
+    return b;
+  };
+  const ask = (question, detail, label, fn) => show(h('h2', {}, question), hint(detail),
+    actions(act(label, async () => { await fn(); if (active()) list(); }, 'primary'), button('Cancel', list)));
+
+  function entry(item) {
+    const { row, name, link } = item;
     const expiry = new Date(row.expirationDate || row.deletionDate);
     const count = row.accessCount || 0, max = row.maxAccessCount;
     const inactive = row.disabled || expiry <= Date.now() || (max && count >= max);
-    const info = [row.type ? 'File' : 'Text', (row.password || row.authType === 1) && 'Password',
-      count + (max ? ' of ' + max : '') + ' views', (inactive ? 'Inactive' : 'Expires ' + expiry.toLocaleString())];
+    const info = [row.type ? 'File' : 'Text', item.protected && 'Password', count + (max ? ' of ' + max : '') + ' views',
+      row.disabled ? 'Disabled' : inactive ? 'Inactive' : (row.expirationDate ? 'Expires ' : 'Deletes ') + expiry.toLocaleString()];
     const copyLink = button('Copy link', async () => {
       try {
         await check();
@@ -97,16 +150,16 @@ export function openSend(ui, account, note) {
         await copy(copyLink, link, true);
       } catch { error.textContent = 'Could not copy the private link.'; }
     });
-    const revoke = button('Revoke', () => {
-      const confirm = button('Revoke link', async () => {
-        confirm.disabled = true;
-        try { await request('/' + row.id, 'DELETE'); if (active()) list(); }
-        catch { confirm.disabled = false; fail(); }
-      }, 'primary');
-      show(h('h2', {}, 'Revoke ' + name + '?'), hint('This permanently deletes the Send.'), actions(confirm, button('Cancel', list)));
-    });
-    return h('div', { className: 'row' }, h('div', { className: 'info' }, h('b', {}, name),
-      h('small', {}, info.filter(Boolean).join(' · '))), !inactive && copyLink, revoke);
+    const revoke = button('Revoke', () => ask('Revoke ' + name + '?', 'This permanently deletes the Send.', 'Revoke link',
+      () => request('/' + row.id, 'DELETE')), 'danger');
+    const buttons = item.editable ? [!inactive && copyLink, button('Edit', () => edit(item)),
+      act(row.disabled ? 'Enable' : 'Disable', async () => { await save(item, { disabled: !row.disabled }); if (active()) list(); }),
+      item.protected && button('Remove password', () => ask('Remove the password?',
+        'Anyone with the link could then open ' + name + '.', 'Remove it', () => save(item)))] : [];
+    return h('div', {}, h('div', { className: 'row' }, h('div', { className: 'info' }, h('b', { title: name }, name),
+      h('small', {}, info.filter(Boolean).join(' · ')))),
+      !item.editable && hint('Read only: Ward can’t keep its access restrictions. Manage it in the app that made it.'),
+      h('div', { className: 'inline wrap' }, ...buttons.filter(Boolean), revoke));
   }
   async function list() {
     const rows = h('div', {}, 'Loading…');
@@ -121,14 +174,56 @@ export function openSend(ui, account, note) {
         i.status === 'fulfilled' ? entry(i.value) : hint('Could not decrypt a Send.')) : [hint('No Sends yet.')]));
     } catch { if (active() && rows.isConnected) rows.replaceChildren(hint('Could not load Sends.'), button('Retry', list)); }
   }
+  const toggle = (label, checked) => {
+    const box = h('input', { type: 'checkbox', checked });
+    return [box, h('label', { className: 'check' }, box, label)];
+  };
+  // The settings a new and an edited Send share. values() is what prepare() and changes() take.
+  function settings(row, notes) {
+    const limit = h('input', { type: 'number', min: 1, placeholder: 'Unlimited', value: row?.maxAccessCount || '' });
+    const password = h('input', { type: 'password', autocomplete: 'new-password' });
+    const expires = h('input', { type: 'datetime-local', value: local(row?.expirationDate) });
+    const memo = h('textarea', { rows: 2, value: notes || '' });
+    const [hideEmail, hideEmailRow] = toggle('Hide my email address', row ? !!row.hideEmail : true);
+    const [disabled, disabledRow] = toggle('Disable this Send', !!row?.disabled);
+    return {
+      limit,
+      rest: (locked) => [field('Expires (optional)', expires),
+        locked ? hint('Password required to open.') : field('Password (optional)', password),
+        field('Private notes', memo), hideEmailRow, disabledRow],
+      values: () => ({ limit: Number(limit.value), password: password.value, notes: memo.value, hideEmail: hideEmail.checked,
+        disabled: disabled.checked, expiration: picked(expires, row?.expirationDate) }),
+    };
+  }
+  function edit(item) {
+    const { row } = item;
+    const name = h('input', { required: true, value: item.name });
+    const content = !row.type && h('textarea', { rows: 5, required: true, spellcheck: false, value: item.text });
+    const [hidden, hiddenRow] = toggle('Hide text until revealed', row.text?.hidden ?? true);
+    const set = settings(row, item.notes);
+    const deletion = h('input', { type: 'datetime-local', required: true, value: local(row.deletionDate) });
+    const submit = act('Save', async () => {
+      if (!form.reportValidity()) return void (submit.disabled = false);
+      const { expiration, ...values } = set.values();
+      valid(name.value.trim());
+      await save(item, { ...values, name: name.value.trim(), ...(content && { text: content.value, hidden: hidden.checked }),
+        deletionDate: picked(deletion, row.deletionDate), expirationDate: expiration });
+      if (active()) list();
+    }, 'primary');
+    const form = h('form', { autocomplete: 'off', onsubmit: (e) => e.preventDefault() }, field('Name', name),
+      content && field('Text', content), content && hiddenRow,
+      h('div', { className: 'pair' }, field('Delete on', deletion), field('Maximum views', set.limit)),
+      ...set.rest(item.protected), actions(submit, button('Cancel', list)));
+    show(hint(account.label + ' · ' + server), form);
+  }
   function draft(isFile, source) {
     const name = h('input', { required: true, value: source?.name || '' });
     const content = isFile ? h('input', { type: 'file', required: true, onchange: () => {
       if (!name.value) name.value = content.files[0]?.name || '';
     } }) : h('textarea', { rows: 5, required: true, spellcheck: false, value: source?.notes || '' });
     const days = h('input', { type: 'number', min: 1, max: 30, required: true, value: 7 });
-    const limit = h('input', { type: 'number', min: 1, placeholder: 'Unlimited' });
-    const password = h('input', { type: 'password', autocomplete: 'new-password' });
+    const set = settings();
+    const [hidden, hiddenRow] = toggle('Hide text until revealed', true);
     let cancelled = false, upload;
     const create = button('Create Send', async () => {
       if (!form.reportValidity() || create.disabled) return;
@@ -140,7 +235,7 @@ export function openSend(ui, account, note) {
       create.textContent = 'Encrypting…';
       try {
         const { body, data, seed } = await prepare(owner, { name: name.value.trim(), file, text: content.value,
-          days: days.valueAsNumber, limit: Number(limit.value), password: password.value });
+          days: days.valueAsNumber, hidden: hidden.checked, ...set.values() });
         if (!active() || !form.isConnected || cancelled) return;
         create.textContent = 'Creating…';
         const result = await request(file ? '/file/v2' : '', 'POST', body);
@@ -179,8 +274,8 @@ export function openSend(ui, account, note) {
     });
     const form = h('form', { autocomplete: 'off', onsubmit: (e) => e.preventDefault() },
       field('Name', name), field(isFile ? 'File' : source ? 'Text · editable copy' : 'Text', content),
-      h('div', { className: 'pair' }, field('Delete after (days)', days), field('Maximum views', limit)),
-      field('Password (optional)', password), actions(create, cancel));
+      !isFile && hiddenRow, h('div', { className: 'pair' }, field('Delete after (days)', days), field('Maximum views', set.limit)),
+      ...set.rest(), actions(create, cancel));
     show(hint(account.label + ' · ' + server), form);
   }
 
