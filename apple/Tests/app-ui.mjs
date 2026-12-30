@@ -79,14 +79,18 @@ try {
     const btns = [...document.querySelectorAll('.rail-actions button')].map(b => b.getBoundingClientRect());
     const list = document.querySelector('.list').getBoundingClientRect();
     const header = document.querySelector('header').getBoundingClientRect();
+    const kinds = document.querySelector('nav.kinds').getBoundingClientRect();
+    const chip = document.querySelector('nav.kinds button').getBoundingClientRect();
     return {
       overflow: document.documentElement.scrollWidth > window.innerWidth,
       btns: btns.map(r => ({ l: r.left, r: r.right, t: r.top, b: r.bottom })),
       list: { r: list.right, b: list.bottom },
       header: { r: header.right, t: header.top },
+      kinds: { h: kinds.height, chipH: chip.height },
     };
   })()`);
   assert.equal(cp.overflow, false, 'Closed portrait must not overflow horizontally');
+  assert(cp.kinds.h >= cp.kinds.chipH, `Filter chips must not be vertically clipped: ${JSON.stringify(cp.kinds)}`);
   assert.equal(cp.btns.length, 4);
   for (const r of cp.btns) {
     assert(r.l >= 382 && r.r <= 466, `Rail button x out of 84pt strip: ${JSON.stringify(r)}`);

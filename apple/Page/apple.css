@@ -160,12 +160,14 @@
 }
 .delete-note { font-size: 12.5px; color: var(--muted); }
 /* Filter chips: matching pills across All, Logins, Notes, Cards, IDs with a gliding active indicator. */
+.bar, header, nav.kinds { flex: none; }
 nav.kinds {
   position: relative;
   gap: 6px;
   margin: 0 0 8px;
   padding: 2px 0;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
