@@ -5,7 +5,7 @@
 // get what the image shows.
 // Numbers come from docs/benchmark-results.json (scripts/bench.mjs). The attack-surface facts are read from both
 // manifests; pass --bitwarden <unpacked dir> to (re)record Bitwarden's, otherwise the recorded ones are used.
-//   node scripts/compare-image.mjs [--bitwarden <dir>]        (needs a local Chromium, like scripts/screenshots.mjs)
+//   node scripts/compare-image.mjs [--bitwarden <dir>] [--no-readme]  (needs a local Chromium, like scripts/screenshots.mjs)
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +67,20 @@ const WHY = [
   ['Read every line', 'Plain JavaScript, no bundler, no npm dependencies: what you install is the source.'],
 ];
 
+const I = R.ios;
+const iosSection = I ? `
+<h2>Native Swift iOS (Build ${I.build})</h2>
+<div class="legend"><span><i class="ward"></i>Ward iOS ${I.version} (Build ${I.build})</span><span><i class="bw"></i>Bitwarden iOS</span>
+<span style="color:var(--muted)">${fmt(I.nativeChecks)} native checks passing · Swift + CryptoKit + AutoFill + Safari</span></div>
+${row(['iOS app package (IPA)', `signed (${fmt(I.unsignedIpaMB, 2)} MB unsigned)`, I.signedIpaMB, I.bitwardenIpaMB, 'MB', 2, 'smaller'])}
+<div class="ios-grid">
+  <div class="ios-tile"><b>${fmt(I.autofillSearch2000Ms, 2)} ms</b><span>2,000-login AutoFill search</span></div>
+  <div class="ios-tile"><b>${fmt(I.passwordUnlockMs, 2)} ms</b><span>Password unlock</span></div>
+  <div class="ios-tile"><b>${fmt(I.list500Ms, 2)} ms</b><span>List 500 items</span></div>
+  <div class="ios-tile"><b>${fmt(I.fillMs, 3)} ms</b><span>AutoFill fill</span></div>
+  <div class="ios-tile"><b>${fmt(I.passkeyMs, 2)} ms</b><span>Passkey assertion</span></div>
+</div>` : '';
+
 function row([label, note, w, b, unit, d, word]) {
   const max = Math.max(w, b);
   const bar = (v, cls, name) => `<div class="bar"><span class="who">${name}</span><span class="track"><span class="fill ${cls}"
@@ -78,7 +92,7 @@ function row([label, note, w, b, unit, d, word]) {
 const html = (theme) => `<!doctype html><html data-theme="${theme}"><head><meta charset="utf-8"><style>
 :root { --bg:#fff; --panel:#f6f7f9; --fg:#14171c; --muted:#6b7280; --line:#e3e6ea; --ward:#2f6fec; --bw:#eb6834; }
 :root[data-theme=dark] { --bg:#14171c; --panel:#1b1f26; --fg:#e8ebf0; --muted:#8b93a1; --line:#2a303a; --ward:#4f8cff; --bw:#d95926; }
-* { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--fg);
+* { box-sizing:border-box; } html, body { overflow:hidden; } body { margin:0; background:var(--bg); color:var(--fg);
   font:15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; width:960px; padding:40px 40px 28px; }
 .kicker { display:flex; align-items:center; gap:10px; font-size:13px; color:var(--muted); margin-bottom:14px; }
 .kicker b { color:var(--fg); font-size:15px; letter-spacing:.02em; } .kicker i { width:10px; height:10px; border-radius:3px; background:var(--ward); display:inline-block; }
@@ -97,6 +111,10 @@ h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(-
 .who { font-size:12.5px; color:var(--muted); } .val { font-size:13.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .track { height:13px; } .fill { display:block; height:13px; border-radius:0 4px 4px 0; } .ward { background:var(--ward); } .bw { background:var(--bw); }
 .row .x { font-size:24px; font-weight:700; text-align:right; font-variant-numeric:tabular-nums; } .row .x small { display:block; font-size:12px; font-weight:500; color:var(--muted); }
+.ios-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:10px; margin-top:8px; }
+.ios-tile { background:var(--panel); border-radius:10px; padding:11px 12px; }
+.ios-tile b { display:block; font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--fg); }
+.ios-tile span { display:block; font-size:11.5px; color:var(--muted); margin-top:3px; line-height:1.3; }
 .cols { display:grid; grid-template-columns:1.15fr 1fr; gap:32px; }
 table { width:100%; border-collapse:collapse; font-size:13.5px; } td, th { text-align:left; padding:8px 10px 8px 0; border-top:1px solid var(--line); vertical-align:top; }
 th { font-size:12.5px; color:var(--muted); font-weight:600; border-top:0; } td.w { font-weight:650; }
@@ -106,25 +124,26 @@ th { font-size:12.5px; color:var(--muted); font-weight:600; border-top:0; } td.w
 </style></head><body>
 <div class="kicker"><i></i><b>Ward</b><span class="pill">Free</span><span class="pill">Open source · MIT</span><span class="pill">For Vaultwarden &amp; Bitwarden servers</span></div>
 <h1>Your vault, instantly.</h1>
-<div class="sub">Ward is a free browser extension for your own Vaultwarden or Bitwarden server. Same vault, the everyday features
-you use (search, fill, one-time codes, passkeys, cards, save prompts, a generator, two-step login), at a fraction of
-the official extension's weight.</div>
+<div class="sub">Ward is a free browser extension and native Swift iOS app for your own Vaultwarden or Bitwarden server. Same vault,
+the everyday features you use (search, fill, one-time codes, passkeys, cards, SSH keys, Send, save prompts, a generator,
+two-step login), at a fraction of the official clients' weight.</div>
 <div class="hero">${HERO.map((h) => `<div class="tile"><div class="x">${h.x}×</div><div class="what">${h.what}</div><div class="detail">${h.detail}</div></div>`).join('')}</div>
-<h2>Measured side by side</h2>
+<h2>Measured side by side · Browser extension</h2>
 <div class="legend"><span><i class="ward"></i>Ward ${R.versions.ward}</span><span><i class="bw"></i>Bitwarden extension ${R.versions.bitwarden}</span>
 <span style="color:var(--muted)">Shorter bars are better.</span></div>
 ${ROWS.map(row).join('')}
+${iosSection}
 <div class="cols">
 <div><h2>Smaller attack surface</h2>
 <table><tr><th></th><th>Ward</th><th>Bitwarden</th></tr>
 ${SURFACE.map(([l, w, b]) => `<tr><td>${l}</td><td class="w">${w}</td><td>${b}</td></tr>`).join('')}</table></div>
 <div><h2>Why Ward</h2><div class="why">${WHY.map(([t, d]) => `<div><b>${t}</b><span>${d}</span></div>`).join('')}</div></div>
 </div>
-<div class="foot"><b>github.com/Brandon168/ward</b> · The Bitwarden extension is free too and does more (Send, SSO, organisation
-management, a fuller generator), and it has independent security audits; Ward has had its own reviews (docs/security-review.md).
-Less code is not proof of safety, but it is less to attack and less to review. Measured ${R.date.slice(0, 10)} with scripts/bench.mjs,
-same ${R.items}-item vault, headless ${R.chromium.split(' ').slice(0, 2).join(' ')} on a 4-vCPU Linux VM; one run, so expect different
-absolute numbers on your machine. Method and raw data: docs/benchmarks.md.</div>
+<div class="foot"><b>github.com/Brandon168/ward</b> · The Bitwarden clients are free too and do more (SSO, organisation administration,
+enterprise policies), and have independent security audits; Ward has had its own reviews (docs/security-review.md).
+Less code is not proof of safety, but it is less to attack and less to review. Extension measured ${R.date.slice(0, 10)} with
+scripts/bench.mjs, same ${R.items}-item vault, headless ${R.chromium.split(' ').slice(0, 2).join(' ')} on a Linux VM; native iOS
+timings from apple/test.sh (Build ${I ? I.build : 'latest'}). Method and raw data: docs/benchmarks.md.</div>
 </body></html>`;
 
 // The social preview: the pitch and three numbers, sized for link previews (dark reads best in most feeds).
@@ -167,16 +186,20 @@ const table = [
   ...SURFACE.slice(0, 3).map(([label, w, b]) => `| ${label} | **${w}** | ${b} | |`),
   '<!-- compare:end -->',
 ].join('\n');
-const md = readFileSync(readme, 'utf8');
-const at = md.indexOf('<!-- compare:start'), to = md.indexOf('<!-- compare:end -->');
-if (at < 0 || to < 0) throw new Error('README.md has no <!-- compare:start --> ... <!-- compare:end --> markers');
-writeFileSync(readme, md.slice(0, at) + table + md.slice(to + '<!-- compare:end -->'.length));
-console.log('README.md comparison table');
+if (!process.argv.includes('--no-readme')) {
+  const md = readFileSync(readme, 'utf8');
+  const at = md.indexOf('<!-- compare:start'), to = md.indexOf('<!-- compare:end -->');
+  if (at < 0 || to < 0) throw new Error('README.md has no <!-- compare:start --> ... <!-- compare:end --> markers');
+  writeFileSync(readme, md.slice(0, at) + table + md.slice(to + '<!-- compare:end -->'.length));
+  console.log('README.md comparison table');
+} else {
+  console.log('README.md skipped (--no-readme)');
+}
 
-const b = await launch({ width: 1100, height: 1600 });
+const b = await launch({ width: 1100, height: 2200 });
 try {
   for (const theme of ['light', 'dark']) {
-    const p = await b.newPage(null, { before: (s) => s.send('Emulation.setDeviceMetricsOverride', { width: 960, height: 1600, deviceScaleFactor: 2, mobile: false }) });
+    const p = await b.newPage(null, { before: (s) => s.send('Emulation.setDeviceMetricsOverride', { width: 960, height: 2200, deviceScaleFactor: 2, mobile: false }) });
     await p.goto(`data:text/html;base64,${Buffer.from(html(theme)).toString('base64')}`);
     await sleep(300);
     const h = await p.eval('Math.ceil(document.body.getBoundingClientRect().height)');

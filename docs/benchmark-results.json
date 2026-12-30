@@ -1,25 +1,25 @@
 {
-  "date": "2026-11-07T02:54:09.546Z",
-  "chromium": "Chromium 151.0.7922.173 built on Debian GNU/Linux 12 (bookworm)",
+  "date": "2026-12-30T21:51:29.456Z",
+  "chromium": "Chromium 156.0.8078.159 built on Debian GNU/Linux 13 (trixie)",
   "vaultwarden": "http://localhost:8099",
   "items": 500,
   "runs": 10,
   "versions": {
-    "ward": "0.6.1",
-    "bitwarden": "2026.10.2"
+    "ward": "0.30.0",
+    "bitwarden": "2026.11.3"
   },
   "package": {
     "ward": {
-      "files": 31,
-      "totalKB": 923,
-      "jsKB": 463,
+      "files": 48,
+      "totalKB": 1483,
+      "jsKB": 1000,
       "wasmKB": 0
     },
     "bitwarden": {
-      "files": 200,
-      "totalKB": 91587,
-      "jsKB": 17515,
-      "wasmKB": 16284
+      "files": 212,
+      "totalKB": 116394,
+      "jsKB": 18730,
+      "wasmKB": 35890
     }
   },
   "browsers": {
@@ -28,93 +28,109 @@
       "idle": {
         "seconds": 120,
         "extCpuMs": 0,
-        "browserCpuMs": 210,
+        "browserCpuMs": 220,
         "extPssMB": 0,
-        "browserPssMB": 457.6
+        "browserPssMB": 274.8
       },
       "page": {
-        "loadMs": 37,
+        "loadMs": 14,
         "scriptMs": 0,
-        "taskMs": 24.8,
-        "heapMB": 0.78,
+        "taskMs": 10.2,
+        "heapMB": 0.71,
         "scriptKB": 0,
-        "browserCpuMsPerLoad": 253
+        "browserCpuMsPerLoad": 211
       }
     },
     "ward": {
       "kind": "ward",
-      "loginToListMs": 634,
+      "loginToListMs": 613,
       "idle": {
         "seconds": 120,
-        "extCpuMs": 50,
-        "browserCpuMs": 280,
-        "extPssMB": 47.4,
-        "browserPssMB": 478,
-        "workerHeapMB": 1.1
+        "extCpuMs": 120,
+        "browserCpuMs": 350,
+        "extPssMB": 41.7,
+        "browserPssMB": 306.7,
+        "workerHeapMB": 1.2
       },
       "popup": {
-        "listMs": 75,
+        "listMs": 32,
         "listMsAll": [
-          118,
-          75,
-          98,
-          99,
-          69,
-          76,
-          75,
-          72,
-          70,
-          68
+          40,
+          32,
+          34,
+          31,
+          33,
+          30,
+          34,
+          32,
+          28,
+          28
         ],
-        "heapMB": 5,
-        "extCpuMsPerOpen": 94
+        "heapMB": 2.6,
+        "extCpuMsPerOpen": 87
       },
       "page": {
-        "loadMs": 42,
-        "scriptMs": 2.6,
-        "taskMs": 32.8,
-        "heapMB": 1.18,
-        "scriptKB": 22.8,
-        "browserCpuMsPerLoad": 275
+        "loadMs": 17,
+        "scriptMs": 1.2,
+        "taskMs": 13.9,
+        "heapMB": 1.1,
+        "scriptKB": 38.5,
+        "browserCpuMsPerLoad": 203
       }
     },
     "bitwarden": {
       "kind": "bitwarden",
-      "loginToListMs": 4190,
+      "loginToListMs": 3680,
       "idle": {
         "seconds": 120,
-        "extCpuMs": 130,
-        "browserCpuMs": 510,
-        "extPssMB": 131.2,
-        "browserPssMB": 584.4,
-        "workerHeapMB": 19
+        "extCpuMs": 330,
+        "browserCpuMs": 740,
+        "extPssMB": 123.7,
+        "browserPssMB": 408,
+        "workerHeapMB": 19.3
       },
       "popup": {
-        "listMs": 924,
+        "listMs": 492,
         "listMsAll": [
-          1322,
-          916,
-          992,
-          882,
-          984,
-          911,
-          914,
-          932,
-          947,
-          912
+          679,
+          517,
+          496,
+          489,
+          480,
+          481,
+          496,
+          468,
+          501,
+          485
         ],
-        "heapMB": 45.5,
-        "extCpuMsPerOpen": 2318
+        "heapMB": 111.8,
+        "extCpuMsPerOpen": 1009
       },
       "page": {
-        "loadMs": 54,
-        "scriptMs": 112,
-        "taskMs": 203.7,
-        "heapMB": 2.96,
-        "scriptKB": 1834.3,
-        "browserCpuMsPerLoad": 509
+        "loadMs": 21,
+        "scriptMs": 78.9,
+        "taskMs": 132.4,
+        "heapMB": 3.29,
+        "scriptKB": 1912.7,
+        "browserCpuMsPerLoad": 290
       }
     }
+  },
+  "ios": {
+    "date": "2026-12-30",
+    "version": "0.1.0",
+    "build": 11,
+    "signedIpaMB": 2.92,
+    "unsignedIpaMB": 2.8,
+    "bitwardenIpaMB": 132.1,
+    "autofillSearch2000Ms": 0.36,
+    "passwordUnlockMs": 15.04,
+    "list500Ms": 26.61,
+    "fillMs": 0.007,
+    "passkeyMs": 0.17,
+    "openCacheMs": 0.21,
+    "providerHandoffMs": 3.55,
+    "nativeChecks": 1554
   },
   "surface": {
     "ward": {
