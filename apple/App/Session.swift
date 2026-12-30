@@ -1,5 +1,5 @@
 import Foundation
-import LocalAuthentication
+@preconcurrency import LocalAuthentication
 
 enum BiometricAvailability: Equatable {
     case signedOut
@@ -288,6 +288,21 @@ actor Session {
                 return try current.find(item.id).detail()
             }
             return try item.detail()
+        case "totp":
+            let item = try current.find(payload.required("id"))
+            let detail: Object
+            if item.needsPassword {
+                let password = try await prompt(item.summary.str("name"))
+                try check()
+                try current.verify(item.id,password:password)
+                guard ContinuousClock.now < deadline, try store.isCurrent(old) else { throw Failure.locked }
+                vault = current
+                detail = try current.find(item.id).detail()
+            } else {
+                detail = try item.detail()
+            }
+            let details = try otpDetails(try detail.required("totp"))
+            return ["code":details.code,"left":details.left,"period":details.period]
         case "copy":
             let field = payload.str("field")
             guard ["password","notes","username","totp"].contains(field) else { throw Failure.invalid }

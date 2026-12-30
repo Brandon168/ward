@@ -99,13 +99,23 @@ the private key means a new app before the next update.
 ## Boundaries
 
 * App/App.swift and App/Session.swift implement blood/host.md v1 on the top-level index.html
-  of the built-in or verified downloaded bundle only. Structured replies use callAsyncJavaScript arguments.
+  of the built-in or verified downloaded bundle only, plus native `haptic` (`{style: "light"|"success"|"error"}`,
+  immediate on the main actor without touching vault state) and `totp` (`{id}` returning `{code,left,period}`,
+  respecting re-prompt). Structured replies use callAsyncJavaScript arguments.
   The app disables navigation, uses a nonpersistent store, hides inactive
   content, replaces the web view with a fresh locked one on background once the vault has opened, and
   expires unlocks after two minutes. UI/Gate.swift draws the locked screen
-  natively over the loading page, so a cold start never waits for WebKit. It
-  goes once the page shows the open vault. A page process ended by iOS is
+  natively over the loading page, so a cold start never waits for WebKit. On unlock the shield pops
+  briefly and the gate fades out once the vault list has painted (skipped under Reduce Motion); locking
+  remains completely instant. A wrong master password shakes the field (skipped under Reduce Motion),
+  marks its border in Ward error red until edited, and fires an error haptic; successful unlock fires
+  a success haptic. A page process ended by iOS is
   replaced the same way. Copies are local to the device and expire after 30 seconds.
+* App/SendScreen.swift uses Ward's design tokens from UI/Gate.swift (`bg`, `panel`, `raised`, `fg`, `muted`,
+  `line`, `accent`, `ok`, `err`), Ward-styled primary/secondary/danger buttons, a dedicated empty state with
+  a New Send button, and a light haptic on Copy link.
+* UI/Picker.swift renders AutoFill rows in Ward's phone row layout with a subtle scale-down press feel
+  (skipped under Reduce Motion) and a light haptic on tap without delaying credential selection.
 * Core/Server.swift uses HTTPS, ephemeral direct requests and a short-lived
   two-step challenge. It supports the two public cloud origins and self-hosted
   origins. Login requires network. Password unlock uses the cached protected

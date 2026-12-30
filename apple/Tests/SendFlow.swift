@@ -242,5 +242,47 @@ func safariSendFlow(_ vault: Vault, store: Storage) async throws {
     try store.revoke()
     await deny("list",[:])
     await deny("create",copy)
-    print("Safari Send copy, 11.25 MiB chunks, slow-transfer overlap, >60s continuation, zero-byte, delete, restricted, expired and revoked checks passed")
+    // Session Send flows: locked refusal, empty list state, create -> list -> delete round-trip.
+    let sendDir = FileManager.default.temporaryDirectory.appendingPathComponent("WardSendSession-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at:sendDir,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:sendDir) }
+    let sendStore = Storage(folder:sendDir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in key.bytes },enroll:{_,_ in})
+    var sendState = state
+    try sendStore.commit(&sendState,replacing:nil)
+    var remoteSends = [Object]()
+    let sendServer = try Server(sendState.server) { req in
+        if req.httpMethod == "GET" && req.url?.path == "/api/sends" {
+            return (200,["data":remoteSends])
+        }
+        if req.httpMethod == "POST" && req.url?.path == "/api/sends" {
+            var created = try req.httpBody!.object()
+            created["id"] = UUID().uuidString.lowercased()
+            created["accessId"] = Data(repeating:2,count:16).url64
+            created["revisionDate"] = "r1"
+            remoteSends.append(created)
+            return (200,created)
+        }
+        if req.httpMethod == "DELETE", let path = req.url?.path, path.hasPrefix("/api/sends/") {
+            let sid = String(path.dropFirst("/api/sends/".count))
+            remoteSends.removeAll { $0.str("id") == sid }
+            return (204,[:])
+        }
+        return (404,[:])
+    }
+    let sendSession = Session(storage:{sendStore},transport:sendServer.send,publish:{ _ in },prompt:{ _ in "" },copy:{ _ in })
+    do {
+        _ = try await sendSession.perform(.list)
+        fatalError("Locked session listed Sends")
+    } catch Failure.locked {}
+    _ = try await sendSession.unlockBiometric()
+    let emptySends = try await sendSession.perform(.list)
+    try check(emptySends.isEmpty)
+    let createdSends = try await sendSession.perform(.create(SendDraft(name:"Share note",text:"hello")))
+    try check(createdSends.count == 1 && createdSends[0].name == "Share note" && createdSends[0].content == "hello")
+    let populated = try await sendSession.perform(.list)
+    try check(populated.count == 1 && populated[0].id == createdSends[0].id)
+    _ = try await sendSession.perform(.delete(UUID(uuidString:createdSends[0].id)!))
+    let afterDelete = try await sendSession.perform(.list)
+    try check(afterDelete.isEmpty)
+    print("Safari Send copy, 11.25 MiB chunks, slow-transfer overlap, >60s continuation, zero-byte, delete, restricted, expired, revoked and Session Send checks passed")
 }

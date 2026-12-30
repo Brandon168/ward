@@ -150,6 +150,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     private var requestTasks: [UUID: Task<Void,Never>] = [:]
     private var lockTask: Task<Void,Never>?
     private var gate: Gate?
+    private var dismissingGate: Gate?
     private static let builtIn = Bundle.main.url(forResource:"index",withExtension:"html",subdirectory:"shared")
         .map { Page(version:setting("WardUIVersion").flatMap(Int.init) ?? 0,index:$0,downloaded:false) }
     private static func setting(_ name: String) -> String? { Bundle.main.object(forInfoDictionaryKey:name) as? String }
@@ -258,14 +259,39 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         default: return nil
         }
     }
+    private func cancelDismissingGate() {
+        guard let outgoing = dismissingGate else { return }
+        dismissingGate = nil
+        outgoing.cancelUnlockAnimation()
+        outgoing.removeFromSuperview()
+    }
+    private func dismissGate(_ gate: Gate) {
+        guard self.gate === gate else { return }
+        cancelDismissingGate()
+        self.gate = nil
+        if UIAccessibility.isReduceMotionEnabled {
+            gate.cancelUnlockAnimation()
+            gate.removeFromSuperview()
+            return
+        }
+        dismissingGate = gate
+        gate.dismissUnlocked { [weak self, weak gate] in
+            guard let self, let gate, self.dismissingGate === gate else { return }
+            self.dismissingGate = nil
+            gate.removeFromSuperview()
+        }
+    }
     private func showGate(biometrics: Bool? = nil, note: String? = nil) {
+        cancelDismissingGate()
         guard Storage.hasSnapshot else {
+            gate?.cancelUnlockAnimation()
             gate?.removeFromSuperview()
             gate = nil
             return
         }
         let allowBiometrics = biometrics ?? (eligibility == .ready ? true : (eligibility == nil ? Storage.biometrics : false))
         if let gate {
+            gate.cancelUnlockAnimation()
             gate.setBiometricsAvailable(allowBiometrics, note:note)
             return
         }
@@ -441,6 +467,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 if password != nil { self.eligibility = nil }
                 self.policy.finishPrompt(generation:generation)
                 self.vaultOpened = true
+                Haptic.success()
+                self.gate?.playUnlockPop()
                 self.expire()
                 self.reply(["v":1,"id":"","result":["locked":false]])
             } catch {
@@ -494,7 +522,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     }
     private func expire(after duration: Duration = .seconds(120)) {
         timeout?.cancel()
-        timeout = Task { [weak self,session] in
+        timeout = Task { [weak self] in
             do { try await Task.sleep(for:duration) } catch { return }
             guard let self, !self.closed else { return }
             self.dismiss(animated:false)
@@ -504,6 +532,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             self.cancelRequests()
             let wasOpened = self.vaultOpened
             self.vaultOpened = false
+            self.cancelDismissingGate()
+            self.gate?.cancelUnlockAnimation()
             await self.queueLock().value
             guard !self.closed else { return }
             if wasOpened && Storage.hasSnapshot {
@@ -549,6 +579,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         cancelRequests()
         timeout?.cancel()
         watch?.cancel()
+        cancelDismissingGate()
+        gate?.cancelUnlockAnimation()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
         web?.removeFromSuperview()
         web = nil
@@ -588,8 +620,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 if open { self.proven.open = true } else { self.proven.locked = true }
             }
             guard open, self.vaultOpened, let gate, self.gate === gate else { return }
-            gate.removeFromSuperview()
-            self.gate = nil
+            self.dismissGate(gate)
         }
     }
     func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage) {
@@ -600,6 +631,11 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             return
         }
         let action = body.str("action")
+        if action == "haptic" {
+            Haptic.fire(body.obj("payload").str("style"))
+            reply(["v":1,"id":id,"result":[:]])
+            return
+        }
         if !asked, action == "list" {
             asked = true
             watch?.cancel()
@@ -612,6 +648,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             cancelRequests()
             timeout?.cancel()
             vaultOpened = false
+            cancelDismissingGate()
+            gate?.cancelUnlockAnimation()
             if Storage.hasSnapshot {
                 showGate(biometrics:eligibility == .ready ? true : nil, note:eligibility.flatMap { self.note(for:$0) })
                 gate?.clearStatus()
@@ -642,7 +680,9 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                           !Task.isCancelled, self.presentedViewController == nil,
                           UIApplication.shared.applicationState == .active else { throw Failure.locked }
                     let screen = SendScreen(session:session, note:result)
-                    self.present(UIHostingController(rootView:screen),animated:true)
+                    let host = UIHostingController(rootView:screen)
+                    host.view.backgroundColor = Gate.bg
+                    self.present(host,animated:true)
                     envelope["result"] = Object()
                 } else { envelope["result"] = result }
                 if ["login","unlock","twoStep"].contains(action), !Task.isCancelled {
@@ -662,6 +702,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                             window?.rootViewController = fresh
                             return
                         }
+                        Haptic.success()
+                        self.gate?.playUnlockPop()
                         self.expire()
                     }
                 } else if action == "list", result["locked"] as? Bool == false, !Task.isCancelled {
@@ -674,6 +716,13 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
                 envelope["error"] = Self.message(Failure.locked)
             } catch {
                 wardAuth.error("\(action, privacy: .public) failed: \(Self.kind(error), privacy: .public)")
+                let authFailure: Bool = {
+                    if case Failure.cancelled = error { return false }
+                    if ["login","unlock","twoStep"].contains(action) { return true }
+                    if case Failure.authentication = error { return true }
+                    return false
+                }()
+                if authFailure { Haptic.error() }
                 envelope["error"] = Self.message(error)
             }
             if !Task.isCancelled, let self, !self.closed, self.requestGeneration == reqGen {
