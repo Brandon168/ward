@@ -28,7 +28,8 @@ final class Handler: NSObject, NSExtensionRequestHandling {
             else { key = try state.biometric(store) }
             let vault = try Vault(state,key)
             let page = try vault.widen(site)
-            let eligible = vault.active.filter { $0.allowed && ($0.type == 3 || $0.type == 4 || $0.matches(page)) }
+            let eligible = vault.rules.blocks(site.host) ? [] :
+                vault.active.filter { $0.allowed && ($0.type == 3 || $0.type == 4 || $0.matches(page)) }
             let selection = Selection(target:target,tab:tab,version:state.version,key:key.bytes,
                                       until:Date().addingTimeInterval(60),uptime:ProcessInfo.processInfo.systemUptime)
             guard try store.isCurrent(state.version) else { throw Failure.locked }

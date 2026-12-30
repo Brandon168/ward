@@ -81,20 +81,6 @@ struct SectionField: Identifiable, Sendable {
         .init(key: "keyFingerprint", label: "Fingerprint")]
 }
 
-enum URIMatch: Int, CaseIterable, Codable, Sendable {
-    case domain = 0, host = 1, startsWith = 2, exact = 3, regex = 4, never = 5
-    var title: String {
-        switch self {
-        case .domain: return "Base domain"
-        case .host: return "Host"
-        case .startsWith: return "Starts with"
-        case .exact: return "Exact"
-        case .regex: return "Regular expression"
-        case .never: return "Never"
-        }
-    }
-}
-
 struct ItemURI: Identifiable, Equatable, Sendable {
     var id = UUID()
     var uri = ""
@@ -147,10 +133,6 @@ struct PasskeyInfo: Identifiable, Equatable, Sendable {
     var id: String // credential id
     var rpId, userName: String
     var created: String?
-}
-
-struct AttachmentInfo: Identifiable, Equatable, Sendable {
-    var id, fileName, size: String
 }
 
 struct VaultItem: Identifiable, Equatable, Sendable {
@@ -291,7 +273,7 @@ struct VaultItem: Identifiable, Equatable, Sendable {
                         created: $0["creationDate"] as? String)
         }
         attachments = o.rows("attachments").map {
-            AttachmentInfo(id: $0.str("id"), fileName: $0.str("fileName"), size: $0.str("sizeName"))
+            AttachmentInfo(id: $0.str("id"), fileName: $0.str("fileName"), sizeName: $0.str("sizeName"), size: 0)
         }
         card = o["card"] as? [String: String] ?? [:]
         identity = o["identity"] as? [String: String] ?? [:]
@@ -330,6 +312,7 @@ struct VaultItem: Identifiable, Equatable, Sendable {
         case .sshKey: o["sshKey"] = sshKey
         case .note: break
         }
+        if organizationId != nil { o["collectionIds"] = collectionIds }
         return o
     }
 }
@@ -340,7 +323,25 @@ struct WardAccount: Identifiable, Equatable, Sendable {
     var id, email, server: String
     var host: String { URL(string: server)?.host ?? server }
 }
+// A change made offline that hasn't reached the server.
+struct PendingChange: Identifiable, Equatable, Sendable {
+    var id, kind, name, problem: String
+    var title: String {
+        let what = ["create": "New item", "update": "Edit", "delete": "Move to trash", "restore": "Restore",
+                    "archive": "Archive", "unarchive": "Unarchive", "favorite": "Favorite"][kind] ?? kind
+        return what + " · " + name
+    }
+    var explanation: String {
+        switch problem {
+        case "changed": return "The item changed on the server too."
+        case "missing": return "The item no longer exists on the server."
+        case "rejected": return "The server refused this change."
+        default: return "Waiting to reach the server."
+        }
+    }
+}
 struct VaultSnapshot: Sendable {
+    var pending: [PendingChange] = []
     var items: [VaultItem] = []
     var folders: [WardFolder] = []
     var collections: [WardCollection] = []
@@ -364,54 +365,6 @@ struct OneTimeCode: Equatable, Sendable {
 }
 
 // MARK: - Settings and health
-
-enum Appearance: String, CaseIterable, Codable, Sendable {
-    case system, light, dark
-    var title: String { rawValue.capitalized }
-}
-
-enum LockTimeout: Int, CaseIterable, Codable, Sendable {
-    case oneMinute = 60, twoMinutes = 120, fiveMinutes = 300, fifteenMinutes = 900, thirtyMinutes = 1800, oneHour = 3600
-    var title: String {
-        if self == .oneHour { return "1 hour" }
-        return rawValue == 60 ? "1 minute" : "\(rawValue / 60) minutes"
-    }
-}
-
-struct VaultSettings: Equatable, Codable, Sendable {
-    var biometrics = true
-    var pinEnabled = false
-    var lockTimeout = LockTimeout.twoMinutes // Session's deadline today
-    var lockOnBackground = true
-    var defaultMatch = URIMatch.domain
-    var blockedDomains: [String] = []
-    var appearance = Appearance.system
-
-    // "https://Example.com/login" and "example.com" block the same site.
-    static func blockedHost(_ input: String) -> String? {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !text.isEmpty, !text.contains(" ") else { return nil }
-        let host = URL(string: text.contains("://") ? text : "https://" + text)?.host
-        return host?.isEmpty == false ? host : nil
-    }
-}
-
-struct VaultHealth: Equatable, Sendable {
-    var weak: [String] = [], reused: [String] = [], withoutCode: [String] = [], insecure: [String] = []
-
-    static func check(_ items: [VaultItem]) -> VaultHealth {
-        let logins = items.filter { $0.type == .login && !$0.isTrashed && !$0.isArchived }
-        let uses = Dictionary(grouping: logins.filter { !$0.password.isEmpty }, by: \.password)
-        var health = VaultHealth()
-        for item in logins {
-            if !item.password.isEmpty && PasswordStrength.estimatedBits(item.password) < 60 { health.weak.append(item.id) }
-            if (uses[item.password]?.count ?? 0) > 1 { health.reused.append(item.id) }
-            if !item.password.isEmpty && item.totp.isEmpty && item.passkeys.isEmpty { health.withoutCode.append(item.id) }
-            if item.uris.contains(where: { $0.uri.lowercased().hasPrefix("http://") }) { health.insecure.append(item.id) }
-        }
-        return health
-    }
-}
 
 // MARK: - Filtering
 
@@ -469,7 +422,14 @@ protocol WardVaultBackend: Sendable {
     func update(_ settings: VaultSettings) async throws
     func setPIN(_ pin: String?) async throws
     func health() async throws -> VaultHealth
-    func importExport() async throws
+    func exportVault(csv: Bool) async throws -> (data: Data, omitted: Int)
+    func importVault(_ data: Data, csv: Bool) async throws
+    func renameFolder(_ id: String, _ name: String) async throws
+    func deleteFolder(_ id: String) async throws
+    func addAttachment(_ id: String, file: URL) async throws
+    func attachment(_ id: String, _ attachment: String) async throws -> URL
+    func deleteAttachment(_ id: String, _ attachment: String) async throws
+    func resolve(_ change: String, keepMine: Bool) async throws
     @MainActor func copy(_ text: String)
     @MainActor func haptic(_ kind: WardHaptic)
 }
@@ -494,12 +454,13 @@ extension WardVaultBackend {
 // MARK: - Model
 
 enum VaultSheet: Identifiable {
-    case edit(VaultItem), generator, settings
+    case edit(VaultItem), generator, settings, file(URL)
     var id: String {
         switch self {
         case .edit(let item): return "edit-" + item.id
         case .generator: return "generator"
         case .settings: return "settings"
+        case .file(let url): return "file-" + url.path
         }
     }
 }
@@ -526,6 +487,9 @@ enum CopyField: Sendable { case username, password, totp, notes }
     }
     var sheet: VaultSheet?
     var problem: String?
+    private(set) var pending: [PendingChange] = []
+    // Items ticked for one action on all of them. nil when not selecting.
+    var picked: Set<String>?
 
     @ObservationIgnored let backend: any WardVaultBackend
     // Bumped by lock and account changes, so late answers never put a vault back on screen.
@@ -558,6 +522,7 @@ enum CopyField: Sendable { case username, password, totp, notes }
             collections = snapshot.collections
             accounts = snapshot.accounts
             activeAccount = snapshot.activeAccount
+            pending = snapshot.pending
             phase = .open
             if let selection, item(selection) == nil { self.selection = nil }
         } catch {
@@ -609,6 +574,8 @@ enum CopyField: Sendable { case username, password, totp, notes }
         items = []
         folders = []
         collections = []
+        pending = []
+        picked = nil
         selection = nil
         detail = nil
         sheet = nil
@@ -638,6 +605,7 @@ enum CopyField: Sendable { case username, password, totp, notes }
         switch failure {
         case .cancelled: return nil
         case .conflict, .changed: return "This item changed. Sync and try again."
+        case .rejected: return "The server rejected that email or master password."
         case .network: return "Ward couldn't reach the server. Check your connection."
         case .authentication: return "That password wasn't accepted."
         case .unsupported: return "Ward can't do that with this item."
@@ -800,9 +768,66 @@ enum CopyField: Sendable { case username, password, totp, notes }
         let run = epoch
         do { return try await backend.health() } catch { fail(error, run); return nil }
     }
-    func importExport() async {
+    func exportVault(csv: Bool) async -> (data: Data, omitted: Int)? {
         let run = epoch
-        do { try await backend.importExport() } catch { fail(error, run) }
+        do {
+            let file = try await backend.exportVault(csv: csv)
+            return run == epoch ? file : nil
+        } catch { fail(error, run); return nil }
+    }
+    func importVault(_ data: Data, csv: Bool) async -> Bool { await act { try await $0.importVault(data, csv: csv) } }
+    func renameFolder(_ id: String, _ name: String) async {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        _ = await act { try await $0.renameFolder(id, clean) }
+    }
+    func deleteFolder(_ id: String) async {
+        if filter == .folder(id) { filter = .all }
+        _ = await act { try await $0.deleteFolder(id) }
+    }
+    func addAttachment(_ id: String, file: URL) async { _ = await act { try await $0.addAttachment(id, file: file) } }
+    func deleteAttachment(_ id: String, _ attachment: String) async {
+        _ = await act { try await $0.deleteAttachment(id, attachment) }
+    }
+    func openAttachment(_ id: String, _ attachment: String) async {
+        let run = epoch
+        do {
+            let url = try await backend.attachment(id, attachment)
+            if run == epoch { sheet = .file(url) }
+        } catch { fail(error, run) }
+    }
+    func resolve(_ change: String, keepMine: Bool) async { _ = await act { try await $0.resolve(change, keepMine: keepMine) } }
+
+    // MARK: Several items at once
+
+    enum Bulk: Equatable { case trash, restore, delete, archive, unarchive, favorite, move(String?) }
+
+    // One at a time, so each is checked against the server. Stops at the first that fails.
+    func apply(_ action: Bulk) async {
+        guard let picked, !picked.isEmpty else { return }
+        let run = epoch
+        let chosen = items.filter { picked.contains($0.id) }
+        self.picked = nil
+        _ = await act { backend in
+            for item in chosen {
+                switch action {
+                case .trash: if item.edit && !item.isTrashed { try await backend.trash(item.id) }
+                case .restore: if item.edit && item.isTrashed { try await backend.restore(item.id) }
+                case .delete: if item.edit && item.isTrashed { try await backend.deletePermanently(item.id) }
+                case .archive: if !item.isTrashed && !item.isArchived { try await backend.setArchived(item.id, true) }
+                case .unarchive: if item.isArchived { try await backend.setArchived(item.id, false) }
+                case .favorite: if !item.isTrashed && !item.favorite { try await backend.setFavorite(item.id, true) }
+                case .move(let folder):
+                    if item.edit && !item.isTrashed {
+                        var full = try await backend.detail(item.id)
+                        full.folderId = folder
+                        _ = try await backend.save(full)
+                    }
+                }
+            }
+        }
+        // Whatever did go through shows.
+        if run == epoch { await reload(run) }
     }
 }
 
@@ -927,8 +952,32 @@ enum CopyField: Sendable { case username, password, totp, notes }
     func settings() async -> VaultSettings { stored }
     func update(_ settings: VaultSettings) async throws { try gate(); stored = settings }
     func setPIN(_ pin: String?) async throws { try gate(); stored.pinEnabled = pin != nil }
-    func health() async throws -> VaultHealth { try gate(); return VaultHealth.check(items) }
-    func importExport() async throws { try gate() }
+    func health() async throws -> VaultHealth {
+        try gate()
+        let entries = items.filter { $0.type == .login && $0.password == "admin" }
+            .map { VaultHealth.Entry(id: $0.id, name: $0.name, username: $0.username) }
+        return VaultHealth(checked: items.count, weak: entries.map { .init(entry: $0, reason: .common) }, reused: [],
+                           insecure: entries, missingTwoFactor: [])
+    }
+    func exportVault(csv: Bool) async throws -> (data: Data, omitted: Int) { try gate(); return (Data("{}".utf8), 0) }
+    func importVault(_ data: Data, csv: Bool) async throws { try gate() }
+    func renameFolder(_ id: String, _ name: String) async throws {
+        try gate()
+        if let i = folders.firstIndex(where: { $0.id == id }) { folders[i].name = name }
+    }
+    func deleteFolder(_ id: String) async throws {
+        try gate()
+        folders.removeAll { $0.id == id }
+        for i in items.indices where items[i].folderId == id { items[i].folderId = nil }
+    }
+    func addAttachment(_ id: String, file: URL) async throws {
+        try change(id) { $0.attachments.append(AttachmentInfo(id: UUID().uuidString, fileName: file.lastPathComponent, sizeName: "1 KB", size: 1024)) }
+    }
+    func attachment(_ id: String, _ attachment: String) async throws -> URL { try gate(); throw Failure.unsupported }
+    func deleteAttachment(_ id: String, _ attachment: String) async throws {
+        try change(id) { $0.attachments.removeAll { $0.id == attachment } }
+    }
+    func resolve(_ change: String, keepMine: Bool) async throws { try gate() }
     func copy(_ text: String) { copied.append(text) }
     func haptic(_ kind: WardHaptic) { haptics.append(kind) }
 

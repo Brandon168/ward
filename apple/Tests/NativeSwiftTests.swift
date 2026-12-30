@@ -524,14 +524,7 @@ private actor Gatekeeper {
     expect(OneTimeCode(secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", at: Date(timeIntervalSince1970: 59))?.spaced == "287 082")
     let health = await model.health()
     expect(health != nil)
-    let report = VaultHealth.check(SampleVaultBackend.sampleItems + [{ () -> VaultItem in
-        var twin = VaultItem()
-        twin.id = "twin"
-        twin.password = "admin"
-        return twin
-    }()])
-    expect(report.reused == ["2", "twin"] && report.weak == ["2", "twin"] && report.insecure == ["2"])
-    expect(report.withoutCode == ["2", "twin"], "a login with a code or passkey is covered")
+    // Health is Core's (CoreParityTests); the screen only needs the sample answer.
 
     // Settings.
     await model.update { $0.defaultMatch = .host; $0.lockTimeout = .fiveMinutes }

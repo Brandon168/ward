@@ -2,7 +2,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 
-struct AttachmentInfo: Identifiable, Equatable {
+struct AttachmentInfo: Identifiable, Equatable, Sendable {
     let id, fileName, sizeName: String
     let size: Int64
 }

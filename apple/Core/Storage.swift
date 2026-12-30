@@ -11,6 +11,7 @@ struct Snapshot: Codable {
     var tokens: String
     var sync: Data
     var version = UUID()
+    var rules: MatchRules? = nil
 
     func unlock(password: String) throws -> VaultKey {
         let master = try kdf.derive(password, email: email)
@@ -96,16 +97,20 @@ struct Keychain {
 // compare-and-swap, never over networking, key derivation or a biometric prompt.
 struct Storage {
     let folder: URL
+    // The App Group folder: the account list and settings. An account's own vault is in `folder`.
+    var root: URL
     let key: SymmetricKey
     let readBiometric: (UUID, LAContext?) throws -> Data
     let hasBiometric: (UUID) -> Bool
     let enroll: (UUID, Data) throws -> Void
+    var forget: (UUID) throws -> Void = { _ in }
 
     init(folder: URL, key: SymmetricKey,
          readBiometric: @escaping (UUID, LAContext?) throws -> Data,
          hasBiometric: @escaping (UUID) -> Bool = { _ in true },
          enroll: @escaping (UUID, Data) throws -> Void) {
         self.folder = folder
+        root = folder
         self.key = key
         self.readBiometric = readBiometric
         self.hasBiometric = hasBiometric
@@ -132,12 +137,16 @@ struct Storage {
         default: return "Face ID or Touch ID"
         }
     }
-    static var hasSnapshot: Bool {
-        let info = Bundle.main.infoDictionary ?? [:]
-        guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")) else { return false }
-        return FileManager.default.fileExists(atPath: folder.appendingPathComponent("ward.cache").path)
-    }
+    static var hasSnapshot: Bool { (try? shared().hasSnapshot) ?? false }
+    // The active account's storage: what AutoFill, Safari and the app open.
     static func shared() throws -> Storage {
+        let base = try appGroup()
+        let accounts = AccountRegistry(base)
+        guard let active = try accounts.active() else { return base }
+        return accounts.storage(active, from: base)
+    }
+    // The single-account layout at the App Group root, where the registry also lives.
+    static func appGroup() throws -> Storage {
         let info = Bundle.main.infoDictionary ?? [:]
         guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: info.str("WardAppGroup")),
               let group = info["WardKeyGroup"] as? String, !group.isEmpty else {
@@ -145,10 +154,12 @@ struct Storage {
             throw Failure.keychain
         }
         let chain = Keychain(group: group)
-        return try Storage(folder: folder, key: chain.deviceKey(),
+        var storage = try Storage(folder: folder, key: chain.deviceKey(),
             readBiometric: { try chain.load($0.uuidString, biometric: true, context: $1) },
             hasBiometric: { chain.hasBiometric($0.uuidString) },
             enroll: { try chain.add($0.uuidString, $1, biometric: true) })
+        storage.forget = { try chain.remove($0.uuidString) }
+        return storage
     }
     private var file: URL { folder.appendingPathComponent("ward.cache") }
     var hasSnapshot: Bool { FileManager.default.fileExists(atPath:file.path) }

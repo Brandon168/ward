@@ -1,5 +1,13 @@
 import Foundation
 
+// The matching settings, sealed with the account's snapshot so the app, AutoFill and Safari agree.
+struct MatchRules: Codable, Equatable {
+    var defaultMatch = 0
+    var blocked: [String] = []
+    // A blocked host covers its subdomains too.
+    func blocks(_ host: String) -> Bool { blocked.contains { host == $0 || host.hasSuffix("."+$0) } }
+}
+
 struct Site {
     let url: URL
     let host: String
@@ -47,6 +55,8 @@ struct Item {
     let type: Int
     // Kept, but out of the lists, search and AutoFill. Per user, so it doesn't move the revision.
     let archived: Bool
+    let trashed: Bool
+    var rules = MatchRules()
     let uris: [String]
     let login: Object
     let summary: Object
@@ -65,9 +75,11 @@ struct Item {
     init(_ cipher: Object, user: VaultKey, orgs: [String: VaultKey]) throws {
         raw = cipher
         id = try cipher.required("id")
-        guard UUID(uuidString:id) != nil, let kind = cipher["type"] as? Int, (1...4).contains(kind),
-              cipher["deletedDate"] == nil || cipher["deletedDate"] is NSNull else { throw Failure.unsupported }
+        // "local-…": created offline, waiting for the server to name it.
+        guard UUID(uuidString:id.hasPrefix("local-") ? String(id.dropFirst(6)) : id) != nil,
+              let kind = cipher["type"] as? Int, (1...5).contains(kind) else { throw Failure.unsupported }
         type = kind
+        trashed = cipher["deletedDate"] is String
         archived = !cipher.str("archivedDate").isEmpty
         var k = user
         if !cipher.str("organizationId").isEmpty {
@@ -82,11 +94,39 @@ struct Item {
         var fields: Object = try ["id":id,"type":type,"name":k.text(cipher.str("name")),"username":k.text(login.str("username")),
                                   "uris":uris,"m":sites.map { $0["match"] ?? NSNull() },"hasTotp":!login.str("totp").isEmpty]
         if archived { fields["archivedDate"] = cipher.str("archivedDate") }
+        if trashed { fields["deletedDate"] = cipher.str("deletedDate") }
         summary = fields
     }
+    // The app's list entry: the summary plus what rows, filters and search show. Never a password or a full number.
+    func listing() -> Object {
+        var row = summary
+        row["favorite"] = raw["favorite"] as? Bool == true
+        row["reprompt"] = raw["reprompt"] as? Int ?? 0
+        row["edit"] = raw["edit"] as? Bool != false
+        row["viewPassword"] = raw["viewPassword"] as? Bool != false
+        row["revision"] = raw.str("revisionDate")
+        for name in ["folderId","organizationId"] { if let value = raw[name] as? String { row[name] = value } }
+        row["collectionIds"] = raw["collectionIds"] as? [String] ?? []
+        let shown: [String:[String]] = ["card":["cardholderName","brand","number","expMonth","expYear"],
+                                        "identity":["firstName","lastName","city","email","company"],
+                                        "sshKey":["keyFingerprint"]]
+        if let section = [3:"card",4:"identity",5:"sshKey"][type] {
+            var values = [String:String]()
+            for name in shown[section] ?? [] {
+                guard var text = try? key.text(raw.obj(section).str(name)), !text.isEmpty else { continue }
+                if name == "number" { text = String(text.suffix(4)) }
+                values[name] = text
+            }
+            row[section] = values
+        }
+        return row
+    }
     func matches(_ site: Site) -> Bool {
-        guard allowed, !archived, type == 1 else { return false }
-        return zip(uris,login.rows("uris")).contains { site.matches($0.0, mode:$0.1["match"]) }
+        guard allowed, !archived, !trashed, type == 1, !rules.blocks(site.host) else { return false }
+        return zip(uris,login.rows("uris")).contains {
+            let mode = $0.1["match"]
+            return site.matches($0.0, mode:mode == nil || mode is NSNull ? rules.defaultMatch : mode)
+        }
     }
     func detail() throws -> Object {
         guard allowed else { throw Failure.authentication }
@@ -97,9 +137,24 @@ struct Item {
         if type == 1 {
             for field in ["password","totp"] { result[field] = try key.text(login.str(field)) }
         }
-        if type == 3 || type == 4 {
-            let section = type == 3 ? "card" : "identity"
+        if let section = [3:"card",4:"identity",5:"sshKey"][type] {
             result[section] = try fields(section)
+        }
+        let listed = listing()
+        for name in ["favorite","reprompt","viewPassword","folderId","organizationId","collectionIds"] { result[name] = listed[name] }
+        result["fields"] = try raw.rows("fields").map { field -> Object in
+            ["type":field["type"] as? Int ?? 0,"name":try key.text(field.str("name")),
+             "value":try key.text(field.str("value")),"linkedId":field["linkedId"] ?? NSNull()]
+        }
+        result["history"] = try raw.rows("passwordHistory").map { entry -> Object in
+            ["password":try key.text(entry.str("password")),"at":entry.str("lastUsedDate")]
+        }
+        result["passkeys"] = try login.rows("fido2Credentials").map { entry -> Object in
+            ["credentialId":try key.text(entry.str("credentialId")),"rpId":try key.text(entry.str("rpId")),
+             "userName":try key.text(entry.str("userName")),"creationDate":entry.str("creationDate")]
+        }
+        result["attachments"] = try raw.rows("attachments").map { row -> Object in
+            ["id":row.str("id"),"fileName":try key.text(row.str("fileName")),"sizeName":row.str("sizeName")]
         }
         return result
     }
@@ -113,7 +168,7 @@ struct Item {
     }
     func fill(_ site: Site, mode: String, tokens: [String] = []) throws -> Object {
         guard allowed else { throw Failure.authentication }
-        guard !archived else { throw Failure.invalid }
+        guard !archived, !trashed, !rules.blocks(site.host) else { throw Failure.invalid }
         if type == 3 || type == 4 {
             guard mode == "form" else { throw Failure.invalid }
             let section = type == 3 ? "card" : "identity"
@@ -140,6 +195,7 @@ struct Item {
 }
 private let editable = [
     "card":["cardholderName","brand","number","expMonth","expYear","code"],
+    "sshKey":["privateKey","publicKey","keyFingerprint"],
     "identity":["title","firstName","middleName","lastName","address1","address2","address3","city","state","postalCode","country","company","email","phone","ssn","username","passportNumber","licenseNumber"]
 ]
 
@@ -147,6 +203,9 @@ struct Vault {
     var state: Snapshot
     let key: VaultKey
     private(set) var items: [Item]
+    // Vaultwarden keeps deleted items for 30 days. Only the app shows them.
+    private(set) var trash: [Item]
+    var rules: MatchRules { state.rules ?? MatchRules() }
     // What AutoFill and Safari may offer.
     var active: [Item] { items.filter { !$0.archived } }
     init(_ state: Snapshot, _ key: VaultKey, only id: String? = nil) throws {
@@ -154,12 +213,16 @@ struct Vault {
         self.key = key
         let sync = try state.sync.object()
         let orgs = try key.organizations(sync.obj("profile"))
-        items = sync.rows("ciphers").compactMap {
+        let rules = state.rules ?? MatchRules()
+        let all: [Item] = sync.rows("ciphers").compactMap {
             if let id, $0.str("id") != id { return nil }
-            if $0["deletedDate"] is String || !(1...4).contains($0["type"] as? Int ?? 0) { return nil }
             // As on the desktop, one damaged record never hides the rest.
-            return try? Item($0,user:key,orgs:orgs)
+            guard var item = try? Item($0,user:key,orgs:orgs) else { return nil }
+            item.rules = rules
+            return item
         }
+        items = all.filter { !$0.trashed }
+        trash = all.filter(\.trashed)
         guard items.count > 1 else { return }
         // Ward's order everywhere: by name, then username.
         let order = items.map { ($0.summary.str("name"),$0.summary.str("username")) }
@@ -190,8 +253,14 @@ struct Vault {
     // Only the app session keeps a grant, scoped to one item in this revision.
     // Never change the encrypted record policy or publish a grant to extensions.
     mutating func verify(_ id: String, password: String) throws {
-        guard let index = items.firstIndex(where:{ $0.id == id }) else { throw Failure.changed }
-        try items[index].verify(password,in:state)
+        if let index = items.firstIndex(where:{ $0.id == id }) { try items[index].verify(password,in:state); return }
+        guard let index = trash.firstIndex(where:{ $0.id == id }) else { throw Failure.changed }
+        try trash[index].verify(password,in:state)
+    }
+    // Including the trash.
+    func any(_ id: String) throws -> Item {
+        if let item = trash.first(where:{ $0.id == id }) { return item }
+        return try find(id)
     }
     mutating func fetch(_ server: Server) async throws {
         var tokens = try key.decrypt(state.tokens)
@@ -210,7 +279,7 @@ struct Vault {
                   input.str("revision") == old.raw.str("revisionDate") else { throw Failure.conflict }
         }
         let kind = old?.type ?? input["type"] as? Int ?? 1
-        guard (1...4).contains(kind) else { throw Failure.invalid }
+        guard (1...5).contains(kind) else { throw Failure.invalid }
         let k = old?.key ?? key
         var raw: Object = old?.raw ?? ["type":kind,"favorite":false,"reprompt":0,"organizationId":NSNull(),"folderId":NSNull()]
         raw["encryptedFor"] = try state.sync.object().obj("profile").required("id")
@@ -225,6 +294,15 @@ struct Vault {
         }
         if old == nil || input["name"] != nil { raw["name"] = try k.field(input.required("name")) }
         if let notes = input["notes"] as? String { raw["notes"] = try k.field(notes) }
+        if let favorite = input["favorite"] as? Bool { raw["favorite"] = favorite }
+        if let reprompt = input["reprompt"] as? Int { raw["reprompt"] = reprompt == 1 ? 1 : 0 }
+        if let folder = input["folderId"] { raw["folderId"] = folder as? String ?? NSNull() }
+        if let custom = input["fields"] as? [Object] {
+            raw["fields"] = try custom.map { field -> Object in
+                ["type":field["type"] as? Int ?? 0,"name":try k.field(field.str("name")),
+                 "value":try k.field(field.str("value")),"linkedId":field["linkedId"] ?? NSNull()]
+            }
+        }
         if kind == 1 {
             var login = raw.obj("login")
             if let pass = input["password"] as? String, !login.str("password").isEmpty, try k.text(login.str("password")) != pass {
@@ -235,14 +313,20 @@ struct Vault {
             for name in ["username","password","totp"] {
                 if let value = input[name] as? String { login[name] = try k.field(value) }
             }
-            if let sites = input["uris"] as? [String], sites != old?.uris {
-                let previous = login.rows("uris")
+            let previous = login.rows("uris")
+            let chosen = input["match"] as? [Any]
+            let modesChanged = chosen.map { $0.map { $0 as? Int } != previous.map { $0["match"] as? Int } } ?? false
+            if let sites = input["uris"] as? [String], sites != old?.uris || modesChanged {
                 login["uris"] = try sites.enumerated().map { n, uri -> Object in
                     let i = old?.uris.firstIndex(of:uri) ?? n
-                    let mode: Any = i < previous.count ? previous[i]["match"] ?? NSNull() : NSNull()
+                    var mode: Any = i < previous.count ? previous[i]["match"] ?? NSNull() : NSNull()
+                    if let chosen, n < chosen.count { mode = chosen[n] }
                     return try ["uri":k.field(uri),"uriChecksum":k.field(Data(uri.utf8).digest.base64EncodedString()),"match":mode]
                 }
                 login.removeValue(forKey:"uri")
+            }
+            if let credential = input["removePasskey"] as? String {
+                login["fido2Credentials"] = try login.rows("fido2Credentials").filter { try k.text($0.str("credentialId")) != credential }
             }
             if let passkey {
                 var fields = Object()
@@ -254,7 +338,7 @@ struct Vault {
         } else if kind == 2 {
             if old == nil { raw["secureNote"] = ["type":0] }
         } else {
-            let section = kind == 3 ? "card" : "identity"
+            let section = kind == 3 ? "card" : kind == 4 ? "identity" : "sshKey"
             var fields = raw.obj(section)
             for name in editable[section] ?? [] {
                 if let value = input.obj(section)[name] as? String { fields[name] = try k.field(value) }
@@ -262,51 +346,5 @@ struct Vault {
             raw[section] = fields
         }
         return raw
-    }
-
-    mutating func save(_ input: Object, server: Server, passkey: [String:String]? = nil) async throws -> String {
-        let body = try encode(input,passkey:passkey)
-        let id = input.str("id")
-        var tokens = try key.decrypt(state.tokens)
-        let result = try await server.request(id.isEmpty ? "/ciphers" : "/ciphers/" + id, tokens:&tokens,
-                                              method:id.isEmpty ? "POST" : "PUT", body:body)
-        state.tokens = try key.encrypt(tokens)
-        let saved = try result.required("id")
-        guard id.isEmpty || saved == id else { throw Failure.changed }
-        var sync = try state.sync.object()
-        sync["ciphers"] = sync.rows("ciphers").filter { $0.str("id") != saved } + [result]
-        state.sync = try sync.json()
-        self = try Vault(state,key)
-        _ = try find(saved)
-        return saved
-    }
-
-    // Archive or unarchive (matching bw.js archiveCipher). Per user, so a read-only shared item can be archived too.
-    // The reply is the whole cipher; it replaces the stored one, so a later edit sends its archivedDate back.
-    mutating func setArchived(_ id: String, _ archived: Bool, server: Server) async throws {
-        let item = try find(id)
-        guard item.allowed else { throw Failure.authentication }
-        var tokens = try key.decrypt(state.tokens)
-        let result = try await server.request("/ciphers/" + item.id + (archived ? "/archive" : "/unarchive"), tokens:&tokens, method:"PUT")
-        state.tokens = try key.encrypt(tokens)
-        guard try result.required("id") == item.id, !result.str("archivedDate").isEmpty == archived else { throw Failure.changed }
-        var sync = try state.sync.object()
-        sync["ciphers"] = sync.rows("ciphers").map { $0.str("id") == item.id ? result : $0 }
-        state.sync = try sync.json()
-        self = try Vault(state,key)
-    }
-
-    // Soft-delete an item to Vaultwarden's 30-day trash (matching bw.js deleteCipher).
-    mutating func delete(_ id: String, server: Server) async throws {
-        let item = try find(id)
-        guard item.allowed else { throw Failure.authentication }
-        guard item.raw["edit"] as? Bool != false else { throw Failure.unsupported }
-        var tokens = try key.decrypt(state.tokens)
-        _ = try await server.request("/ciphers/" + item.id + "/delete", tokens:&tokens, method:"PUT")
-        state.tokens = try key.encrypt(tokens)
-        var sync = try state.sync.object()
-        sync["ciphers"] = sync.rows("ciphers").filter { $0.str("id") != item.id }
-        state.sync = try sync.json()
-        self = try Vault(state,key)
     }
 }

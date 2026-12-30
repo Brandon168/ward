@@ -10,6 +10,8 @@ struct ItemDetailView: View {
     @State private var deleting = false
     @State private var removing: PasskeyInfo?
     @State private var showHistory = false
+    @State private var attaching = false
+    @State private var detaching: AttachmentInfo?
 
     // The list entry draws the head at once; secrets arrive with the full item.
     private var full: VaultItem? { model.detail?.id == id ? model.detail : nil }
@@ -42,6 +44,15 @@ struct ItemDetailView: View {
             }
         }
         .task(id: id) { if full == nil { await model.open(id) } }
+        .fileImporter(isPresented: $attaching, allowedContentTypes: [.data]) { result in
+            if case .success(let url) = result { Task { await model.addAttachment(id, file: url) } }
+        }
+        .confirmationDialog("Delete this attachment?", isPresented: Binding(get: { detaching != nil }, set: { if !$0 { detaching = nil } }),
+                            titleVisibility: .visible, presenting: detaching) { file in
+            Button("Delete attachment", role: .destructive) { Task { await model.deleteAttachment(id, file.id) } }
+        } message: { file in
+            Text("\(file.fileName) is removed from the server. This can't be undone.")
+        }
         .refreshable { await model.refresh() }
         .confirmationDialog("Move to trash?", isPresented: $trashing, titleVisibility: .visible) {
             Button("Move to trash", role: .destructive) { Task { await model.trash(id) } }
@@ -120,15 +131,26 @@ struct ItemDetailView: View {
                 }
             }
         }
-        if !item.attachments.isEmpty {
+        if !item.attachments.isEmpty || item.edit && !item.isTrashed {
             Section("Attachments") {
                 ForEach(item.attachments) { file in
-                    LabeledContent {
-                        Text(file.size).foregroundStyle(WardPalette.muted)
-                    } label: {
-                        Label(file.fileName, systemImage: "paperclip")
+                    Button { Task { await model.openAttachment(item.id, file.id) } } label: {
+                        LabeledContent {
+                            Text(file.sizeName).foregroundStyle(WardPalette.muted)
+                        } label: {
+                            Label(file.fileName, systemImage: "paperclip").foregroundStyle(WardPalette.fg)
+                        }
+                    }
+                    .swipeActions {
+                        if item.edit { Button("Delete") { detaching = file }.tint(WardPalette.err) }
+                    }
+                    .contextMenu {
+                        if item.edit { Button("Delete attachment", role: .destructive) { detaching = file } }
                     }
                     .wardRow()
+                }
+                if item.edit && !item.isTrashed {
+                    Button { attaching = true } label: { Label("Add attachment", systemImage: "plus") }.wardRow()
                 }
             }
         }

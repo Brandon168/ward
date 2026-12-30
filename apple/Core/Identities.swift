@@ -34,6 +34,18 @@ final class Publisher: @unchecked Sendable {
             return next
         }
     }
+    // After a sign-out or an account switch: iOS keeps nothing until that vault is opened.
+    @discardableResult func clear() -> Task<Bool,Never> {
+        lock.withLock {
+            let prior = last
+            let next = Task.detached(priority:.utility) { [store] in
+                _ = await prior?.value
+                return await Self.send([],to:store)
+            }
+            last = next
+            return next
+        }
+    }
     // Counts and error codes only. Nothing from the vault is logged.
     private static func send(_ all: [any ASCredentialIdentity], to store: IdentityStore) async -> Bool {
         do {

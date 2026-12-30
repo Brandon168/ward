@@ -6,6 +6,7 @@ struct ItemListView: View {
     let split: Bool
     @Environment(\.duoLayout) private var layout
     @State private var deleting: VaultItem?
+    @State private var deletingPicked = false
 
     var body: some View {
         list
@@ -53,7 +54,13 @@ struct ItemListView: View {
     }
 
     @ViewBuilder private var list: some View {
-        if split {
+        if let picked = model.picked {
+            List(selection: Binding(get: { picked }, set: { model.picked = $0 })) { rows }
+                .listStyle(.insetGrouped)
+                .wardGrouped()
+                .environment(\.editMode, .constant(.active))
+                .safeAreaInset(edge: .bottom, spacing: 0) { bulkBar(picked.count) }
+        } else if split {
             List(selection: $model.selection) { rows }
                 .listStyle(.insetGrouped)
                 .wardGrouped()
@@ -68,7 +75,10 @@ struct ItemListView: View {
         let items = model.visible
         return Section {
             ForEach(items) { item in
-                NavigationLink(value: item.id) { ItemRow(item: item) }
+                Group {
+                    if model.picked == nil { NavigationLink(value: item.id) { ItemRow(item: item) } }
+                    else { ItemRow(item: item) }
+                }
                     .listRowBackground(split && model.selection == item.id ? WardPalette.raised : WardPalette.row)
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { leading(item) }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) { trailing(item) }
@@ -81,6 +91,47 @@ struct ItemListView: View {
                     if model.syncing { ProgressView().controlSize(.mini) }
                 }
             }
+        }
+    }
+
+    // What can be done to everything ticked.
+    private func bulkBar(_ count: Int) -> some View {
+        HStack {
+            Button("Done") { model.picked = nil }
+            Spacer()
+            Text("\(count) selected").font(.footnote).foregroundStyle(WardPalette.muted)
+            Spacer()
+            Button("All") { model.picked = Set(model.visible.map(\.id)) }
+            Menu {
+                if model.filter == .trash {
+                    Button { Task { await model.apply(.restore) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
+                    Button(role: .destructive) { deletingPicked = true } label: { Label("Delete permanently", systemImage: "trash.slash") }
+                } else {
+                    Button { Task { await model.apply(.favorite) } } label: { Label("Favorite", systemImage: "star") }
+                    Menu {
+                        Button("No folder") { Task { await model.apply(.move(nil)) } }
+                        ForEach(model.folders) { folder in Button(folder.name) { Task { await model.apply(.move(folder.id)) } } }
+                    } label: { Label("Move to folder", systemImage: "folder") }
+                    if model.filter == .archived {
+                        Button { Task { await model.apply(.unarchive) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+                    } else {
+                        Button { Task { await model.apply(.archive) } } label: { Label("Archive", systemImage: "archivebox") }
+                    }
+                    Button(role: .destructive) { Task { await model.apply(.trash) } } label: { Label("Move to trash", systemImage: "trash") }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 36, height: 36)
+            }
+            .disabled(count == 0)
+            .accessibilityLabel("Actions for selected items")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .confirmationDialog("Delete the selected items permanently?", isPresented: $deletingPicked, titleVisibility: .visible) {
+            Button("Delete permanently", role: .destructive) { Task { await model.apply(.delete) } }
+        } message: {
+            Text("This can't be undone.")
         }
     }
 

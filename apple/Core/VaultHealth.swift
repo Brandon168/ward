@@ -1,21 +1,21 @@
 import Foundation
 
 // A local look at the open vault. No network, and the report never holds a password.
-struct VaultHealth {
-    enum Kind: Int, CaseIterable, Comparable {
+struct VaultHealth: Sendable {
+    enum Kind: Int, CaseIterable, Comparable, Sendable {
         // In order of urgency.
         case reused, weak, insecureURL, missingTwoFactor
         static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
     }
-    enum Weakness: Equatable { case common, short, predictable, containsUsername }
-    struct Entry: Identifiable, Equatable {
+    enum Weakness: Equatable, Sendable { case common, short, predictable, containsUsername }
+    struct Entry: Identifiable, Equatable, Sendable {
         let id, name, username: String
     }
-    struct Weak: Equatable {
+    struct Weak: Equatable, Sendable {
         let entry: Entry
         let reason: Weakness
     }
-    struct Finding: Identifiable, Equatable {
+    struct Finding: Identifiable, Equatable, Sendable {
         let kind: Kind
         let entry: Entry
         var id: String { "\(kind.rawValue):\(entry.id)" }

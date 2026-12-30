@@ -147,6 +147,8 @@ struct Server {
 final class Login {
     let server: Server, email: String, device: String, kdf: KDF, master: VaultKey, hash: String
     private(set) var providers: [Int] = []
+    // The security key challenge (two-step method 7), as the server sent it.
+    private(set) var webauthn = ""
     private(set) var challenge = UUID().uuidString
     let deadline = ContinuousClock.now.advanced(by: .seconds(300))
     init(server: Server, email: String, password: String, previous: Snapshot?) async throws {
@@ -182,7 +184,10 @@ final class Login {
             let said = [json.str("error_description"), json.str("error"), json.obj("ErrorModel").str("Message")]
                 .joined(separator: " ").lowercased()
             let first = providers.isEmpty
-            if !candidates.isEmpty { providers = [0,1,3].filter { candidates.contains($0) } }
+            // A security key needs the server's challenge; without one Ward can't ask for it.
+            let asked = offered.obj("7")
+            if !asked.isEmpty, let data = try? asked.json() { webauthn = String(decoding:data,as:UTF8.self) }
+            if !candidates.isEmpty { providers = [7,0,1,3].filter { candidates.contains($0) && ($0 != 7 || !webauthn.isEmpty) } }
             if said.contains("new device") || candidates.contains(-1) { providers = [-1] }
             let why = safeReason(json)
             wardAuth.notice("token status \(status, privacy: .public), methods \(candidates.count, privacy: .public), supported \(self.providers.count, privacy: .public), code \(continuation != nil, privacy: .public) \(why, privacy: .public)")

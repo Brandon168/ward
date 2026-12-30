@@ -226,7 +226,7 @@ struct ItemEditView: View {
         }
     }
 
-    private var organise: some View {
+    @ViewBuilder private var organise: some View {
         Section {
             SwiftUI.Picker("Folder", selection: $draft.folderId) {
                 Text("No folder").tag(String?.none)
@@ -240,6 +240,19 @@ struct ItemEditView: View {
                 .wardRow()
             Toggle("Favorite", isOn: $draft.favorite).wardRow()
             Toggle("Ask for master password", isOn: $draft.reprompt).wardRow()
+        }
+        if let organization = draft.organizationId {
+            Section("Collections") {
+                ForEach(model.collections.filter { $0.organizationId == organization }) { collection in
+                    Toggle(collection.name, isOn: Binding(
+                        get: { draft.collectionIds.contains(collection.id) },
+                        set: { on in
+                            draft.collectionIds.removeAll { $0 == collection.id }
+                            if on { draft.collectionIds.append(collection.id) }
+                        }))
+                    .wardRow()
+                }
+            }
         }
     }
 

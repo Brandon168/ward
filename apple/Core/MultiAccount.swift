@@ -54,8 +54,27 @@ struct AccountRegistry {
         profile.directory.isEmpty ? root : root.appendingPathComponent(profile.directory, isDirectory:true)
     }
     func storage(_ profile: AccountProfile, from base: Storage) -> Storage {
-        Storage(folder:folder(profile), key:base.key, readBiometric:base.readBiometric,
-                hasBiometric:base.hasBiometric, enroll:base.enroll)
+        var storage = Storage(folder:folder(profile), key:base.key, readBiometric:base.readBiometric,
+                              hasBiometric:base.hasBiometric, enroll:base.enroll)
+        storage.root = root
+        storage.forget = base.forget
+        return storage
+    }
+    // Where a sign-in that isn't registered yet keeps its vault: the account's own folder if it has one,
+    // else a new one. `register` lists it only after the sign-in worked.
+    func reserve(server: String, email: String) throws -> AccountProfile {
+        let (origin, email) = try Self.normalize(server:server, email:email)
+        if let found = try accounts().first(where:{ $0.server == origin && $0.email == email }) { return found }
+        let id = UUID()
+        let profile = AccountProfile(id:id, server:origin, email:email, label:email, directory:"account-" + id.uuidString)
+        try FileManager.default.createDirectory(at:folder(profile), withIntermediateDirectories:true)
+        return profile
+    }
+    func register(_ profile: AccountProfile) throws {
+        try change { state in
+            if !state.accounts.contains(where:{ $0.id == profile.id }) { state.accounts.append(profile) }
+            state.active = profile.id
+        }
     }
 
     private static func normalize(server: String, email: String) throws -> (String, String) {

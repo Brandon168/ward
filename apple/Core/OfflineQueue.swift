@@ -58,10 +58,10 @@ struct OfflineQueue {
 
     // Returns the local id to use for later changes to the new item.
     @discardableResult
-    func create(_ body: Object) throws -> String {
+    func create(_ body: Object, attempted: Bool = false) throws -> String {
         let local = "local-" + UUID().uuidString.lowercased()
         let data = try body.json()
-        try change { $0.append(Mutation(kind:.create, cipher:local, body:data)) }
+        try change { $0.append(Mutation(kind:.create, cipher:local, body:data, attempted:attempted)) }
         return local
     }
     func update(_ cipher: String, body: Object) throws {

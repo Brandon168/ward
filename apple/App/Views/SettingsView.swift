@@ -26,7 +26,12 @@ struct SettingsView: View {
                 Section("Vault") {
                     NavigationLink { VaultHealthView(model: model) } label: { Label("Vault health", systemImage: "heart.text.square") }
                         .wardRow()
-                    Button { Task { await model.importExport() } } label: { Label("Import and export", systemImage: "square.and.arrow.up.on.square") }
+                    NavigationLink { FoldersView(model: model) } label: { Label("Folders", systemImage: "folder") }
+                        .wardRow()
+                    NavigationLink { TransferView(model: model) } label: { Label("Import and export", systemImage: "square.and.arrow.up.on.square") }
+                        .wardRow()
+                    NavigationLink { PendingChangesView(model: model) } label: { Label("Waiting changes", systemImage: "clock.arrow.circlepath") }
+                        .badge(model.pending.count)
                         .wardRow()
                 }
                 Section {
@@ -99,7 +104,7 @@ struct SettingsView: View {
     private var security: some View {
         Section("Security") {
             Toggle("Unlock with \(Storage.biometryName)", isOn: setting(\.biometrics)).wardRow()
-            Toggle("Unlock with PIN", isOn: Binding(get: { model.settings.pinEnabled }, set: { on in
+            Toggle("Unlock the app with a PIN", isOn: Binding(get: { model.settings.pinEnabled }, set: { on in
                 if on { settingPIN = true } else { Task { await model.setPIN(nil) } }
             }))
             .wardRow()
@@ -139,7 +144,7 @@ struct SettingsView: View {
         } header: {
             Text("AutoFill and matching")
         } footer: {
-            Text("Ward doesn't offer to fill or save on blocked sites.")
+            Text("Ward doesn't offer to fill or save on blocked sites. These settings apply to AutoFill and Safari too.")
         }
     }
 
@@ -171,10 +176,10 @@ struct VaultHealthView: View {
     var body: some View {
         List {
             if let health {
-                group("Weak passwords", health.weak)
-                group("Reused passwords", health.reused)
-                group("No one-time code or passkey", health.withoutCode)
-                group("Unsecured (http) websites", health.insecure)
+                group("Reused passwords", health.reused.flatMap { $0.map(\.id) })
+                group("Weak passwords", health.weak.map(\.entry.id))
+                group("Unsecured (http) websites", health.insecure.map(\.id))
+                group("No one-time code or passkey", health.missingTwoFactor.map(\.id))
             } else {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }

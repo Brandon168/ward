@@ -138,6 +138,7 @@ struct VaultActions: View {
         Menu {
             Button { Task { await model.refresh() } } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
             Button { Task { await model.openSend() } } label: { Label("Send", systemImage: "paperplane") }
+            Button { model.picked = [] } label: { Label("Select items", systemImage: "checkmark.circle") }
             Button { model.sheet = .settings } label: { Label("Settings", systemImage: "gearshape") }
         } label: {
             Label("More", systemImage: "ellipsis")
@@ -160,6 +161,7 @@ private struct SheetContent: View {
                 case .edit(let item): ItemEditView(model: model, item: item)
                 case .generator: GeneratorView(email: model.account?.email ?? "", copy: { model.copy($0) })
                 case .settings: SettingsView(model: model)
+                case .file(let url): FilePreview(url: url).ignoresSafeArea()
                 }
             }
         }

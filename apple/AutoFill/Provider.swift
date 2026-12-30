@@ -158,6 +158,9 @@ final class Provider: ASCredentialProviderViewController {
         // An app's passkey request may name only its relying party, which iOS has checked.
         if sites.isEmpty, let rp = params?.relyingPartyIdentifier, let site = Site.named(rp) { sites = [site] }
         open { [self] vault in
+            if let blocked = sites.first(where:{ vault.rules.blocks($0.host) }), params == nil {
+                return choose(blocked.host,[],note:"Ward is turned off for this site in Settings.")
+            }
             var choices: [Choice] = []
             if let p = params {
                 for item in vault.active where item.allowed {
@@ -252,6 +255,7 @@ final class Provider: ASCredentialProviderViewController {
     override func prepareInterface(for request: ASSavePasswordRequest) {
         guard let site = request.serviceIdentifier.site, !request.credential.password.isEmpty else { cancel(.failed); return }
         open { [self] vault in
+            guard !vault.rules.blocks(site.host) else { return cancel(.failed) }
             let pages = try vault.widen(site)
             let user = request.credential.user
             var choices: [Choice] = []

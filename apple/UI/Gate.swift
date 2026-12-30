@@ -61,6 +61,13 @@ final class Gate: UIView, UITextFieldDelegate {
     private var unlockPhase: UnlockPhase = .idle
     private var onPopFinished: (() -> Void)?
     var onPasswordActivity: (() -> Void)?
+    // The app sets these; AutoFill never offers a PIN (its memory is too small to derive one safely).
+    var onPIN: ((String) -> Void)?
+    private var usingPIN = false
+    private let caption = UILabel()
+    private var pinSwitch: UIButton?
+    private var accountButton: UIButton?
+    private weak var stackView: UIStackView?
     var isPasswordActive: Bool { password.isFirstResponder || !(password.text?.isEmpty ?? true) }
 
     init(biometrics: Bool = true, biometricName: String = "Face ID or Touch ID", note: String? = nil, cancel: (() -> Void)? = nil, _ unlock: @escaping (String?) -> Void) {
@@ -80,7 +87,9 @@ final class Gate: UIView, UITextFieldDelegate {
         noteLabel.numberOfLines = 0
         noteLabel.text = note
         noteLabel.isHidden = note == nil || note?.isEmpty == true
-        let caption = label("Master password",.systemFont(ofSize:11.5),Self.muted)
+        caption.text = "Master password"
+        caption.font = .systemFont(ofSize:11.5)
+        caption.textColor = Self.muted
         caption.isAccessibilityElement = false
         password.isSecureTextEntry = true
         password.autocorrectionType = .no
@@ -111,6 +120,7 @@ final class Gate: UIView, UITextFieldDelegate {
         let rows: [UIView] = [mark,title,noteLabel,buttons[0],caption,password,buttons[1],status]
         let stack = UIStackView(arrangedSubviews:rows)
         if let cancel { stack.addArrangedSubview(button("Cancel",Self.raised,Self.fg,cancel)) }
+        stackView = stack
         stack.axis = .vertical
         stack.spacing = 10
         stack.setCustomSpacing(14,after:mark)
@@ -205,6 +215,42 @@ final class Gate: UIView, UITextFieldDelegate {
         return button
     }
     func focus() { password.becomeFirstResponder() }
+    private func link(_ text: String) -> UIButton {
+        let button = UIButton(type:.system)
+        button.setTitle(text,for:.normal)
+        button.titleLabel?.font = .systemFont(ofSize:13,weight:.medium)
+        button.setTitleColor(Self.accent,for:.normal)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant:36).isActive = true
+        stackView?.addArrangedSubview(button)
+        return button
+    }
+    // Ask for the PIN first, with the master password one tap away.
+    func setPIN(_ ready: Bool) {
+        if ready, pinSwitch == nil {
+            let button = link("")
+            button.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.usePIN(!self.usingPIN)
+            },for:.touchUpInside)
+            pinSwitch = button
+        }
+        pinSwitch?.isHidden = !ready
+        usePIN(ready)
+    }
+    private func usePIN(_ on: Bool) {
+        usingPIN = on
+        password.text = nil
+        caption.text = on ? "PIN" : "Master password"
+        password.accessibilityLabel = caption.text
+        pinSwitch?.setTitle(on ? "Use master password" : "Use PIN",for:.normal)
+        password.reloadInputViews()
+    }
+    func setAccountMenu(_ menu: UIMenu) {
+        let button = accountButton ?? link("Accounts")
+        accountButton = button
+        button.menu = menu
+        button.showsMenuAsPrimaryAction = true
+    }
     func textFieldDidBeginEditing(_ textField: UITextField) { onPasswordActivity?() }
     func textFieldShouldReturn(_ field: UITextField) -> Bool { submit(field.text); return false }
     func setBiometricsAvailable(_ available: Bool, note: String? = nil) {
@@ -244,7 +290,7 @@ final class Gate: UIView, UITextFieldDelegate {
         for button in buttons { button.isEnabled = false }
         if value == nil { buttons[0].setTitle("Waiting for \(biometricName)…", for: .normal) }
         else { password.text = nil }
-        unlock(value)
+        if usingPIN, let value, let onPIN { onPIN(value) } else { unlock(value) }
     }
     func fail(_ message: String, muted: Bool = false) {
         resetControls()

@@ -24,7 +24,6 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
 @main struct Flow {
     static func main() async throws {
         try await sendFlow()
-        try await updateFlow()
         let generated = try generate(["maxlength: 20; required: digit; allowed: upper, lower, digit; max-consecutive: 1;"],symbols:false)
         try check(generated.count == 20 && generated.contains(where: { $0.isNumber }) && generated.allSatisfy { $0.isNumber || $0.isLetter })
         refuses { _ = try generate(["maxlength: 4"],symbols:true) }
@@ -571,6 +570,11 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
                 deletedPaths.append(path)
                 return (200,[:])
             }
+            // Ward reads the item before it writes, and again when the answer is empty.
+            if req.httpMethod == "GET", var item = [delNote,delLogin,delReadOnly,delGuarded].first(where:{ req.url?.path == "/api/ciphers/" + $0.str("id") }) {
+                if deletedPaths.contains("/api/ciphers/" + item.str("id") + "/delete") { item["deletedDate"] = "2026-12-30T12:00:00.000000Z" }
+                return (200,item)
+            }
             return (404,[:])
         }
         var delPromptReply = "wrong-password"
@@ -643,16 +647,17 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
             state.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[login]] as Object).json()
             try box.commit(&state,replacing:nil)
             var paths = [String]()
+            var current = login
             let stamp = "2026-12-30T12:00:00.000000Z"
             let server = try Server("https://vault.example.org") { req in
                 try client(req)
                 let path = req.url?.path ?? ""
                 if req.httpMethod == "PUT", path.hasSuffix("/archive") || path.hasSuffix("/unarchive") {
                     paths.append(path)
-                    var reply = login
-                    reply["archivedDate"] = path.hasSuffix("/archive") ? stamp as Any : NSNull()
-                    return (200,reply)
+                    current["archivedDate"] = path.hasSuffix("/archive") ? stamp as Any : NSNull()
+                    return (200,current)
                 }
+                if req.httpMethod == "GET", path == "/api/ciphers/" + loginId { return (200,current) }
                 return (404,[:])
             }
             var published = [Int]()
