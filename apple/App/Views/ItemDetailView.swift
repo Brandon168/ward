@@ -16,6 +16,9 @@ struct ItemDetailView: View {
     // The list entry draws the head at once; secrets arrive with the full item.
     private var full: VaultItem? { model.detail?.id == id ? model.detail : nil }
 
+    // In two columns the clock (open portrait) or the side rail owns the trailing corner.
+    private var actionsInHead: Bool { layout.usesSplit && (layout.usesBand || layout.usesRail) }
+
     var body: some View {
         List {
             if let item = full ?? model.item(id) {
@@ -34,7 +37,7 @@ struct ItemDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(layout.usesSplit && layout.usesBand ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-            if let item = full, !item.isTrashed {
+            if let item = full, !item.isTrashed, !actionsInHead {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if item.edit {
                         favoriteButton(item)
@@ -93,8 +96,8 @@ struct ItemDetailView: View {
                         .font(.caption).foregroundStyle(WardPalette.muted)
                 }
                 Spacer(minLength: 0)
-                // No toolbar beside the clock: Edit and the star sit in the head.
-                if layout.usesSplit && layout.usesBand && item.edit && !item.isTrashed {
+                // No room for them in a toolbar here: Edit and the star sit in the head.
+                if actionsInHead && item.edit && !item.isTrashed {
                     favoriteButton(item).buttonStyle(.borderless)
                     Button("Edit") { Task { await model.edit(item.id) } }.buttonStyle(.borderedProminent)
                 }
