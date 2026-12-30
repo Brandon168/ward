@@ -13,6 +13,8 @@ one-off. The chosen direction is mockup option E (`ward-ui-mockups.html`); `ward
 | In-page UI: menu under fields, save bar (a login, a card, an address, a two-step setup code) | `menu.js` (the menu), `savebar.js` (the bar), closed shadow roots | `THEME` in `inpage.js` (menu.js uses it), a copy of the popup's tokens |
 | The passkey pill: a site asks for a passkey Ward holds | `pill.js`, injected into the page's top frame only then, closed shadow root | its own copy of `THEME`, `PALETTE` and the icons it uses |
 
+| The iPhone app | `apple/App/Views/` (SwiftUI), `apple/UI/Gate.swift` (locked screen) | `apple/App/Views/WardTheme.swift`, the same token colours |
+
 All of them use the same tokens, type, avatars, rows and buttons. There is no third look.
 
 ## Tokens
@@ -184,6 +186,12 @@ copies drift ("design tokens in step").
   every other login follows, its detail line starting with its saved site ("substack.com · ann@example.org"), so picking it is an
   informed choice. With no match a muted line over the list says so and the field has the keyboard. A search without
   results says what was searched. Its text follows the phone's text size.
+- The iPhone app (`apple/App/Views/`) uses system navigation, sheets, menus and switches with `WardTheme`'s colours,
+  so it behaves like an iPhone app and looks like Ward. Sign-in, the list with its filter chips, item detail and edit,
+  generator, Send, Settings with its Folders, Import and export, and Waiting changes screens all live there. The chips
+  are a row of their own above the list. On a Duo the actions sit in a side rail; with an item open in the one-column
+  layout the rail goes away so the system Back button stays reachable. The locked screen offers the PIN first when one
+  is set, with "Use master password" under it, and an account menu. Reduce Motion turns off the unlock and shake motion.
 - Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when
   empty; a `.link` under the list acts on the page the popup was opened on ("Block github.com"). A list that grants
   trust (Sign-in cards) is never offered for the current page: it adds through an `.inline` row under the list (input,

@@ -1,9 +1,8 @@
 # Ward for iOS • private build
 
 The application, AuthenticationServices provider and Safari Web Extension build
-from the same native sources. The only UI bundle is the shared pure-JS build (`apple/shared.mjs`).
-The app can replace its copy of that bundle with a newer signed one, see
-Updates. There is no web server, account provisioning step or runtime
+from the same native sources. The app is SwiftUI; the Safari extension popup and the
+AutoFill parity tests use the shared pure-JS build (`apple/shared.mjs`). There is no web server, account provisioning step or runtime
 dependency on a desktop browser. Keep this branch out of the desktop release
 until all comparison and device checks pass.
 
@@ -24,7 +23,7 @@ node apple/Tests/picker.mjs
 The build downloads the Argon2 reference source once, checks its SHA-256,
 uses the portable C backend, and includes its license. For offline builds
 prepopulate `apple/.build/argon.tar.gz` with that pinned archive. The project
-generator consumes the complete shared bundle, fails if it is missing and
+generator takes the Safari popup from the shared bundle, fails if it is missing and
 writes `apple/Ward.xcodeproj`. Rebuild it whenever sources or resources change.
 The unsigned product is in
 `apple/.build/DerivedData/Build/Products/Release-iphoneos/Ward.app`.
@@ -45,76 +44,15 @@ and AutoFill also require the credential provider entitlement. No team,
 identity or profile is checked in. With an external signer, sign each nested
 extension with its own expanded entitlements before signing the app.
 
-## Updates
-
-An installed app (build 8 on) replaces its shared page (`dist/shared/`:
-list, item, edit, sign-in and two-step screens, their CSS and pure-JS bundle) without a new install. These still need a new app: everything in
-Swift (the locked screen, AutoFill and its list, Send, vault, server and
-Keychain code), the Safari extension, permissions, icon and signing.
-A measured simulator trial with 2,000 logins kept AutoFill's picker native:
-native UIKit rendered in 51.5 ms (+0.3 MB extension footprint), whereas a
-`WKWebView` loading the shared page took 2,167.7 ms (1,871.8 ms before first
-request) and +7.8 MB in the extension process alone before WebKit's separate
-WebContent process.
-
-`scripts/ward-ui.mjs` reads its server, folders and key path from
-`~/.config/ward-ui.json` or `WARD_UI_CONFIG`
-(`{"url","dir","history","key"}`), so none of them is in the repository.
-`url` must be HTTPS and serve `dir`.
-
-```sh
-node scripts/ward-ui.mjs keygen      # once, writes an Ed25519 key with mode 0600
-node scripts/ward-ui.mjs publish     # build dist/shared (apple/shared.mjs), sign, publish, read back
-node scripts/ward-ui.mjs rollback    # earlier content again, under a higher version
-node scripts/ward-ui.mjs verify      # check what the server hands out
-node scripts/ward-ui.mjs settings    # WARD_UI_VERSION, WARD_UI_URL, WARD_UI_KEY for xcodebuild
-```
-
-Build an app with those three settings and the same `dist/shared/`. Without
-them the app never looks for updates. The app pins the public key. Losing
-the private key means a new app before the next update.
-
-* `host-N.json` holds a manifest and its detached signature. The manifest
-  names a version, the host version N and the size and SHA-256 of each file.
-  Files are stored by hash. `apple/Page/host-version` is N. Raise it with
-  every bridge change an older app can't serve. Apps with an older
-  N keep reading their own file and never see the new page.
-* App/Updates.swift checks one second after the vault opens, or on the
-  sign-in screen, over Wi-Fi only. No answer is silent. It verifies the
-  signature, host version, order, names, sizes and hashes, then moves the
-  complete bundle into place in one rename.
-* The app picks a page when it makes a web view, always locked: at launch,
-  when it leaves the screen after the vault was open, or on return behind
-  the native locked screen. It checks the signature and every
-  file again then. Navigation and messages are limited to that one file.
-* A page that fails to load, never asks for the list, hangs, or can't draw
-  its locked screen or the list is dropped for the built-in copy, and that
-  version is never tried again. Publish a fix or roll back under a higher
-  version. A mistake inside a later screen isn't noticed. Roll back.
-* Versions only go up. A newer app's built-in copy beats an older download.
-
-`apple/test.sh` covers refusal, order, damage and fallback in the store.
-
 ## Boundaries
 
-* App/App.swift and App/Session.swift implement the v1 host bridge on the top-level index.html
-  of the built-in or verified downloaded bundle only, plus native `haptic` (`{style: "light"|"success"|"error"}`,
-  immediate on the main actor without touching vault state), `totp` (`{id}` returning `{code,left,period}`,
-  respecting re-prompt), and `delete` (`{id}` soft-deleting editable items via `PUT /ciphers/<id>/delete`,
-  respecting re-prompt, updating the encrypted snapshot, republishing AutoFill identities, and returning
-  `{deleted: id}`). Structured replies use callAsyncJavaScript arguments.
-  The WebView is pinned edge-to-edge (`contentInsetAdjustmentBehavior = .never`), and Core/DuoLayout.swift
-  computes iPhone Duo safe-area and iOS 27.1+ occlusion cutout metrics (`--sa-*`, `--duo-rail*`,
-  `--duo-band-*`, `data-duo-rail`, and `window.wardLayout?.(metrics)`) on load, fold, rotation, and resize.
-  The app disables navigation, uses a nonpersistent store, hides inactive
-  content, replaces the web view with a fresh locked one on background once the vault has opened, and
-  expires unlocks after two minutes. UI/Gate.swift draws the locked screen
-  natively over the loading page, so a cold start never waits for WebKit. On unlock the shield pops
-  briefly and the gate fades out once the vault list has painted (skipped under Reduce Motion); locking
-  remains completely instant. A wrong master password shakes the field (skipped under Reduce Motion),
-  marks its border in Ward error red until edited, and fires an error haptic; successful unlock fires
-  a success haptic. A page process ended by iOS is
-  replaced the same way. Copies are local to the device and expire after 30 seconds.
+* The app's screens are native SwiftUI (App/Views), driven by App/NativeBackend.swift over the Session actor
+  (App/Session.swift, App/SessionNative.swift). There is no web view in the app. UI/Gate.swift draws the locked
+  screen. The app hides inactive content, locks on background (a setting) and after the chosen idle time.
+  Copies are local to the device and expire after 30 seconds.
+* Core/VaultOps.swift holds writes. Restore, delete, archive and favorite compare revisions with the server first.
+  Changes made offline wait in Core/OfflineQueue.swift and are listed under Settings, Waiting changes.
+* A PIN (Argon2id, 64 MiB) unlocks the app only. AutoFill and Safari never ask for it.
 * App/SendScreen.swift uses Ward's design tokens from UI/Gate.swift (`bg`, `panel`, `raised`, `fg`, `muted`,
   `line`, `accent`, `ok`, `err`), Ward-styled primary/secondary/danger buttons, a dedicated empty state with
   a New Send button, and a light haptic on Copy link.
@@ -184,7 +122,8 @@ On 2026-12-29 the owner waived the reference speed comparison for the private
 iPhone build (build 5). Small timing differences do not hold it. The device
 checks above still need a real phone.
 
-This branch supports one account, explicit sync and online writes. Saved
+The app supports several accounts, one active at a time; AutoFill and Safari use the
+active one. Saved
 addresses match as on the desktop: base domain with the server's equivalent
 domains, host, starts with, exact, regular expression and never. The native
 test compares every rule with bw.js. Pages must be HTTPS.

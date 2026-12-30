@@ -300,6 +300,21 @@ archived}.html` views in both themes. Never try delete forever or import on a re
   `wardPeekFill` reject web/content-script senders, never return secrets, honour `reprompt` and blocked sites, enforce
   the tab URL match guard, and invoke `fillTab`.
 
+## iPhone app
+
+`apple/test.sh` (on a Mac) covers the session, vault rules, offline queue, PIN, health, import/export and the native
+view model against stand-ins. The screens need a simulator or a phone, with a throwaway account:
+
+1. Sign in, a wrong password, two-step (authenticator, email, security key on a phone).
+2. List, chips (Favorites, Folders, Archived, Trash), search; every item type's detail and edit.
+3. New item, generator, Send, Select (archive, trash, folder, favorite), restore and delete permanently.
+4. Settings: PIN, lock timeout, blocked sites, default match, folders, import and export, Waiting changes.
+5. Add a second account, switch, sign out of one. Offline: edit twice, reconnect, check Waiting changes.
+6. Foldable poses (closed and open, portrait and landscape), light and dark, Reduce Motion.
+7. On a real phone: Face ID, AutoFill and passkeys, the Safari extension, the camera for a one-time code.
+
+The app has no signed page updates any more: every change needs a new build.
+
 ## What's not there yet
 
 Ward's in-page menu doesn't open inside a payment provider's small card frame such as Stripe's (it would be cut off
