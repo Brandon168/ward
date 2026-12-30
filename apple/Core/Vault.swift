@@ -271,4 +271,18 @@ struct Vault {
         _ = try find(saved)
         return saved
     }
+
+    // Soft-delete an item to Vaultwarden's 30-day trash (matching bw.js deleteCipher).
+    mutating func delete(_ id: String, server: Server) async throws {
+        let item = try find(id)
+        guard item.allowed else { throw Failure.authentication }
+        guard item.raw["edit"] as? Bool != false else { throw Failure.unsupported }
+        var tokens = try key.decrypt(state.tokens)
+        _ = try await server.request("/ciphers/" + item.id + "/delete", tokens:&tokens, method:"PUT")
+        state.tokens = try key.encrypt(tokens)
+        var sync = try state.sync.object()
+        sync["ciphers"] = sync.rows("ciphers").filter { $0.str("id") != item.id }
+        state.sync = try sync.json()
+        self = try Vault(state,key)
+    }
 }

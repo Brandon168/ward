@@ -326,6 +326,23 @@ actor Session {
             publish(current)
             vault = current
             return result
+        case "delete":
+            let item = try current.find(payload.required("id"))
+            guard item.raw["edit"] as? Bool != false else { throw Failure.unsupported }
+            if item.needsPassword {
+                let password = try await prompt(item.summary.str("name"))
+                try check()
+                try current.verify(item.id,password:password)
+                guard ContinuousClock.now < deadline, try store.isCurrent(old) else { throw Failure.locked }
+                vault = current
+            }
+            let server = try Server(current.state.server,transport:transport)
+            try await current.delete(item.id,server:server)
+            try check()
+            try store.commit(&current.state,replacing:old)
+            publish(current)
+            vault = current
+            return ["deleted":item.id]
         default: throw Failure.unsupported
         }
     }

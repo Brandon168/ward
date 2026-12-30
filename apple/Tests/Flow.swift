@@ -541,6 +541,134 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
             fatalError("Relocked session returned TOTP")
         } catch Failure.locked {}
         print("TOTP details, rollover, and Session totp checks passed")
+        // Delete vault items (Secure Note & Login): soft-delete PUT /ciphers/<id>/delete,
+        // read-only rejection, reprompt enforcement, unknown-id rejection, locked rejection,
+        // persisted snapshot update, and AutoFill identity republish.
+        let delDir = folder.appendingPathComponent("del-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:delDir,withIntermediateDirectories:false)
+        let delStorage = Storage(folder:delDir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in pair.1.bytes },enroll:{_,_ in})
+        var delState = pair.0
+        var delNote = try vault.encode(["type":2,"name":"Temp note","notes":"Delete me"])
+        let delNoteId = UUID().uuidString
+        delNote["id"] = delNoteId
+        var delLogin = try vault.encode(["name":"Temp login","username":"u@example.org","password":"example-only-pw","uris":["https://del.example.org"]])
+        let delLoginId = UUID().uuidString
+        delLogin["id"] = delLoginId
+        var delReadOnly = try vault.encode(["name":"Org read-only","username":"ro@example.org","password":"example-only-pw","uris":["https://ro.example.org"]])
+        let delReadOnlyId = UUID().uuidString
+        delReadOnly["id"] = delReadOnlyId
+        delReadOnly["edit"] = false
+        var delGuarded = try vault.encode(["type":2,"name":"Guarded note","notes":"Need password"])
+        let delGuardedId = UUID().uuidString
+        delGuarded["id"] = delGuardedId
+        delGuarded["reprompt"] = 1
+        delState.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[delNote,delLogin,delReadOnly,delGuarded]] as Object).json()
+        try delStorage.commit(&delState,replacing:nil)
+        var deletedPaths = [String]()
+        let delServer = try Server("https://vault.example.org") { req in
+            try client(req)
+            if req.httpMethod == "PUT", let path = req.url?.path, path.hasPrefix("/api/ciphers/"), path.hasSuffix("/delete") {
+                deletedPaths.append(path)
+                return (200,[:])
+            }
+            return (404,[:])
+        }
+        var delPromptReply = "wrong-password"
+        var delPromptCalls = 0
+        var publishedCounts = [Int]()
+        let delSession = Session(storage:{delStorage},transport:delServer.send,publish:{ publishedCounts.append($0.identities().count) },prompt:{ _ in
+            delPromptCalls += 1
+            return delPromptReply
+        },copy:{ _ in })
+        // Locked session rejects delete.
+        do {
+            _ = try await delSession.call("delete",["id":delNoteId])
+            fatalError("Locked session deleted item")
+        } catch Failure.locked {}
+        _ = try await delSession.unlockBiometric()
+        try check(publishedCounts == [2]) // Temp login + Org read-only
+        // Unknown id and missing id rejected without calling server.
+        do {
+            _ = try await delSession.call("delete",[:])
+            fatalError("Missing id accepted for delete")
+        } catch Failure.invalid {}
+        do {
+            _ = try await delSession.call("delete",["id":UUID().uuidString])
+            fatalError("Unknown id accepted for delete")
+        } catch Failure.changed {}
+        // Read-only org cipher rejected without prompting or calling server.
+        do {
+            _ = try await delSession.call("delete",["id":delReadOnlyId])
+            fatalError("Read-only item deleted")
+        } catch Failure.unsupported {}
+        try check(deletedPaths.isEmpty && delPromptCalls == 0)
+        // Reprompt item rejects wrong password without calling server, then succeeds with right password.
+        do {
+            _ = try await delSession.call("delete",["id":delGuardedId])
+            fatalError("Wrong reprompt password deleted item")
+        } catch Failure.authentication {}
+        try check(delPromptCalls == 1 && deletedPaths.isEmpty)
+        delPromptReply = password
+        let delGuardedRes = try await delSession.call("delete",["id":delGuardedId])
+        try check(delGuardedRes.str("deleted") == delGuardedId && delPromptCalls == 2 && deletedPaths == ["/api/ciphers/\(delGuardedId)/delete"])
+        // Delete Secure Note.
+        let delNoteRes = try await delSession.call("delete",["id":delNoteId])
+        try check(delNoteRes.str("deleted") == delNoteId && deletedPaths.last == "/api/ciphers/\(delNoteId)/delete")
+        // Delete Login and confirm AutoFill identities republished without it.
+        let delLoginRes = try await delSession.call("delete",["id":delLoginId])
+        try check(delLoginRes.str("deleted") == delLoginId && deletedPaths.last == "/api/ciphers/\(delLoginId)/delete")
+        try check(publishedCounts.last == 1) // Only read-only login remains
+        let remainingList = try await delSession.call("list",[:])
+        try check(remainingList.rows("items").count == 1 && remainingList.rows("items")[0].str("id") == delReadOnlyId)
+        // Reloaded snapshot from storage also omits deleted items.
+        let persistedAfterDelete = try Vault(try delStorage.read()!, pair.1)
+        try check(persistedAfterDelete.items.count == 1 && persistedAfterDelete.items[0].id == delReadOnlyId)
+        await delSession.lock()
+        do {
+            _ = try await delSession.call("delete",["id":delReadOnlyId])
+            fatalError("Relocked session deleted item")
+        } catch Failure.locked {}
+        print("Cipher delete (note, login, reprompt, read-only, unknown, locked, republish) passed")
+        // Full-screen iPhone Duo layout math across all 5 device shapes + left-rail landscape + iOS < 27.1 fallbacks.
+        let phone = DuoLayout(width:390,height:844,top:59,right:0,bottom:34,left:0,
+                              occlusions:[DuoLayout.Box(minX:132,minY:11,maxX:258,maxY:48)])
+        try check(phone.railSide == "" && phone.railWidth == 0 && phone.railTop == 0 && phone.railBottom == 0
+                  && phone.bandLift == 0 && phone.bandTrailing == 0)
+        let closedPortrait = DuoLayout(width:466,height:678,top:0,right:84,bottom:34,left:0,
+                                       occlusions:[DuoLayout.Box(minX:382,minY:0,maxX:466,maxY:174)])
+        try check(closedPortrait.railSide == "right" && closedPortrait.railWidth == 84
+                  && closedPortrait.railTop == 190 && closedPortrait.railBottom == 34
+                  && closedPortrait.bandLift == 0 && closedPortrait.bandTrailing == 0)
+        let closedLandscape = DuoLayout(width:678,height:466,top:0,right:84,bottom:34,left:0,
+                                        occlusions:[DuoLayout.Box(minX:594,minY:384,maxX:678,maxY:466)])
+        try check(closedLandscape.railSide == "right" && closedLandscape.railWidth == 84
+                  && closedLandscape.railTop == 8 && closedLandscape.railBottom == 86
+                  && closedLandscape.bandLift == 0 && closedLandscape.bandTrailing == 0)
+        let closedLandscapeLeft = DuoLayout(width:678,height:466,top:0,right:0,bottom:34,left:84,
+                                            occlusions:[DuoLayout.Box(minX:0,minY:384,maxX:84,maxY:466)])
+        try check(closedLandscapeLeft.railSide == "left" && closedLandscapeLeft.railWidth == 84
+                  && closedLandscapeLeft.railTop == 8 && closedLandscapeLeft.railBottom == 86)
+        let openPortrait = DuoLayout(width:669,height:951,top:82,right:0,bottom:34,left:0,
+                                     occlusions:[DuoLayout.Box(minX:525,minY:0,maxX:669,maxY:82)])
+        try check(openPortrait.railSide == "" && openPortrait.railWidth == 0
+                  && openPortrait.bandLift == 54 && openPortrait.bandTrailing == 144)
+        let openLandscape = DuoLayout(width:951,height:669,top:0,right:84,bottom:34,left:0,
+                                      occlusions:[DuoLayout.Box(minX:867,minY:0,maxX:951,maxY:124)])
+        try check(openLandscape.railSide == "right" && openLandscape.railWidth == 84
+                  && openLandscape.railTop == 140 && openLandscape.railBottom == 34
+                  && openLandscape.bandLift == 0 && openLandscape.bandTrailing == 0)
+        // Fallbacks when iOS < 27.1 supplies no occlusion boxes.
+        let closedPortraitFallback = DuoLayout(width:466,height:678,top:0,right:84,bottom:34,left:0)
+        try check(closedPortraitFallback == closedPortrait)
+        let closedLandscapeFallback = DuoLayout(width:678,height:466,top:0,right:84,bottom:34,left:0)
+        try check(closedLandscapeFallback == closedLandscape)
+        let openPortraitFallback = DuoLayout(width:669,height:951,top:82,right:0,bottom:34,left:0)
+        try check(openPortraitFallback == openPortrait)
+        let openLandscapeFallback = DuoLayout(width:951,height:669,top:0,right:84,bottom:34,left:0)
+        try check(openLandscapeFallback == openLandscape)
+        let phoneLandscape = DuoLayout(width:844,height:390,top:0,right:59,bottom:21,left:59)
+        try check(phoneLandscape.railSide == "" && phoneLandscape.railWidth == 0 && phoneLandscape.bandLift == 0)
+        print("Duo layout checks passed across all 5 shapes and fallbacks")
         // AutoFill identity publish retries cleanly after a disabled-store failure, preserves
         // call ordering, skips disallowed items, and survives a malformed passkey record.
         let afDir = folder.appendingPathComponent("af-" + UUID().uuidString)

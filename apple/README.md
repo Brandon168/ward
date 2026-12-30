@@ -100,8 +100,13 @@ the private key means a new app before the next update.
 
 * App/App.swift and App/Session.swift implement blood/host.md v1 on the top-level index.html
   of the built-in or verified downloaded bundle only, plus native `haptic` (`{style: "light"|"success"|"error"}`,
-  immediate on the main actor without touching vault state) and `totp` (`{id}` returning `{code,left,period}`,
-  respecting re-prompt). Structured replies use callAsyncJavaScript arguments.
+  immediate on the main actor without touching vault state), `totp` (`{id}` returning `{code,left,period}`,
+  respecting re-prompt), and `delete` (`{id}` soft-deleting editable items via `PUT /ciphers/<id>/delete`,
+  respecting re-prompt, updating the encrypted snapshot, republishing AutoFill identities, and returning
+  `{deleted: id}`). Structured replies use callAsyncJavaScript arguments.
+  The WebView is pinned edge-to-edge (`contentInsetAdjustmentBehavior = .never`), and Core/DuoLayout.swift
+  computes iPhone Duo safe-area and iOS 27.1+ occlusion cutout metrics (`--sa-*`, `--duo-rail*`,
+  `--duo-band-*`, `data-duo-rail`, and `window.wardLayout?.(metrics)`) on load, fold, rotation, and resize.
   The app disables navigation, uses a nonpersistent store, hides inactive
   content, replaces the web view with a fresh locked one on background once the vault has opened, and
   expires unlocks after two minutes. UI/Gate.swift draws the locked screen

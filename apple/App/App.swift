@@ -3,6 +3,22 @@ import UIKit
 import SwiftUI
 import WebKit
 
+private struct OcclusionProbe: View {
+    let onChange: ([DuoLayout.Box]) -> Void
+    var body: some View {
+        Color.clear
+            .onGeometryChange(for: [DuoLayout.Box].self) { proxy in
+                guard #available(iOS 27.1, *) else { return [] }
+                return proxy.reservedRegions(kind: .occlusion)
+                    .filter { $0.isActive && !$0.frame.isEmpty }
+                    .map { DuoLayout.Box(minX: $0.frame.minX, minY: $0.frame.minY, maxX: $0.frame.maxX, maxY: $0.frame.maxY) }
+            } action: { boxes in
+                onChange(boxes)
+            }
+            .ignoresSafeArea()
+    }
+}
+
 @main final class App: UIResponder, UIApplicationDelegate {}
 
 final class Scene: UIResponder, UIWindowSceneDelegate {
@@ -176,6 +192,10 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     private var watch: Task<Void,Never>?
     private var initial = true
     private var web: WKWebView?
+    private var webLoaded = false
+    private var probeController: UIHostingController<OcclusionProbe>?
+    private var occlusions: [DuoLayout.Box] = []
+    private var lastPushedLayout: DuoLayout?
     private var timeout: Task<Void,Never>?
 
     init(waitingFor previousLock: Task<Void,Never>? = nil) {
@@ -225,6 +245,57 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         cancelRequests()
         mountWebView()
     }
+    private func mountOcclusionProbe() {
+        guard probeController == nil else { return }
+        let probe = UIHostingController(rootView: OcclusionProbe { [weak self] boxes in
+            guard let self, self.occlusions != boxes else { return }
+            self.occlusions = boxes
+            self.pushLayout()
+        })
+        probe.view.backgroundColor = .clear
+        probe.view.isUserInteractionEnabled = false
+        probe.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(probe)
+        view.insertSubview(probe.view, at: 0)
+        NSLayoutConstraint.activate([
+            probe.view.topAnchor.constraint(equalTo: view.topAnchor),
+            probe.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            probe.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            probe.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        probe.didMove(toParent: self)
+        probeController = probe
+    }
+    private func currentLayout() -> DuoLayout {
+        let size = view.bounds.size
+        let insets = view.safeAreaInsets
+        return DuoLayout(width: size.width, height: size.height,
+                         top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left,
+                         occlusions: occlusions)
+    }
+    private func pushLayout(force: Bool = false) {
+        let layout = currentLayout()
+        gate?.applyLayout(layout)
+        guard webLoaded, let web, !closed else { return }
+        guard force || layout != lastPushedLayout else { return }
+        lastPushedLayout = layout
+        web.callAsyncJavaScript("""
+            const r = document.documentElement;
+            if (!r) return;
+            const px = n => `${Math.round(Number(n) || 0)}px`;
+            r.style.setProperty('--sa-top', px(m.top));
+            r.style.setProperty('--sa-right', px(m.right));
+            r.style.setProperty('--sa-bottom', px(m.bottom));
+            r.style.setProperty('--sa-left', px(m.left));
+            r.style.setProperty('--duo-rail', px(m.railWidth));
+            r.style.setProperty('--duo-rail-top', px(m.railTop));
+            r.style.setProperty('--duo-rail-bottom', px(m.railBottom));
+            r.style.setProperty('--duo-band-lift', px(m.bandLift));
+            r.style.setProperty('--duo-band-trailing', px(m.bandTrailing));
+            r.dataset.duoRail = String(m.railSide || '');
+            if (typeof window.wardLayout === 'function') window.wardLayout(m);
+            """, arguments: ["m": layout.payload], in: nil, in: .page, completionHandler: nil)
+    }
     private func mountWebView() {
         guard let page = Self.updates?.page() ?? Self.builtIn else { return }
         let index = page.index
@@ -233,6 +304,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"ward")
         web?.removeFromSuperview()
         initial = true
+        webLoaded = false
+        lastPushedLayout = nil
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -242,11 +315,21 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         browser.allowsLinkPreview = false
         browser.isOpaque = false
         browser.backgroundColor = .clear
+        browser.scrollView.contentInsetAdjustmentBehavior = .never
         browser.translatesAutoresizingMaskIntoConstraints = false
-        view.insertSubview(browser,at:0)
-        let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([browser.topAnchor.constraint(equalTo:guide.topAnchor),browser.bottomAnchor.constraint(equalTo:guide.bottomAnchor),
-                                     browser.leftAnchor.constraint(equalTo:guide.leftAnchor),browser.rightAnchor.constraint(equalTo:guide.rightAnchor)])
+        if let gate {
+            view.insertSubview(browser, belowSubview: gate)
+        } else if let probeView = probeController?.view {
+            view.insertSubview(browser, aboveSubview: probeView)
+        } else {
+            view.insertSubview(browser, at: 0)
+        }
+        NSLayoutConstraint.activate([
+            browser.topAnchor.constraint(equalTo: view.topAnchor),
+            browser.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            browser.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            browser.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
         web = browser
         asked = false
         proven = (false,false)
@@ -299,6 +382,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         gate.onPasswordActivity = { [weak self] in self?.policy.didInteractWithPassword() }
         gate.frame = view.bounds
         gate.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        gate.applyLayout(currentLayout())
         view.addSubview(gate)
         self.gate = gate
     }
@@ -405,10 +489,27 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Gate.bg
+        mountOcclusionProbe()
         mountWebView()
         guard Storage.hasSnapshot else { return }
         showGate()
         if !inBackground { refreshEligibility() }
+    }
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        pushLayout()
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        pushLayout()
+    }
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.pushLayout()
+        }, completion: { [weak self] _ in
+            self?.pushLayout()
+        })
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -562,6 +663,11 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
             mountWebView()
         }
     }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard web === webView else { return }
+        webLoaded = true
+        pushLayout(force: true)
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView) }
     private func loadFailed(_ webView: WKWebView) {
@@ -639,6 +745,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKScriptMessageHandler
         if !asked, action == "list" {
             asked = true
             watch?.cancel()
+            webLoaded = true
+            if lastPushedLayout == nil { pushLayout(force: true) }
         }
         if action == "lock" {
             dismiss(animated:false)

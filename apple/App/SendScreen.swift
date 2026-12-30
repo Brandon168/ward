@@ -90,6 +90,7 @@ struct SendScreen: View {
             .disabled(busy)
             .navigationTitle(composing ? (selected == nil ? "New Send" : "Edit Send") : "Send")
             .toolbarBackground(WardColor.bg,for:.navigationBar)
+            .toolbarBackground(.visible,for:.navigationBar)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
                     if composing || selected != nil {
@@ -125,6 +126,7 @@ struct SendScreen: View {
                 }
             }
         }
+        .background(WardColor.bg.ignoresSafeArea())
         .tint(WardColor.accent)
         .interactiveDismissDisabled(busy)
         .task { if !composing { run(.list) } }
@@ -198,43 +200,46 @@ struct SendScreen: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(WardColor.bg)
+            .background(WardColor.bg.ignoresSafeArea())
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing:14) {
-            Image(systemName:"paperplane.fill")
-                .font(.system(size:22,weight:.semibold))
-                .foregroundStyle(WardColor.accent)
-                .frame(width:52,height:52)
-                .background(WardColor.panel)
-                .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius:14,style:.continuous)
-                        .stroke(WardColor.line,lineWidth:1)
-                )
-            Text("No Sends yet")
-                .font(.system(size:18,weight:.semibold))
-                .foregroundStyle(WardColor.fg)
-            Text("Share encrypted text or files with a link that expires automatically.")
-                .font(.system(size:14))
-                .foregroundStyle(WardColor.muted)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal,8)
-            VStack(spacing:10) {
-                Button { composing = true } label: {
-                    Label("New Send",systemImage:"plus")
-                }.buttonStyle(WardButtonStyle(kind:.primary))
-                Button("Refresh") { run(.list) }
-                    .buttonStyle(WardButtonStyle(kind:.secondary))
+        GeometryReader { proxy in
+            let maxCardWidth: CGFloat = proxy.size.width >= 560 ? 380 : 320
+            VStack(spacing:14) {
+                Image(systemName:"paperplane.fill")
+                    .font(.system(size:22,weight:.semibold))
+                    .foregroundStyle(WardColor.accent)
+                    .frame(width:52,height:52)
+                    .background(WardColor.panel)
+                    .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius:14,style:.continuous)
+                            .stroke(WardColor.line,lineWidth:1)
+                    )
+                Text("No Sends yet")
+                    .font(.system(size:18,weight:.semibold))
+                    .foregroundStyle(WardColor.fg)
+                Text("Share encrypted text or files with a link that expires automatically.")
+                    .font(.system(size:14))
+                    .foregroundStyle(WardColor.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal,8)
+                VStack(spacing:10) {
+                    Button { composing = true } label: {
+                        Label("New Send",systemImage:"plus")
+                    }.buttonStyle(WardButtonStyle(kind:.primary))
+                    Button("Refresh") { run(.list) }
+                        .buttonStyle(WardButtonStyle(kind:.secondary))
+                }
+                .padding(.top,6)
             }
-            .padding(.top,6)
+            .frame(maxWidth:maxCardWidth)
+            .padding(24)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(WardColor.bg.ignoresSafeArea())
         }
-        .frame(maxWidth:320)
-        .padding(24)
-        .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .background(WardColor.bg)
     }
 
     private var editor: some View {
@@ -326,7 +331,7 @@ struct SendScreen: View {
             .listRowSeparatorTint(WardColor.line)
         }
         .scrollContentBackground(.hidden)
-        .background(WardColor.bg)
+        .background(WardColor.bg.ignoresSafeArea())
         .autocorrectionDisabled()
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
             guard case .success(let url) = result else { return }
@@ -443,7 +448,7 @@ struct SendScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(WardColor.bg)
+        .background(WardColor.bg.ignoresSafeArea())
     }
 
     private func run(_ action: SendAction) {
