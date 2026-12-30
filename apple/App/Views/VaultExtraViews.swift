@@ -175,7 +175,7 @@ struct TransferView: View {
             if let file = await model.exportVault(csv: asCSV) {
                 csv = asCSV
                 document = ExportDocument(file.data)
-                if file.omitted > 0 { note = "\(file.omitted) items are not in this file." }
+                if file.omitted > 0 { note = file.omitted == 1 ? "1 item is not in this file." : "\(file.omitted) items are not in this file." }
                 exporting = true
             }
             busy = false
@@ -193,7 +193,7 @@ struct TransferView: View {
         do {
             let summary = try (isCSV ? VaultTransfer.parseCSV(data) : VaultTransfer.parseJSON(data)).summary
             note = nil
-            chosen = (data, isCSV, "\(summary.total) items and \(summary.folders) folders.")
+            chosen = (data, isCSV, "\(summary.total) \(summary.total == 1 ? "item" : "items") and \(summary.folders) \(summary.folders == 1 ? "folder" : "folders").")
         } catch {
             note = (error as? ImportError).map { "Not imported. \($0.description)." } ?? "Ward can't read that file."
         }
