@@ -19,7 +19,7 @@ const collator = { compare: (a, b) => (collatorObj ||= new Intl.Collator()).comp
 // Per account in local storage: `${id}:index4` (encrypted list; entries carry passkeys, match types, note flag), `${id}:ids`,
 // `${id}:profile`, `${id}:eq` (equivalent domain groups), `${id}:c:${cipherId}` (raw).
 // Per account in session storage: `${id}:key` and `${id}:list` (decrypted list, so an open is a read + JSON.parse).
-let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false, pinRec = null;
+let st, accounts = [], keys = Object.create(null), lists = Object.create(null), vault = [], archived = [], equiv = new Map(), tab, host, pageUrl, query = '', wide = false, pinRec = null;
 let pageWindow = null, pageTab = null; // the browser window and tab of the page Ward is for: Scan captures it, only it
 // A trusted app's page (bw.cardApps): onApp is true there; signin is { origins, site } when its sign-in card names
 // a site, and matchUrl / siteHost are that site's (the page's own otherwise), for "here", Fill and the list heading.
@@ -28,6 +28,7 @@ let onApp = false, signin = null, matchUrl = null, siteHost = null, asked = null
 // Ward: which item type the vault view shows. Types as in Bitwarden: 1 login, 2 secure note, 3 card, 4 identity.
 let kind = 0, kindPicked = false; // 0 = all types
 const typeOf = (i) => i?.type || 1;
+const ARCHIVED = 5; // the list's Archived chip: a filter, not an item type
 const KINDS = [[1, 'Logins', 'login'], [3, 'Cards', 'card'], [4, 'Identities', 'identity'], [2, 'Notes', 'note']];
 const kindName = (t) => KINDS.find(([k]) => k === t)?.[2] || 'item';
 // Reprompt-protected items ask for the master password before anything sensitive is shown or used.
@@ -75,10 +76,10 @@ function glidePill(nav, active, animate) {
   pill.style.width = `${width}px`;
   pill.style.height = `${active.offsetHeight}px`;
   if (animate && prev && !reducedMotion()) {
-    pill.animate?.([{ transform: `translateX(${prev.left - left}px) scaleX(${prev.width / width})` }, { transform: 'none' }],
+    pill.animate?.([{ transform: `translate(${prev.left - left}px, ${prev.top - active.offsetTop}px) scaleX(${prev.width / width})` }, { transform: 'none' }],
       { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
   }
-  pill._at = { left, width };
+  pill._at = { left, width, top: active.offsetTop };
 }
 let viewSig = null, viewSlide = 0, viewInstant = false;
 const render = (...kids) => {
@@ -337,7 +338,7 @@ async function start() {
   await loadEquiv();
   await asked;
   const last = s.lastSearch;
-  if (draftable() && last && last.host === host && Date.now() - last.at < LAST_SEARCH_TTL && typeof last.query === 'string' && (!last.kind || KINDS.some(([k]) => k === last.kind))) {
+  if (draftable() && last && last.host === host && Date.now() - last.at < LAST_SEARCH_TTL && typeof last.query === 'string' && (!last.kind || last.kind === ARCHIVED || KINDS.some(([k]) => k === last.kind))) {
     ({ query, kind } = last);
     selectedKey = typeof last.selectedKey === 'string' ? last.selectedKey : null;
     kindPicked = restored = true; // the checkout rule below must not undo the kind he left
@@ -419,7 +420,9 @@ async function setList(a, items, persist = true) {
 
 function merge() {
   const parts = unlocked().map((a) => Array.isArray(lists[a.id]) ? lists[a.id] : []);
-  vault = parts.length === 1 ? parts[0] : parts.flat().sort(byName);
+  const all = parts.length === 1 ? parts[0] : parts.flat().sort(byName);
+  vault = all.filter((i) => !i.archivedDate); // every list, match and prompt reads this
+  archived = all.filter((i) => i.archivedDate); // only the Archived chip
 }
 
 // Loads every unlocked account that isn't loaded yet; one failing account doesn't block the others.
@@ -841,7 +844,7 @@ async function lockAll() {
     adoptAccounts(latest);
     keys = Object.create(null);
     lists = Object.create(null);
-    vault = [];
+    vault = archived = [];
     const next = latest.map((a) => { const copy = { ...a }; delete copy.persistKey; return copy; });
     await local.set({ accounts: next }); // first, so background cannot reopen a persisted key in between
     adoptAccounts(next);
@@ -931,6 +934,25 @@ async function deleteItem(item) {
     vaultView();
   });
 }
+
+// Archive or unarchive, then back to the list; the server's reply updates this item alone.
+async function setArchived(item, on) {
+  const a = acct(item.a);
+  if (!a || !keys[a.id]) return;
+  const raw = await (on ? bw.archiveCipher : bw.unarchiveCipher)(sess(a), item.id); // outside the lock, like syncAccount
+  await accountTask(a, async () => {
+    await storeCipher(a, raw);
+    vaultView();
+    status(on ? `Archived ${item.name || 'item'}.` : `Unarchived ${item.name || 'item'}.`, true,
+      ['Undo', () => setArchived(item, !on).catch((e) => status(e.message))]);
+  });
+}
+const archiveButton = (item, ask = (fn) => fn()) => {
+  const on = !item.archivedDate;
+  const b = h('button', { type: 'button', className: 'link archive', title: on ? 'Keep it out of the list, search and autofill' : 'Put it back in the list and autofill',
+    onclick: () => ask(() => run(b, document.getElementById('status'), () => setArchived(item, on), on ? 'Archiving…' : 'Unarchiving…')) }, on ? 'Archive' : 'Unarchive');
+  return b;
+};
 
 async function saveItem(a, item, value, authorize = async () => true) {
   let saved = false;
@@ -1178,7 +1200,7 @@ function vaultView() {
   const kinds = h('nav', { className: 'kinds' });
   const list = h('div', { className: 'list' });
   const canFill = unlockMode && !!pageUrl;
-  const fillable = (i) => canFill && (typeOf(i) === 1 ? here.includes(i) : (typeOf(i) === 3 || typeOf(i) === 4) && formPage);
+  const fillable = (i) => canFill && !i.archivedDate && (typeOf(i) === 1 ? here.includes(i) : (typeOf(i) === 3 || typeOf(i) === 4) && formPage);
   const open = (i) => openItem(i, fillable(i) ? { fill: () => fill(i, true) } : {}).catch((e) => status(e.message));
   const primary = (i) => (fillable(i) ? fill(i) : open(i));
   const act = (name, title, fn, className = '') => {
@@ -1271,7 +1293,8 @@ function vaultView() {
       h('div', { className: 'bar dhead' }, avatar(i, true), h('h1', {}, name), h('span', { className: 'hacts' }, fillBtn, typeOf(i) === 2 && h('button', { onclick: () => ask(() => sendView(i)) }, 'Send a copy'), editBtn)), // Fill and Edit up at the right
       multi && h('p', { className: 'muted' }, vaultTag(i.a)),
       facts,
-      edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`)].filter(Boolean));
+      edited && !isNaN(edited) && h('p', { className: 'muted edited' }, `Last edited ${shortDate(edited)}`),
+      h('div', { className: 'inline' }, archiveButton(i, ask))].filter(Boolean));
     detail.scrollTop = 0;
     if (had && !fromTyping) fadeEl(detail, 140);
     loadItem(i).then((full) => {
@@ -1320,7 +1343,7 @@ function vaultView() {
     if (sentinel) more.observe(sentinel);
     return true;
   };
-  const kindChoices = [[0, 'All'], ...KINDS.map(([t, label]) => [t, label])];
+  const kindChoices = [[0, 'All'], ...KINDS.map(([t, label]) => [t, t === 4 ? 'IDs' : label]), [ARCHIVED, 'Archived']]; // short, so six fit the side column
   const kindBtns = kindChoices.map(([t, label]) =>
     h('button', { className: t === kind ? 'on' : '', onclick: () => { if (kind === t) return; kind = t; kindPicked = true; selectedKey = null; syncKinds(true); draw(); remember(); q.focus(); } }, label));
   kinds.append(...kindBtns);
@@ -1331,12 +1354,13 @@ function vaultView() {
   };
   const draw = () => {
     const s = q.value.trim().toLowerCase();
-    const ofKind = kind ? vault.filter((i) => typeOf(i) === kind) : vault;
+    const ofKind = kind === ARCHIVED ? archived : kind ? vault.filter((i) => typeOf(i) === kind) : vault;
     const groups = [];
     if (s) {
       const hits = ofKind.filter((i) => textOf(i).includes(s));
       groups.push([`${hits.length} match${hits.length === 1 ? '' : 'es'}`, [...hits.filter((i) => hereSet.has(i)), ...hits.filter((i) => !hereSet.has(i))]]);
-    } else {
+    } else if (kind === ARCHIVED) groups.push([`Archived · ${ofKind.length}`, ofKind]);
+    else {
       const site = (!kind || kind === 1) ? here : [];
       if (site.length) groups.push([`For ${siteHost}`, site]);
       if (!kind) {
@@ -1361,7 +1385,7 @@ function vaultView() {
     list.replaceChildren();
     drawMore();
     if (!rows.length) list.append(h('p', { className: 'empty' }, s ? 'Nothing matches.'
-      : kind ? `No ${KINDS.find(([t]) => t === kind)[1].toLowerCase()} yet.` : 'No items yet. Press + to add one.'));
+      : kind === ARCHIVED ? 'Nothing archived.' : kind ? `No ${KINDS.find(([t]) => t === kind)[1].toLowerCase()} yet.` : 'No items yet. Press + to add one.'));
     const keep = rows.find((r) => r.key === selectedKey);
     // this site's best login when it is listed, else (searching, or the split view, which always shows an item) the first row
     const site = here.length && (!kind || kind === 1) && rows.find((r) => r.key === keyOf(here[0]))?.key;
@@ -1995,7 +2019,8 @@ function itemView(item, opts = {}) {
   render(...head,
     (accounts.length > 1 || readOnly) && h('p', { className: 'muted' }, accounts.length > 1 && vaultTag(item.a), readOnly && (accounts.length > 1 ? ' · read-only' : 'Read-only')),
     rows.length ? h('div', { className: 'details' }, ...rows) : h('p', { className: 'empty' }, 'Nothing saved in this item yet.'),
-    h('div', { className: 'inline' }, h('button', { onclick: () => { if (!win && !splitView()) viewSlide = -1; vaultView(); } }, win ? 'Close' : 'Back')),
+    h('div', { className: 'inline' }, h('button', { onclick: () => { if (!win && !splitView()) viewSlide = -1; vaultView(); } }, win ? 'Close' : 'Back'),
+      !win && archiveButton(item)),
     h('p', { id: 'status', className: 'err' }));
   (fillBtn || editBtn || app.querySelector('button'))?.focus();
 }
@@ -2023,7 +2048,7 @@ async function qrWindow() {
 // the setup link Ward already found on the page (the save bar's Review save), put in as is.
 function editView(item, back = vaultView, draft = null, scanNow = false) {
   if (mode === 'save') return closeSave();
-  const t = item ? typeOf(item) : draft?.type || kind || 1;
+  const t = item ? typeOf(item) : draft?.type || (kind !== ARCHIVED && kind) || 1;
   if (t !== 1) return otherEditView(item, t, null, back, draft);
   let persist = () => {};
   const name = h('input', { value: draft ? draft.name || '' : item ? item.name : host || '', required: true });
@@ -2564,7 +2589,8 @@ function passkeyView() {
 
   const exclude = ids(o.excludeCredentials);
   // no auto-answer: the user may still want to add a security key next to it
-  if (mine.some((m) => exclude.has(m.id))) return show(`Save a passkey for ${rpId}`, 'This site\'s passkey is already in Ward.', []);
+  const has = (p) => { try { return exclude.has(bw.b64u(bw.credIdBytes(p.credentialId))); } catch { return false; } };
+  if (mine.some((m) => exclude.has(m.id)) || archived.some((i) => (i.passkeys || []).some(has))) return show(`Save a passkey for ${rpId}`, 'This site\'s passkey is already in Ward.', []);
   const save = async (a, item) => {
     if (!a || !await authorized(a)) return answer(CANCEL);
     const { passkey, result } = await bw.passkeyCreate(o, origin, rpId);

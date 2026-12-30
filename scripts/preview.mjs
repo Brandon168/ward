@@ -28,6 +28,7 @@ const inline = (s) => s.replace(/<\/(script|style)/gi, '<\\/$1'); // keep embedd
 const VIEWS = [
   ['ward-send.html', 'Ward Send', 'send', ''],
   ['ward-popup.html', 'Ward popup', 'popup', ''],
+  ['ward-archived.html', 'Ward: archived items', 'archived', ''], // the Archived chip
   ['ward-login.html', 'Ward: first sign-in', 'login', ''], // no vault yet (loginView)
   ['ward-locked.html', 'Ward: locked', 'locked', ''], // the unlock screen: one vault
   ['ward-locked-touch.html', 'Ward: locked, Touch ID', 'locked-touch', ''],

@@ -740,6 +740,13 @@ await sessionStore.set({
 });
 const perAccountMenu = await sendRuntime({ bwliteMenu: true }, { tab: { id: 1 }, url: 'https://shared.example/login' });
 assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domains stay scoped to their account');
+{ // Ward: an archived item is kept but never offered or filled.
+  const page = { tab: { id: 1 }, url: 'https://two.example/login' };
+  await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'b', password: 'p', uris: ['https://two.example'] },
+    { id: 'b9', name: 'Old', username: 'gone', password: 'p', uris: ['https://two.example'], archivedDate: '2026-12-30T12:00:00Z' }]) });
+  assert.deepEqual((await sendRuntime({ bwliteMenu: true }, page)).map((i) => i.username), ['b'], 'no archived login in the menu');
+  assert.equal(await sendRuntime({ bwliteFillKey: 'b:b9' }, page), null, 'nor a fill of it by key');
+}
 await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'b', password: 'p', totp: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7', uris: ['https://two.example'] }]) });
 const badTotpFill = await sendRuntime({ bwliteFillKey: 'b:b1' }, { tab: { id: 1 }, url: 'https://two.example/login' });
 assert.equal(badTotpFill.password, 'p', 'bad TOTP does not suppress password fill');
@@ -3340,6 +3347,33 @@ console.log('live notifications + background sync ok');
   for (const x of [note, card, ident]) await bw.deleteCipher(s, x.id);
 }
 console.log('secure notes, cards, identities round trip ok');
+
+{ // Ward: archive and unarchive. Per user, so the revision date doesn't move; an edit must send archivedDate back.
+  const made = await bw.saveCipher(s, r.userKey, null, { type: 1, name: 'Old site', username: 'ann', password: 'pw-1', totp: '', notes: '', uris: ['https://old.example'] });
+  const sync = () => bw.api(s, '/sync');
+  const before = await bw.decryptVault(await sync(), r.userKey);
+  const find = (list) => list.find((i) => i.id === made.id);
+  assert.equal(find(before).archivedDate, undefined, 'new items are active');
+  const archived = await bw.archiveCipher(s, made.id);
+  assert.ok(archived.archivedDate, 'archive answers with the archived cipher');
+  assert.equal(archived.revisionDate, find(before).rev, 'archiving does not move the revision date');
+  // the same revision must not keep the earlier, active entry (stripped, as the cached lists are)
+  const stripped = new Map(before.map(({ raw, key, ...i }) => [i.id, i]));
+  let list = await bw.decryptVault(await sync(), r.userKey, stripped);
+  assert.equal(find(list).archivedDate, archived.archivedDate, 'a cached entry picks up archiving done elsewhere');
+  // edit an archived item: it stays archived
+  const item = find(await bw.decryptVault(await sync(), r.userKey));
+  await bw.saveCipher(s, r.userKey, item, { ...item, password: 'pw-2' });
+  list = await bw.decryptVault(await sync(), r.userKey);
+  assert.equal(find(list).password, 'pw-2');
+  assert.ok(find(list).archivedDate, 'an edit keeps the item archived');
+  const restored = await bw.unarchiveCipher(s, made.id);
+  assert.ok(!restored.archivedDate);
+  list = await bw.decryptVault(await sync(), r.userKey, new Map(list.map(({ raw, key, ...i }) => [i.id, i])));
+  assert.equal(find(list).archivedDate, undefined, 'unarchived');
+  await bw.deleteCipher(s, made.id);
+}
+console.log('archive, unarchive, edit keeps archivedDate ok');
 
 // Argon2id account
 const email2 = `argon-${run}@example.com`;

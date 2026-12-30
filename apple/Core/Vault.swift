@@ -45,6 +45,8 @@ struct Item {
     let key: VaultKey
     let id: String
     let type: Int
+    // Kept, but out of the lists, search and AutoFill. Per user, so it doesn't move the revision.
+    let archived: Bool
     let uris: [String]
     let login: Object
     let summary: Object
@@ -66,6 +68,7 @@ struct Item {
         guard UUID(uuidString:id) != nil, let kind = cipher["type"] as? Int, (1...4).contains(kind),
               cipher["deletedDate"] == nil || cipher["deletedDate"] is NSNull else { throw Failure.unsupported }
         type = kind
+        archived = !cipher.str("archivedDate").isEmpty
         var k = user
         if !cipher.str("organizationId").isEmpty {
             guard let org = orgs[cipher.str("organizationId")] else { throw Failure.invalid }
@@ -76,11 +79,13 @@ struct Item {
         login = cipher.obj("login")
         let sites = login.rows("uris")
         uris = try sites.map { try k.text($0.str("uri")) }
-        summary = try ["id":id,"type":type,"name":k.text(cipher.str("name")),"username":k.text(login.str("username")),
-                       "uris":uris,"m":sites.map { $0["match"] ?? NSNull() },"hasTotp":!login.str("totp").isEmpty]
+        var fields: Object = try ["id":id,"type":type,"name":k.text(cipher.str("name")),"username":k.text(login.str("username")),
+                                  "uris":uris,"m":sites.map { $0["match"] ?? NSNull() },"hasTotp":!login.str("totp").isEmpty]
+        if archived { fields["archivedDate"] = cipher.str("archivedDate") }
+        summary = fields
     }
     func matches(_ site: Site) -> Bool {
-        guard allowed, type == 1 else { return false }
+        guard allowed, !archived, type == 1 else { return false }
         return zip(uris,login.rows("uris")).contains { site.matches($0.0, mode:$0.1["match"]) }
     }
     func detail() throws -> Object {
@@ -108,6 +113,7 @@ struct Item {
     }
     func fill(_ site: Site, mode: String, tokens: [String] = []) throws -> Object {
         guard allowed else { throw Failure.authentication }
+        guard !archived else { throw Failure.invalid }
         if type == 3 || type == 4 {
             guard mode == "form" else { throw Failure.invalid }
             let section = type == 3 ? "card" : "identity"
@@ -141,6 +147,8 @@ struct Vault {
     var state: Snapshot
     let key: VaultKey
     private(set) var items: [Item]
+    // What AutoFill and Safari may offer.
+    var active: [Item] { items.filter { !$0.archived } }
     init(_ state: Snapshot, _ key: VaultKey, only id: String? = nil) throws {
         self.state = state
         self.key = key
@@ -271,6 +279,21 @@ struct Vault {
         self = try Vault(state,key)
         _ = try find(saved)
         return saved
+    }
+
+    // Archive or unarchive (matching bw.js archiveCipher). Per user, so a read-only shared item can be archived too.
+    // The reply is the whole cipher; it replaces the stored one, so a later edit sends its archivedDate back.
+    mutating func setArchived(_ id: String, _ archived: Bool, server: Server) async throws {
+        let item = try find(id)
+        guard item.allowed else { throw Failure.authentication }
+        var tokens = try key.decrypt(state.tokens)
+        let result = try await server.request("/ciphers/" + item.id + (archived ? "/archive" : "/unarchive"), tokens:&tokens, method:"PUT")
+        state.tokens = try key.encrypt(tokens)
+        guard try result.required("id") == item.id, !result.str("archivedDate").isEmpty == archived else { throw Failure.changed }
+        var sync = try state.sync.object()
+        sync["ciphers"] = sync.rows("ciphers").map { $0.str("id") == item.id ? result : $0 }
+        state.sync = try sync.json()
+        self = try Vault(state,key)
     }
 
     // Soft-delete an item to Vaultwarden's 30-day trash (matching bw.js deleteCipher).

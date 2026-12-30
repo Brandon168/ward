@@ -67,7 +67,7 @@ extension ASCredentialServiceIdentifier {
 extension Vault {
     func identities() -> [any ASCredentialIdentity] {
         var identities: [any ASCredentialIdentity] = []
-        for item in items where item.type == 1 && item.allowed {
+        for item in active where item.type == 1 && item.allowed {
             let user = item.summary.str("username")
             for uri in Set(item.uris) {
                 // Offered on HTTPS only, however the address was saved.

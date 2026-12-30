@@ -159,11 +159,12 @@
   font-weight: 600;
 }
 .delete-note { font-size: 12.5px; color: var(--muted); }
-/* Filter chips: matching pills across All, Logins, Notes, Cards, IDs with a gliding active indicator. */
+.archive-row { display: flex; margin: 8px 0 0; }
+/* Filter chips: matching pills across All, Logins, Notes, Cards, IDs, Archived with a gliding active indicator. */
 .bar, header, nav.kinds { flex: none; }
 nav.kinds {
   position: relative;
-  gap: 6px;
+  gap: 4px;
   margin: 0 0 8px;
   padding: 2px 0;
   overflow-x: auto;
@@ -172,6 +173,7 @@ nav.kinds {
   -webkit-overflow-scrolling: touch;
 }
 nav.kinds::-webkit-scrollbar { display: none; }
+.side nav.kinds { flex-wrap: wrap; } /* open Duo's list column is narrow: Archived takes a second row */
 nav.kinds button {
   position: relative;
   z-index: 1;
@@ -179,7 +181,7 @@ nav.kinds button {
   min-width: 0;
   height: 32px;
   min-height: 32px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: transparent;
@@ -206,9 +208,10 @@ nav.kinds .pill {
   input, select, textarea, header input { font-size: 16px; }
   button, .bar button, .actions button { min-height: 44px; min-width: 44px; }
   .bar .hacts button { min-height: 36px; min-width: 0; padding: 0 14px; font-size: 13.5px; }
-  nav.kinds button { height: 36px; min-height: 36px; min-width: 0; padding: 0 13px; font-size: 13.5px; }
-  .side nav.kinds { gap: 4px; }
-  .side nav.kinds button { padding: 0 9px; font-size: 12.5px; }
+  nav.kinds { gap: 4px; } /* six chips fit a 390pt phone */
+  nav.kinds button { height: 36px; min-height: 36px; min-width: 0; padding: 0 9px; font-size: 13.5px; }
+  .side nav.kinds { gap: 3px; }
+  .side nav.kinds button { padding: 0 7px; font-size: 12px; }
   .item { min-height: 54px; padding: 8px 10px; gap: 12px; }
   .av { width: 34px; height: 34px; border-radius: 8px; font-size: 15px; }
   .av.big { width: 44px; height: 44px; border-radius: 11px; font-size: 20px; }

@@ -82,9 +82,12 @@ locks on that reload (0.15.1). The popup's **Update now** loads it at once and t
   so available memory and the server’s limits apply. Keep Ward open during upload.
 
 - One list for every type: this site's logins first, then recent items, then everything (filter chips: All, Logins,
-  Cards, Identities, Notes). The selected row (this site's best match when Ward opens; any row you click) keeps its
+  Cards, IDs, Notes, Archived). The selected row (this site's best match when Ward opens; any row you click) keeps its
   one-click actions visible; other rows show them on hover: copy username, password, one-time code (a pie that
   empties as the code runs out), card number and security code, email, plus Fill where it can fill. Clicking a row only selects it.
+- Archive (0.29.0): **Archive** in an item's details keeps the item but takes it out of the lists, search, recents,
+  autofill, passkey sign-in and the right-click menu, on the desktop and the iPhone. The **Archived** chip lists those
+  items and **Unarchive** brings one back. Same archive as the official Bitwarden apps (Vaultwarden 1.37 or newer).
 - Item details (the row's › button): every value on one screen, passwords and hidden fields masked until you show
   them, a copy button per value, open the website; Edit is one click from there. The toolbar popup's detail pane holds every field
   too (custom fields, notes, password history) and scrolls when they don't fit. Open in a new window (top bar or edit

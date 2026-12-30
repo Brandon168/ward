@@ -160,7 +160,7 @@ final class Provider: ASCredentialProviderViewController {
         open { [self] vault in
             var choices: [Choice] = []
             if let p = params {
-                for item in vault.items where item.allowed {
+                for item in vault.active where item.allowed {
                     for pk in (try? item.passkeys()) ?? [] where pk.rp == p.relyingPartyIdentifier &&
                         (p.allowedCredentials.isEmpty || p.allowedCredentials.contains(pk.id)) {
                         choices.append(Choice(name:pk.user,detail:"Passkey") { [self] in
@@ -191,6 +191,8 @@ final class Provider: ASCredentialProviderViewController {
     private func provide(_ identity: any ASCredentialIdentity, passkey: ASPasskeyCredentialRequest? = nil) {
         open(only:identity.recordIdentifier) { [self] vault in
             let item = try vault.find(identity.recordIdentifier ?? "")
+            // iOS may still hold an identity published before the item was archived elsewhere.
+            guard !item.archived else { throw Failure.changed }
             if let request = passkey, let p = identity as? ASPasskeyCredentialIdentity {
                 guard let pk = try item.passkeys().first(where:{ $0.id == p.credentialID && $0.handle == p.userHandle && $0.rp == p.relyingPartyIdentifier })
                     else { throw Failure.changed }

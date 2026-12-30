@@ -23,7 +23,13 @@ const before = `
           window.calls.push(msg);
           const reply = (result, error) => queueMicrotask(() => window.wardReceive({ v: 1, id: msg.id, ...(error ? { error } : { result }) }));
           if (msg.action === 'haptic') { window.haptics.push(msg.payload?.style); return reply({}); }
-          if (msg.action === 'list') return reply({ locked: false, items: items.map(({ notes, password, card, identity, edit, ...s }) => s) });
+          if (msg.action === 'archive' || msg.action === 'unarchive') {
+            const it = items.find(x => x.id === msg.payload?.id);
+            if (msg.action === 'archive') it.archivedDate = '2026-12-30T12:00:00Z';
+            else delete it.archivedDate;
+            return reply({ id: it.id });
+          }
+          if (msg.action === 'list') return reply({ locked: false, archive: window.canArchive, items: items.map(({ notes, password, card, identity, edit, ...s }) => s) });
           if (msg.action === 'detail') {
             const it = items.find(x => x.id === msg.payload?.id);
             return it ? reply({ ...it }) : reply(null, 'Not found');
@@ -214,7 +220,55 @@ try {
   await page.waitFor('window.deleted.length === 2 && document.querySelectorAll(".list .item").length === 3', 2000);
   assert.deepEqual(await page.eval('window.deleted'), ['n1', 'l1']);
 
-  console.log('Shared app UI checks (delete, read-only, TOTP, all 5 Duo/iPhone poses) passed');
+  // 9. An app that can't archive shows no Archived chip; one that can shows it, unclipped at every width
+  const chips = () => page.eval(`[...document.querySelectorAll('nav.kinds button')].map(b => b.textContent)`);
+  assert.deepEqual(await chips(), ['All', 'Logins', 'Notes', 'Cards', 'IDs']);
+  await page.eval(`window.canArchive = true; window.wardReceive({ v: 1, id: '', result: { locked: false } })`);
+  await page.waitFor('document.querySelectorAll("nav.kinds button").length === 6', 2000);
+  const poses = [
+    { width: 320, height: 568 }, { width: 390, height: 844, top: 59 },
+    { width: 466, height: 678, right: 84, railSide: 'right', railWidth: 84, railTop: 190 },
+    { width: 669, height: 951, top: 82, bandLift: 54, bandTrailing: 144 },
+    { width: 678, height: 466, right: 84, railSide: 'right', railWidth: 84, railTop: 8, railBottom: 86 },
+    { width: 951, height: 669, right: 84, railSide: 'right', railWidth: 84, railTop: 140 },
+  ];
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: true }); // the phone's touch sizing
+  for (const pose of poses) {
+    await applyDuo(page, { top: 0, right: 0, bottom: 34, left: 0, railSide: '', railWidth: 0, railTop: 0, railBottom: 0, bandLift: 0, bandTrailing: 0, ...pose });
+    const fit = await page.eval(`(() => { const n = document.querySelector('nav.kinds'), edge = n.getBoundingClientRect().right;
+      return { need: n.scrollWidth, have: n.clientWidth, over: n.lastElementChild.getBoundingClientRect().right - edge,
+        cut: n.scrollHeight > n.clientHeight, rows: new Set([...n.querySelectorAll('button')].map(b => b.offsetTop)).size }; })()`);
+    assert(await page.eval(`matchMedia('(pointer: coarse)').matches`));
+    // the narrowest phones scroll the row; a split's list column may wrap it; every other shape shows all six
+    if (pose.width > 320) assert(fit.need <= fit.have && fit.over <= 0.5 && !fit.cut && fit.rows <= 2, `Chips clipped at ${pose.width}x${pose.height}: ${JSON.stringify(fit)}`);
+  }
+  await applyDuo(page, { width: 390, height: 844, top: 59, right: 0, bottom: 34, left: 0, railSide: '', railWidth: 0, railTop: 0, railBottom: 0, bandLift: 0, bandTrailing: 0 });
+  // 10. Archive from the details: out of the list and search, into Archived; Unarchive brings it back
+  const tap = (sel, text) => page.eval(`[...document.querySelectorAll('${sel}')].find(b => b.textContent.includes('${text}')).click()`);
+  const names = () => page.eval(`[...document.querySelectorAll('.list .item b')].map(b => b.textContent)`);
+  if (await page.eval('!!document.querySelector(".back-btn")')) await page.eval('document.querySelector(".back-btn").click()');
+  await page.waitFor('document.querySelectorAll(".list .item").length === 3', 2000);
+  await tap('.list .item', 'Visa Card');
+  await page.waitFor('document.querySelector(".dhead h1")?.textContent === "Visa Card"', 2000);
+  await tap('button', 'Archive');
+  await page.waitFor('document.querySelectorAll(".list .item").length === 2', 2000);
+  assert(!(await names()).includes('Visa Card'));
+  assert.equal(await page.eval(`document.querySelector('.err').textContent`), 'Archived Visa Card.');
+  assert.equal(await page.eval('window.haptics.at(-1)'), 'success');
+  await page.eval(`const q = document.getElementById('search'); q.value = 'visa'; q.dispatchEvent(new Event('input'))`);
+  assert.deepEqual(await names(), [], 'search skips archived items');
+  await tap('nav.kinds button', 'Archived');
+  assert.deepEqual(await names(), ['Visa Card']);
+  await tap('.list .item', 'Visa Card');
+  await page.waitFor('document.querySelector(".dhead h1")?.textContent === "Visa Card"', 2000);
+  await tap('button', 'Unarchive');
+  await page.waitFor('document.querySelector(".list .empty")?.textContent.includes("visa")', 2000);
+  await page.eval(`const s = document.getElementById('search'); s.value = ''; s.dispatchEvent(new Event('input'))`);
+  assert.equal(await page.eval(`document.querySelector('.list .empty').textContent`), 'Nothing archived.');
+  await tap('nav.kinds button', 'All');
+  assert((await names()).includes('Visa Card'));
+
+  console.log('Shared app UI checks (delete, read-only, TOTP, archive, all 5 Duo/iPhone poses) passed');
 } finally {
   await b.close();
 }

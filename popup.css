@@ -74,6 +74,8 @@ nav.kinds button { position: relative; z-index: 1; border: 0; background: none; 
 nav.kinds button.on { color: var(--fg); }
 nav.kinds:not(.has-pill) button.on { background: var(--raised); }
 nav.kinds button:hover { color: var(--fg); }
+.side nav.kinds button { padding: 3px 6px; }
+.link.archive { margin-left: auto; }
 nav.kinds .pill { position: absolute; top: 0; left: 0; z-index: 0; border-radius: 999px; background: var(--raised); pointer-events: none; transform-origin: left center; }
 
 /* the item list: quiet rows; the selected row (and a hovered one) shows its one-click actions */

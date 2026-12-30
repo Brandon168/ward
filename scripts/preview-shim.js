@@ -14,6 +14,8 @@ const list = [
   { id: 'vi', type: 3, name: 'Visa', uris: [], card: { brand: 'Visa', number: '4111111111111111', code: '123', expMonth: '3', expYear: '2029', cardholderName: 'Ann Lee' }, a: 'v' },
   { id: 'ho', type: 4, name: 'Home', uris: [], identity: { firstName: 'Ann', lastName: 'Lee', city: 'Springfield', email: 'ann@example.com' }, a: 'v' },
   { id: 'wf', type: 2, name: 'Wi-Fi', uris: [], note: true, a: 'v' },
+  { id: 'od', name: 'Old Dropbox', username: 'ann@example.com', password: 'pw9', uris: ['https://dropbox.com'], a: 'v', archivedDate: '2026-12-01T10:00:00Z' },
+  { id: 'pa', type: 3, name: 'Expired Amex', uris: [], card: { brand: 'Amex', number: '378282246310005', expMonth: '1', expYear: '2024' }, a: 'v', archivedDate: '2026-11-20T10:00:00Z' },
 ].map((i) => ({ rev: '2026-11-08T00:00:00Z', ...i, ...(['gh', 'wf'].includes(i.id) && { note: true }) })); // the details pane's "Last edited"; items with notes
 // The unlock screen's views: every vault is locked (no keys in session storage). 'locked-several' adds a second vault.
 const LOCKED = ['locked', 'locked-touch', 'locked-touch-asking', 'locked-pin', 'locked-touch-pin', 'locked-several', 'locked-error', 'locked-busy', 'updated-locked'];
@@ -77,7 +79,7 @@ window.wardPreviewSeed = async (bw) => {
   localData['v:profile'] = { privateKey: await e('preview') };
   for (const i of list) {
     const x = extra[i.id] || {};
-    const raw = { id: i.id, type: i.type || 1, revisionDate: '2026-11-08T00:00:00Z', name: await e(i.name), notes: await e(x.notes), reprompt: i.reprompt ? 1 : 0,
+    const raw = { id: i.id, type: i.type || 1, archivedDate: i.archivedDate ?? null, revisionDate: '2026-11-08T00:00:00Z', name: await e(i.name), notes: await e(x.notes), reprompt: i.reprompt ? 1 : 0,
       fields: x.fields ? await fields(x.fields) : null,
       passwordHistory: x.history ? await Promise.all(x.history.map(async ([pw, at]) => ({ password: await e(pw), lastUsedDate: at }))) : null };
     if (raw.type === 1) raw.login = { username: await e(i.username), password: await e(i.password), totp: await e(i.totp),
@@ -111,6 +113,11 @@ window.wardPreviewSeed = async (bw) => {
   if (view === 'generator') { // the split view's generator panel, over GitHub's details
     for (let n = 0; n < 50 && !document.querySelector('button[title="Generator"]'); n++) await new Promise((r) => setTimeout(r, 50));
     return document.querySelector('button[title="Generator"]')?.click();
+  }
+  if (view === 'archived') { // the Archived chip
+    const chip = () => [...document.querySelectorAll('nav.kinds button')].find((b) => b.textContent === 'Archived');
+    for (let n = 0; n < 50 && !chip(); n++) await new Promise((r) => setTimeout(r, 50));
+    return chip()?.click();
   }
   if (view !== 'item') return;
   for (let n = 0; n < 50 && !document.querySelector('.item.sel button[title^="Open"]'); n++) await new Promise((r) => setTimeout(r, 50));

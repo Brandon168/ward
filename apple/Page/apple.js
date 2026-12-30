@@ -1,7 +1,7 @@
 // Only the bundled top-level Apple application owns this channel. Web pages
 // never receive a bridge, vault data or an event handler.
 const waiting = new Map();
-let serial = 0, epoch = 0, vault = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null, onLayout = null, hostWidth = 0;
+let serial = 0, epoch = 0, vault = [], archived = [], context = {}, query = '', kind = 0, chosen, current, editing, closeNewMenu = null, onLayout = null, hostWidth = 0;
 function reconcileLayout() {
   if (context.locked !== false || editing) return false;
   const mode = screen();
@@ -91,7 +91,7 @@ function reset() {
     call.reject(new Error('Vault locked.'));
   }
   waiting.clear();
-  vault = [];
+  vault = archived = [];
   context = {};
   query = '';
   kind = 0;
@@ -152,8 +152,10 @@ async function refresh(id) {
   if (result?.challenge) return twoStep(result);
   if (result?.locked !== false || result.signedOut) return locked(!!result?.signedOut);
   context = result;
-  vault = result.items.map(i => ({...i, a:i.id}));
-  chosen = vault.find(i => i.id === id);
+  const all = result.items.map(i => ({...i, a:i.id}));
+  vault = all.filter(i => !i.archivedDate); // every list, match and suggestion reads this
+  archived = all.filter(i => i.archivedDate); // only the Archived chip
+  chosen = all.find(i => i.id === id);
   current = editing = null;
   viewInstant = true;
   showList();
@@ -260,15 +262,18 @@ function showList(initialDetail = null) {
   const site = context.site;
   const here = site ? bw.suggestions(vault, site, () => null, a => ranks.get(a), used) : [];
   const recent = vault.filter(i => i.used && !here.includes(i)).sort((a,b) => b.used - a.used).slice(0,5);
-  const groupsFor = project(vault, here, recent, i => {
+  const textOf = i => {
     if (!searchText.has(i)) searchText.set(i, [i.name, i.username, ...(i.uris || [])].filter(Boolean).join(' ').toLowerCase());
     return searchText.get(i);
-  }, site && new URL(site).host);
+  };
+  const groupsFor = project(vault, here, recent, textOf, site && new URL(site).host);
   const q = input('search', query);
   q.id = 'search';
   q.placeholder = q.ariaLabel = 'Search Ward';
   const kinds = h('nav', {className:'kinds', ariaLabel:'Item type'});
-  const chipBtns = CHIP_KINDS.map(([t, label]) => {
+  // An older app can't archive (context.archive), and Safari's picker is for filling.
+  if (kind === ARCHIVED && !(context.archive && !context.fillOnly)) kind = 0;
+  const chipBtns = [...CHIP_KINDS, ...(context.archive && !context.fillOnly ? [[ARCHIVED, 'Archived']] : [])].map(([t, label]) => {
     const b = h('button', {
       type:'button', className:t === kind ? 'on' : '', ariaPressed:String(t === kind),
       onclick:() => {
@@ -295,10 +300,10 @@ function showList(initialDetail = null) {
   };
   const list = h('div', {className:'list'});
   const status = alertLine();
-  const add = !context.fillOnly && tool('plus', 'New item', () => kind ? edit({type:kind}) : openNewMenu(add));
+  const add = !context.fillOnly && tool('plus', 'New item', () => kind && kind !== ARCHIVED ? edit({type:kind}) : openNewMenu(add));
   const syncAdd = () => {
     if (!add) return;
-    if (kind) { add.removeAttribute('aria-haspopup'); add.setAttribute('aria-expanded', 'false'); }
+    if (kind && kind !== ARCHIVED) { add.removeAttribute('aria-haspopup'); add.setAttribute('aria-expanded', 'false'); }
     else { add.setAttribute('aria-haspopup', 'menu'); add.setAttribute('aria-expanded', closeNewMenu ? 'true' : 'false'); }
   };
   const syncBtn = tool('sync', 'Sync now', async b => {
@@ -364,7 +369,12 @@ function showList(initialDetail = null) {
     current = null;
     status.textContent = '';
     const trimmed = query.trim();
-    for (const [label, items] of groupsFor(kind, trimmed.toLowerCase())) {
+    let groups;
+    if (kind === ARCHIVED) {
+      const hits = archived.filter(i => textOf(i).includes(trimmed.toLowerCase()));
+      groups = [[trimmed ? `${hits.length} match${hits.length === 1 ? '' : 'es'}` : `Archived · ${hits.length}`, hits]];
+    } else groups = groupsFor(kind, trimmed.toLowerCase());
+    for (const [label, items] of groups) {
       for (const [n, item] of items.entries()) rows.push({item, group:n === 0 ? label : ''});
     }
     list.replaceChildren();
@@ -379,11 +389,11 @@ function showList(initialDetail = null) {
           if (matchMedia('(pointer:fine)').matches) q.focus();
         }
       }, trimmed ? 'Clear search' : 'Show all');
-      const newBtn = !context.fillOnly && h('button', {
+      const newBtn = !context.fillOnly && kind !== ARCHIVED && h('button', {
         type:'button', className:'primary',
         onclick:() => edit({type:1, name:trimmed})
       }, 'New login');
-      const msg = trimmed ? `No items match "${trimmed}".` : kind ? 'No items in this category.' : 'No items yet.';
+      const msg = trimmed ? `No items match "${trimmed}".` : kind === ARCHIVED ? 'Nothing archived.' : kind ? 'No items in this category.' : 'No items yet.';
       list.append(h('div', {className:'empty-state'}, h('p', {className:'empty'}, msg),
         (clearBtn || newBtn) && h('div', {className:'inline'}, clearBtn, newBtn)));
     }
@@ -517,6 +527,24 @@ function deleteControl(i) {
   return wrap;
 }
 
+// Archive keeps an item but takes it out of the list, search and AutoFill. Light and reversible, unlike the trash.
+function archiveControl(i) {
+  if (context.fillOnly || !context.archive || !i.id) return null;
+  const on = !i.archivedDate;
+  return h('div', {className:'archive-row'}, button(on ? 'Archive' : 'Unarchive', async () => {
+    await request(on ? 'archive' : 'unarchive', {id:i.id});
+    request('haptic', {style:'success'}).catch(() => {});
+    current = editing = chosen = null;
+    await refresh();
+    const line = app.querySelector('.err');
+    if (line) {
+      line.classList.add('ok');
+      line.textContent = `${on ? 'Archived' : 'Unarchived'} ${i.name || 'item'}.`;
+      setTimeout(() => { if (line.isConnected) { line.classList.remove('ok'); line.textContent = ''; } }, 2500);
+    }
+  }, 'link'));
+}
+
 function facts(i) {
   const actions = actionsFor(typeOf(i), !!context.canFill, !!context.fillOnly);
   const cells = [];
@@ -564,7 +592,7 @@ function facts(i) {
     h('div', {className:'inline wrap'}, button('Fill', () => fill('form'), 'primary'),
       (actions & 4) && button('Fill username', () => fill('username')), (actions & 8) && button('Fill password', () => fill('password'))),
     !context.fillOnly && i.type === 2 && i.notes && h('div', {className:'inline'}, button('Share with Send', () => request('openSend', {id:i.id}))),
-    h('div', {className:'details card'}, ...cells), deleteControl(i), alertLine()].filter(Boolean);
+    h('div', {className:'details card'}, ...cells), archiveControl(i), deleteControl(i), alertLine()].filter(Boolean);
 }
 function back() {
   viewSlide = -1;
@@ -625,7 +653,7 @@ function edit(i) {
           uris:entries.map(([url]) => url), m:entries.map(([,mode]) => mode)});
       }
       const result = await request('save', {item});
-      query = ''; kind = 0;
+      query = ''; kind = i.archivedDate ? ARCHIVED : 0;
       await refresh(result.id);
     }, field('Name', name), login && field('Username', user), login && field('Password', password),
     login && urlRows, login && add, login && field('One-time code secret', totp),

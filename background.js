@@ -33,7 +33,7 @@ async function build() {
   const validSessionKey = (key) => {
     try { return typeof key === 'string' && bw.unb64(key).length === 64; } catch { return false; }
   };
-  const items = [];
+  const items = [], shelf = []; // shelf: archived items, never offered or filled; only save offers look there
   let open = 0;
   for (const a of accounts) {
     let list = s[`${a.id}:list`];
@@ -81,8 +81,9 @@ async function build() {
       if (list) {
         parsed ||= JSON.parse(list);
         if (!Array.isArray(parsed)) throw new Error('cached list is not an array');
-        open++, items.push(...parsed.filter((i) => i && Array.isArray(i.uris) && i.uris.every((u) => typeof u === 'string')
-          && (!i.passkeys || Array.isArray(i.passkeys))).map((i) => ({ ...i, a: a.id })));
+        open++;
+        for (const i of parsed) if (i && Array.isArray(i.uris) && i.uris.every((u) => typeof u === 'string')
+          && (!i.passkeys || Array.isArray(i.passkeys))) (i.archivedDate ? shelf : items).push({ ...i, a: a.id });
       }
     } catch (e) {
       console.warn('Skipping corrupt cached vault', a.id, e);
@@ -118,7 +119,7 @@ async function build() {
   const signInAfterFill = stored.signInAfterFill !== false, noSignInSites = bw.blockedSites(stored.noSignInSites); // submit after a fill
   bw.setDefaultMatch(stored.defaultMatch); // match type for URLs without their own (Settings > Matching)
   return (state = { accounts, used, neverSave, offerLogins, offerForms, passkeyMenu, menuLogins, menuForms, badgeCount, contextMenu, copyTotp, pasteNext,
-    fillTotpNext, signInAfterFill, noSignInSites, blockedSites, cardApps: bw.cardApps(stored.cardApps), items, open, equiv, rank });
+    fillTotpNext, signInAfterFill, noSignInSites, blockedSites, cardApps: bw.cardApps(stored.cardApps), items, shelf, open, equiv, rank });
 }
 // A trusted app's sign-in card (bw.cardApps): the URL the in-page menu matches its site as, or null. Only the top frame,
 // and its origin as Chrome reports it (sender.origin), never as the page says; the site the page names is all it adds.
@@ -500,6 +501,8 @@ async function submitted(tabId, url, credentials, tabUrl) {
   if (logins.some((i) => i.password === password && (!username || i.username.toLowerCase() === lower)) || (!username && !same.length && logins.length)) {
     return session.remove(key);
   }
+  // exactly this login, archived: it is saved already
+  if (bw.forSite(v.shelf, url, (i) => v.equiv.get(i.a), v.rank).some((i) => i.password === password && i.username.toLowerCase() === lower)) return session.remove(key);
   const offer = same.length ? { kind: 'update', a: same[0].a, id: same[0].id, username: same[0].username } : { kind: 'add', username, vault: onlyVault(v)?.id };
   // domain: sign-in often lands on another subdomain (login.example.com -> app.example.com)
   await session.set({ [key]: { at: now, username, url, origin, offer: { ...offer, password, origin, domain: bw.baseDomain(page.hostname) } } });
@@ -590,11 +593,12 @@ async function offerDraft(tabId, tab) {
   const v = await vault();
   if (version !== stateVersion || !v.open || !v.offerForms || v.neverSave.includes(new URL(d.origin).hostname) || blockedAt(v, d.origin)) return;
   const number = (d.card.number || '').replace(/\D/g, '');
-  const card = luhn(number) && !v.items.some((i) => i.type === 3 && (i.card?.number || '').replace(/\D/g, '') === number)
+  const kept = v.items.concat(v.shelf); // an archived card or address is saved already
+  const card = luhn(number) && !kept.some((i) => i.type === 3 && (i.card?.number || '').replace(/\D/g, '') === number)
     ? { ...d.card, number, brand: bw.cardBrand(number) } : null;
   const id = d.identity;
   const addressy = id.address1 && (id.postalCode || id.city);
-  const known = v.items.some((i) => i.type === 4 && norm(i.identity?.address1) === norm(id.address1)
+  const known = kept.some((i) => i.type === 4 && norm(i.identity?.address1) === norm(id.address1)
     && (!id.postalCode || norm(i.identity?.postalCode) === norm(id.postalCode)));
   const identity = addressy && !known ? id : null;
   if (!card && !identity) return;

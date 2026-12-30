@@ -117,7 +117,7 @@ enum SendBridge {
             _ = try validate()
             return try ["name":detail.str("name"),"text":detail.required("notes")]
         case "list":
-            extra["notes"] = try Vault(state,key).items.filter { $0.type == 2 && $0.allowed }
+            extra["notes"] = try Vault(state,key).active.filter { $0.type == 2 && $0.allowed }
                 .map { ["id":$0.id,"name":$0.summary.str("name")] }
             action = .list
         case "delete":

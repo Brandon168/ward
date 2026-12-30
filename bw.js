@@ -258,13 +258,15 @@ export async function decryptVault(sync, userKey, prev, full) {
   const orgKeys = {};
   for (const o of sync.profile.organizations || []) if (o.key) orgKeys[o.id] = await rsaDecrypt(o.key, priv);
   const out = await Promise.all(sync.ciphers.filter((c) => [1, 2, 3, 4].includes(c.type) && !c.deletedDate).map(async (c) => {
-    if (prev?.get(c.id)?.rev === c.revisionDate) return withDomains(prev.get(c.id));
+    // Archiving is per user (Vaultwarden keeps it apart from the cipher), so it doesn't move revisionDate.
+    const archivedDate = c.archivedDate || undefined, old = prev?.get(c.id);
+    if (old?.rev === c.revisionDate) return withDomains(old.archivedDate === archivedDate ? old : { ...old, archivedDate, ...(old.raw && { raw: c }) });
     try {
       const key = c.key ? await decrypt(c.key, orgKeys[c.organizationId] || userKey) : orgKeys[c.organizationId] || userKey;
       if (c.type !== 1) { // Ward: secure notes, cards, identities. uris: [] keeps them out of every site match.
         const [name, notes] = await Promise.all([c.name, c.notes].map((x) => decStr(x, key)));
         const base = { id: c.id, rev: c.revisionDate, type: c.type, raw: c, key, name, notes, uris: [],
-          reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined, fields: full ? await decFields(c, key) : undefined };
+          archivedDate, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined, fields: full ? await decFields(c, key) : undefined };
         const dec = async (obj, fields) => nonEmpty(Object.fromEntries(await Promise.all(fields.map(async (k) => [k, await decStr(obj?.[k], key)]))));
         if (c.type === 3) return { ...base, card: await dec(c.card, CARD_FIELDS) };
         if (c.type === 4) return { ...base, identity: await dec(c.identity, IDENTITY_FIELDS) };
@@ -281,7 +283,7 @@ export async function decryptVault(sync, userKey, prev, full) {
       const history = full && c.passwordHistory?.length ? await Promise.all(c.passwordHistory.map(async (p) =>
         ({ password: await decStr(p.password, key), at: typeof p.lastUsedDate === 'string' ? p.lastUsedDate : undefined }))) : undefined;
       return withDomains({ id: c.id, rev: c.revisionDate, raw: c, key, name, notes, username, password, totp, uris, m, passkeys, history,
-        fields: full ? await decFields(c, key) : undefined, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }); // undefined keeps the cached JSON small
+        fields: full ? await decFields(c, key) : undefined, archivedDate, reprompt: c.reprompt === 1 || undefined, viewPassword: c.viewPassword === false ? false : undefined }); // undefined keeps the cached JSON small
     } catch (e) {
       console.warn('Skipping undecryptable item', c.id, e);
     }
@@ -371,6 +373,9 @@ export async function saveCipher(s, userKey, item, v) {
 
 // Moves an item to the trash, as the official clients' Delete does (restorable there for 30 days).
 export const deleteCipher = (s, id) => api(s, `/ciphers/${id}/delete`, 'PUT');
+// Ward: archiving keeps an item but takes it out of the lists, search and autofill. Both answer with the cipher.
+export const archiveCipher = (s, id) => api(s, `/ciphers/${id}/archive`, 'PUT');
+export const unarchiveCipher = (s, id) => api(s, `/ciphers/${id}/unarchive`, 'PUT');
 
 // The list includes ICANN and private suffixes (for example github.io and pages.dev). vendor/psl.sh stores the rules
 // in lookup form (ASCII, lowercase, by kind), so building the sets is all that's left; done on first use.

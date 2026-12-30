@@ -100,6 +100,10 @@ copies drift ("design tokens in step").
   not the current password), copies the value to the clipboard (cleared like any copied password), counts it as typed (so
   submitting the form gets the save offer) and the panel stays open. Forms that need a value (the edit form) still open the whole
   generator view with Use and Cancel (`generatorView({ use, back })`), as does the one-column list.
+- Archive (0.29.0): archiving is light and reversible, so it is a quiet `.link`, never `.danger` and never a
+  confirmation. **Archive** (or **Unarchive** on an archived item) sits pushed right under the details, apart from Move to
+  trash. The list's last chip, **Archived**, is the only place archived items show; they have no Fill. The popup's chips
+  say "IDs" so all six fit the 300px column.
 - Forms: `label` wraps its input (`field()`); checkboxes are `label.check`. A field with several controls (a login's URLs)
   is a `div.field` (same look as a label): its caption in a `span`, one `.inline` row per entry (input, then a `select`
   with an `ariaLabel`, then a `.quiet` remove icon), then a `.link` add button ("Add URL").

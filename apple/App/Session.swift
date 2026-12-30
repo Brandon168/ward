@@ -276,7 +276,8 @@ actor Session {
             guard item.type == 2 else { throw Failure.invalid }
             let detail = try item.detail()
             return ["name":detail.str("name"),"text":try detail.required("notes")]
-        case "list": return ["locked":false,"items":current.items.map(\.summary)]
+        // archive: this host can archive; a newer shared page on an older app hides what it can't do.
+        case "list": return ["locked":false,"archive":true,"items":current.items.map(\.summary)]
         case "detail":
             let item = try current.find(payload.required("id"))
             if item.needsPassword {
@@ -326,6 +327,22 @@ actor Session {
             publish(current)
             vault = current
             return result
+        case "archive","unarchive":
+            let item = try current.find(payload.required("id"))
+            if item.needsPassword {
+                let password = try await prompt(item.summary.str("name"))
+                try check()
+                try current.verify(item.id,password:password)
+                guard ContinuousClock.now < deadline, try store.isCurrent(old) else { throw Failure.locked }
+                vault = current
+            }
+            let server = try Server(current.state.server,transport:transport)
+            try await current.setArchived(item.id,action == "archive",server:server)
+            try check()
+            try store.commit(&current.state,replacing:old)
+            publish(current)
+            vault = current
+            return ["id":item.id]
         case "delete":
             let item = try current.find(payload.required("id"))
             guard item.raw["edit"] as? Bool != false else { throw Failure.unsupported }

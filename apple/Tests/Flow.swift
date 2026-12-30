@@ -629,6 +629,61 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
             fatalError("Relocked session deleted item")
         } catch Failure.locked {}
         print("Cipher delete (note, login, reprompt, read-only, unknown, locked, republish) passed")
+        // Archive: PUT /ciphers/<id>/archive and /unarchive; out of AutoFill, the finder and fills; an edit keeps archivedDate.
+        do {
+            let dir = folder.appendingPathComponent("arch-" + UUID().uuidString)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+            let box = Storage(folder:dir,key:SymmetricKey(size:.bits256),readBiometric:{ _, _ in pair.1.bytes },enroll:{_,_ in})
+            var state = pair.0
+            var login = try vault.encode(["name":"Old login","username":"a@example.org","password":"example-only-pw","totp":"JBSWY3DPEHPK3PXP","uris":["https://arch.example.org"]])
+            let loginId = UUID().uuidString
+            login["id"] = loginId
+            login["edit"] = false // a read-only shared item can be archived: archiving is per user
+            login["revisionDate"] = "2026-01-01T00:00:00.000000Z"
+            state.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[login]] as Object).json()
+            try box.commit(&state,replacing:nil)
+            var paths = [String]()
+            let stamp = "2026-12-30T12:00:00.000000Z"
+            let server = try Server("https://vault.example.org") { req in
+                try client(req)
+                let path = req.url?.path ?? ""
+                if req.httpMethod == "PUT", path.hasSuffix("/archive") || path.hasSuffix("/unarchive") {
+                    paths.append(path)
+                    var reply = login
+                    reply["archivedDate"] = path.hasSuffix("/archive") ? stamp as Any : NSNull()
+                    return (200,reply)
+                }
+                return (404,[:])
+            }
+            var published = [Int]()
+            let session = Session(storage:{box},transport:server.send,publish:{ published.append($0.identities().count) },prompt:{ _ in password },copy:{ _ in })
+            _ = try await session.unlockBiometric()
+            try check(published == [2]) // password and one-time code
+            _ = try await session.call("archive",["id":loginId])
+            try check(paths == ["/api/ciphers/\(loginId)/archive"] && published.last == 0)
+            let listed = try await session.call("list",[:])
+            try check(listed["archive"] as? Bool == true && listed.rows("items")[0].str("archivedDate") == stamp)
+            let kept = try Vault(try box.read()!,pair.1)
+            let page = try Site("https://arch.example.org")
+            try check(kept.items.count == 1 && kept.active.isEmpty && kept.identities().isEmpty)
+            try check(kept.candidates([page],code:false).isEmpty && kept.candidates([page],code:true).isEmpty)
+            try check(!kept.items[0].matches(page))
+            do {
+                _ = try kept.items[0].fill(page,mode:"form")
+                fatalError("Archived login filled")
+            } catch Failure.invalid {}
+            var editable = login
+            editable["edit"] = true
+            editable["archivedDate"] = stamp
+            var open = state
+            open.sync = try (["profile":fixture.obj("sync").obj("profile"),"ciphers":[editable]] as Object).json()
+            let saved = try Vault(open,pair.1).encode(["id":loginId,"revision":"2026-01-01T00:00:00.000000Z","password":"changed-example-pw"])
+            try check(saved.str("archivedDate") == stamp)
+            _ = try await session.call("unarchive",["id":loginId])
+            try check(paths.last == "/api/ciphers/\(loginId)/unarchive" && published.last == 2)
+            try check(try Vault(try box.read()!,pair.1).active.count == 1)
+        }
+        print("Cipher archive (archive, unarchive, read-only, AutoFill and fill exclusion, edit keeps archivedDate) passed")
         // Full-screen iPhone Duo layout math across all 5 device shapes + left-rail landscape + iOS < 27.1 fallbacks.
         let phone = DuoLayout(width:390,height:844,top:59,right:0,bottom:34,left:0,
                               occlusions:[DuoLayout.Box(minX:132,minY:11,maxX:258,maxY:48)])

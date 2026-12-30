@@ -11,7 +11,7 @@ struct Candidate {
 extension Vault {
     // Matches first, then the rest, both in Ward's order.
     func candidates(_ pages: [Site], code: Bool) -> [Candidate] {
-        let all = items.filter { $0.allowed && $0.type == 1 && !$0.login.str(code ? "totp" : "password").isEmpty }
+        let all = active.filter { $0.allowed && $0.type == 1 && !$0.login.str(code ? "totp" : "password").isEmpty }
             .map { item in Candidate(item:item,match:pages.contains(where:item.matches),sites:item.uris.filter { !$0.isEmpty }.map(Site.label)) }
         return all.filter(\.match) + all.filter { !$0.match }
     }

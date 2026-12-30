@@ -175,6 +175,10 @@
   Build 8 fallback); and added subtle GPU-composited motion across both the browser extension and iPhone web UI
   (single-pane slide in/out, split detail crossfade, gliding filter pill, checkmark morph, password reveal fade,
   spinning Sync icon, subtle press scale; instant lock and non-animated search typing; respects `prefers-reduced-motion`).
+- Archive (0.29.0): Bitwarden's per-user `archivedDate`. Archive and Unarchive from an item's details (extension and
+  iPhone), an Archived chip to browse and search them, excluded from every list, match, menu, passkey sign-in, iOS
+  AutoFill and the Safari picker. An edit sends `archivedDate` back (Vaultwarden unarchives on a PUT without it), and
+  the decrypt cache re-reads it because archiving doesn't move `revisionDate`. Read-only shared items can be archived.
 - PIN unlock (0.24.0): Settings > Locking > Unlock with PIN wraps each open vault's 64-byte user key with AES-256-GCM
   (AAD = account ID) under a key derived from any non-empty PIN + random 32-byte salt (`pin.js`). Default mode
   ("Require master password on browser restart" ON) uses PBKDF2-SHA256 (600,000 iterations) in memory-only session
