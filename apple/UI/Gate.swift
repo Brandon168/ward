@@ -54,6 +54,8 @@ final class Gate: UIView, UITextFieldDelegate {
     private let noteLabel = UILabel()
     private let status = UILabel()
     private var buttons: [UIButton] = []
+    private var stackMaxWidth: NSLayoutConstraint?
+    private var scrollTop: NSLayoutConstraint?
     private var hasPasswordError = false
     private var lastSubmitWasPassword = false
     private var unlockPhase: UnlockPhase = .idle
@@ -114,15 +116,44 @@ final class Gate: UIView, UITextFieldDelegate {
         stack.setCustomSpacing(14,after:mark)
         stack.setCustomSpacing(4,after:caption)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        let scroll = UIScrollView()
+        scroll.backgroundColor = .clear
+        scroll.showsVerticalScrollIndicator = false
+        scroll.alwaysBounceVertical = false
+        scroll.keyboardDismissMode = .interactive
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(container)
+        container.addSubview(stack)
         title.textAlignment = .center
-        let center = stack.centerYAnchor.constraint(equalTo:safeAreaLayoutGuide.centerYAnchor)
+        let topConstraint = scroll.topAnchor.constraint(equalTo:safeAreaLayoutGuide.topAnchor)
+        scrollTop = topConstraint
+        let minContainerHeight = container.heightAnchor.constraint(greaterThanOrEqualTo:scroll.frameLayoutGuide.heightAnchor)
+        let center = stack.centerYAnchor.constraint(equalTo:container.centerYAnchor)
         center.priority = .defaultHigh
-        let width = stack.widthAnchor.constraint(equalTo:safeAreaLayoutGuide.widthAnchor,constant:-24)
+        let width = stack.widthAnchor.constraint(equalTo:container.widthAnchor,constant:-24)
         width.priority = .defaultHigh
-        NSLayoutConstraint.activate([center,width,stack.widthAnchor.constraint(lessThanOrEqualToConstant:320),
-            stack.centerXAnchor.constraint(equalTo:safeAreaLayoutGuide.centerXAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo:keyboardLayoutGuide.topAnchor,constant:-12),
+        let maxWidth = stack.widthAnchor.constraint(lessThanOrEqualToConstant:320)
+        stackMaxWidth = maxWidth
+        NSLayoutConstraint.activate([
+            topConstraint,
+            scroll.bottomAnchor.constraint(equalTo:keyboardLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo:safeAreaLayoutGuide.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo:safeAreaLayoutGuide.trailingAnchor),
+            container.topAnchor.constraint(equalTo:scroll.contentLayoutGuide.topAnchor),
+            container.bottomAnchor.constraint(equalTo:scroll.contentLayoutGuide.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo:scroll.contentLayoutGuide.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo:scroll.contentLayoutGuide.trailingAnchor),
+            container.widthAnchor.constraint(equalTo:scroll.frameLayoutGuide.widthAnchor),
+            minContainerHeight,
+            center,width,maxWidth,
+            stack.centerXAnchor.constraint(equalTo:container.centerXAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo:container.topAnchor,constant:12),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo:container.bottomAnchor,constant:-12),
             mark.heightAnchor.constraint(equalToConstant:44),mark.widthAnchor.constraint(equalToConstant:44),
             password.heightAnchor.constraint(equalToConstant:44),buttons[0].heightAnchor.constraint(equalToConstant:44),
             buttons[1].heightAnchor.constraint(equalToConstant:44)])
@@ -136,6 +167,16 @@ final class Gate: UIView, UITextFieldDelegate {
         border()
     }
     required init?(coder: NSCoder) { nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let contentWidth = safeAreaLayoutGuide.layoutFrame.width
+        stackMaxWidth?.constant = contentWidth >= 560 ? 380 : 320
+    }
+    func applyLayout(_ layout: DuoLayout) {
+        let contentWidth = max(0, layout.width - layout.left - layout.right)
+        stackMaxWidth?.constant = contentWidth >= 560 ? 380 : 320
+        scrollTop?.constant = layout.bandLift > 0 ? -layout.bandLift : 0
+    }
     private func border() {
         let color = hasPasswordError ? Self.err : Self.line
         password.layer.borderColor = color.resolvedColor(with:traitCollection).cgColor
