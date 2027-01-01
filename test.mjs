@@ -134,6 +134,35 @@ assert.ok(bw.matches(item(['https://example.com/login'], [3]), 'https://example.
 assert.ok(!bw.matches(item(['https://example.com/login'], [3]), 'https://example.com/login?x'));
 assert.ok(bw.matches(item(['^https://(www\\.)?example\\.com/'], [4]), 'https://www.example.com/a'));
 assert.ok(!bw.matches(item(['(unclosed'], [4]), 'https://example.com/'));
+assert.ok(!bw.matches(item(['(a+)+$'], [4]), 'https://example.com/' + 'a'.repeat(40) + '!'), 'rejects nested-quantifier ReDoS regex');
+assert.ok(!bw.matches(item(['(a|aa)+$'], [4]), 'https://example.com/' + 'a'.repeat(40) + '!'), 'rejects alternating-quantifier ReDoS regex');
+assert.ok(!bw.matches(item(['(a)\\1'], [4]), 'https://example.com/aa'), 'rejects regex backreferences');
+assert.ok(!bw.matches(item(['(?=https)https://example\\.com/'], [4]), 'https://example.com/'), 'rejects regex lookarounds');
+// Non-HTTP(S) schemes must never match HTTPS pages (#6)
+for (const u of ['ssh://admin.company.com', 'ftp://company.com', 'postgres://db.company.com:5432/app', 'androidapp://company.com', 'mailto:user@company.com']) {
+  assert.equal(bw.domainOf(u), null, `domainOf rejects non-web scheme: ${u}`);
+  for (const m of [0, 1, 2]) assert.ok(!bw.matches(item([u], [m]), 'https://company.com/'), `match ${m} rejects ${u} on https page`);
+}
+assert.equal(bw.domainOf('example.com:8443/login'), 'example.com', 'schemeless host with port still matches');
+assert.ok(bw.matches(item(['example.com:8443'], [1]), 'https://example.com:8443/'), 'host match allows schemeless host:port');
+// bw.api() and post() enforce redirect: 'error', credentials: 'omit', cache: 'no-store' (#8)
+{
+  const realFetch = globalThis.fetch, calls = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, text: async () => '{}', json: async () => ({ kdf: 0, kdfIterations: 600000 }) }; };
+  try {
+    await bw.api({ server: 'https://vault.example.com', tokens: { access: 'tok', expires: Date.now() + 3600e3 } }, '/sync');
+    await bw.prelogin('https://vault.example.com', 'a@example.com');
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(calls[0].init.redirect, 'error', 'bw.api disables redirects');
+  assert.equal(calls[0].init.credentials, 'omit', 'bw.api omits cookies');
+  assert.equal(calls[0].init.cache, 'no-store', 'bw.api disables HTTP cache');
+  assert.equal(calls[1].init.redirect, 'error', 'post disables redirects');
+  assert.equal(calls[1].init.credentials, 'omit', 'post omits cookies');
+  assert.equal(calls[1].init.cache, 'no-store', 'post disables HTTP cache');
+}
+// HOTP URIs are rejected as TOTP (#22)
+await assert.rejects(bw.totp('otpauth://hotp/Example:alice?secret=JBSWY3DPEHPK3PXP&counter=1'), /Only TOTP/);
+assert.ok((await bw.totp('otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP')).code.length === 6);
 assert.ok(!bw.matches(item(['https://example.com'], [5]), 'https://example.com/'));
 assert.ok(bw.matches(item(['https://example.com', 'https://x.org'], [5, null]), 'https://x.org/'));
 // equivalent domains
@@ -3101,8 +3130,11 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   console.log('precomputed domains ok');
 }
 
-{ // The plain-host fast path in domainOf gives exactly what URL gives (the old way), on tricky and random input
-  const slowHost = (u) => { try { return new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : `https://${u}`).hostname; } catch { return null; } };
+{ // The plain-host fast path in domainOf gives exactly what webURL gives, on tricky and random input
+  const slowHost = (u) => {
+    if (!u || (/^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(u) && !/^https?:\/\//i.test(u))) return null;
+    try { const p = new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : `https://${u}`); return p.protocol === 'http:' || p.protocol === 'https:' ? p.hostname : null; } catch { return null; }
+  };
   const slowNorm = (h) => { let v = String(h || '').trim(); try { if (v && !v.includes('/') && !v.startsWith('[')) v = new URL(`https://${v}`).hostname; } catch {} return v.toLowerCase().replace(/\.$/, ''); };
   const expected = (u) => { const h = slowHost(u); return h === null ? null : bw.baseDomain(slowNorm(h)); };
   const tricky = ['https://Example.COM/x', 'example.com', 'http://1.2.3.4/', 'http://0x7f.1/', 'https://1.2.3/', 'https://a.b.123/', 'https://xn--bcher-kva.de/',
