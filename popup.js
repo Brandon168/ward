@@ -353,6 +353,7 @@ async function start() {
       try {
         if (!keys[draft.item.a]) throw 0;
         const full = await loadItem(draft.item);
+        if (full.reprompt || full.raw?.reprompt) throw 0;
         draft.type === 1 ? editView(full, vaultView, draft) : otherEditView(full, draft.type, null, vaultView, draft);
         if (problems) status(problems);
         if (draftable()) refreshStale();
@@ -899,8 +900,8 @@ async function verify(id, password) {
   const a = acct(id), k = a && keys[id] && await bw.unlock(password, a.email, a.kdf, a.protectedKey);
   if (!k || !keys[id] || bw.b64(k) !== bw.b64(keys[id])) throw new Error('Wrong master password');
 }
-// Bitwarden's master password re-prompt: the password must open this vault's key again, then the list comes back and next runs.
-function repromptView(i, next) {
+// Bitwarden's master password re-prompt: the password must open this vault's key again, then back restores the view and next runs.
+function repromptView(i, next, back = vaultView) {
   const a = acct(i.a);
   const pw = h('input', { type: 'password', required: true });
   const btn = h('button', { className: 'primary' }, 'Continue');
@@ -911,11 +912,11 @@ function repromptView(i, next) {
       run(btn, err, async () => {
         await verify(i.a, pw.value);
         answered.add(`${i.a}:${i.id}`); // the detail pane shows its secrets (masked) from now on, in this popup only
-        vaultView();
+        if (back === vaultView) vaultView();
         await next();
       });
     },
-  }, field(`Master password for ${i.name || 'this login'}`, pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, 'Cancel')), err);
+  }, field(`Master password for ${i.name || 'this login'}`, pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: back }, 'Cancel')), err);
   render(title('Ward'), form);
   pw.focus();
 }
@@ -1447,7 +1448,7 @@ function vaultView() {
       files, itemActions(i, ask, files)].filter(Boolean));
     detail.scrollTop = 0;
     if (had && !fromTyping) fadeEl(detail, 140);
-    loadItem(i).then((full) => {
+    if (!locked) loadItem(i).then((full) => {
       if (shownItem !== i || !facts.isConnected) return;
       const next = card({ ...full, reprompt: i.reprompt });
       facts.replaceWith(next);
@@ -2144,7 +2145,7 @@ function detailRows(item, { win = false, locked = false } = {}) {
     row('Username', d.username);
     row('Social security number', d.ssn, { secret: true });
     row('Passport number', d.passportNumber, { secret: true });
-    row('Licence number', d.licenseNumber);
+    row('Licence number', d.licenseNumber, { secret: locked });
   } else if (t === 5) {
     const k = item.sshKey || {};
     row('Private key', k.privateKey, { secret: true, load: k.privateKey ? undefined : async () => (await loadItem(item)).sshKey.privateKey });
@@ -2156,9 +2157,9 @@ function detailRows(item, { win = false, locked = false } = {}) {
     if (f.type === 3) note(label, linkedTo(f.linkedId));
     else if (f.type === 2) note(label, f.value === 'true' ? 'On' : 'Off');
     else if (f.type === 1 && orgHidden) note(label, 'Hidden by your organization');
-    else row(label, f.value, { secret: f.type === 1 });
+    else row(label, f.value, { secret: f.type === 1 || locked });
   }
-  if (item.notes) row(t === 2 ? 'Note' : 'Notes', item.notes);
+  if (item.notes) row(t === 2 ? 'Note' : 'Notes', item.notes, { secret: locked });
   else if (item.note) row(t === 2 ? 'Note' : 'Notes', undefined, { load: async () => (await loadItem(item)).notes || '' }); // the list's entry: notes stay encrypted until shown
   return rows;
 }
@@ -2242,10 +2243,10 @@ function editView(item, back = vaultView, draft = null, scanNow = false) {
   const target = !item && unlocked().length > 1 && h('select', {}, unlocked().map((a) => h('option', { value: a.id, selected: draft?.a === a.id }, a.label)));
   const btn = h('button', { className: 'primary', disabled: readOnly }, readOnly ? 'Read-only' : 'Save');
   const err = h('p', { className: 'err' });
-  persist = () => saveDraft({
+  persist = () => (item?.reprompt || item?.raw?.reprompt ? clearDraft() : saveDraft({
     view: 'edit', type: 1, item: item ? { a: item.a, id: item.id } : null, a: target ? target.value : (item?.a || null),
     name: name.value, username: user.value, password: pass.value, totp: totp.value, uris: uris.raw(), fields: custom.raw(), notes: notes.value,
-  });
+  }));
   // second click confirms; the item goes to the server's trash
   const del = h('button', {
     type: 'button', className: 'danger', title: 'Move to Trash (restore it from More > Trash)',
@@ -2373,10 +2374,10 @@ function otherEditView(item, t, prefill, back = vaultView, draft = null) {
   const readOnly = item?.raw?.edit === false;
   const btn = h('button', { className: 'primary', disabled: readOnly }, readOnly ? 'Read-only' : 'Save');
   const err = h('p', { className: 'err' });
-  persist = () => saveDraft({
+  persist = () => (item?.reprompt || item?.raw?.reprompt ? clearDraft() : saveDraft({
     view: 'edit', type: t, item: item ? { a: item.a, id: item.id } : null, a: target ? target.value : (item?.a || null),
     name: name.value, notes: notes.value, ...snap(), fields: custom.raw(),
-  });
+  }));
   const del = h('button', {
     type: 'button', className: 'danger', title: 'Move to Trash (restore it from More > Trash)',
     onclick: () => (del.textContent === 'Sure?' ? run(del, err, () => deleteItem(item)) : (del.textContent = 'Sure?')),
@@ -2768,17 +2769,22 @@ function passkeyView() {
       locked().length && h('button', { className: 'link', onclick: unlockView }, `${locked().length} locked`)),
     rows.length && h('div', { className: 'list' }, rows), promptActions(primary, cancel, device), err));
 
+  const confirm = (i, fn) => {
+    if (!i?.reprompt || answered.has(`${i.a}:${i.id}`)) return fn();
+    repromptView(i, async () => { if (!pk) return; await fn(); }, () => pk && passkeyView());
+  };
   if (kind === 'get') {
     const allow = ids(o.allowCredentials);
     // a non-empty allow list stays a restriction even when all its entries are of an unknown type
     const rows = mine.filter((m) => !o.allowCredentials?.length || allow.has(m.id)).map(({ i, p }) =>
       choice(i, p.userName || i.username || '(no username)', `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-        action('Sign in', true, async () => {
+        action('Sign in', true, () => confirm(i, async () => {
+          if (!pk) return;
           const result = await bw.passkeyGet(p, o, origin);
           if (!await authorized(i.a)) return answer(CANCEL);
           await markUsed(i);
           answer({ result });
-        })));
+        }))));
     return show(`Sign in to ${rpId}`, rows.length ? 'With a passkey from Ward:' : `Ward has no passkey for ${rpId}.`, rows);
   }
 
@@ -2798,9 +2804,9 @@ function passkeyView() {
     answer({ result });
   };
   // existing logins for the site that have no passkey yet
-      const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
+  const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
     choice(i, i.username || '(no username)', `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-      action('Save here', false, async () => save(acct(i.a), await loadItem(i)))));
+      action('Save here', false, () => confirm(i, async () => { if (!pk) return; await save(acct(i.a), await loadItem(i)); }))));
   const target = multi && h('select', { title: 'Vault' }, unlocked().map((a) => h('option', { value: a.id }, a.label)));
   const create = action('Save as new login', true, () => save(target ? acct(target.value) : unlocked()[0]));
   show(`Save a passkey for ${rpId}`, `For ${o.user.name || 'this account'}${rows.length ? ', in a new login or one you have:' : '.'}`, rows, [create, target]);
