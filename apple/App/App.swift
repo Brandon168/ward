@@ -462,7 +462,7 @@ final class Host: UIViewController {
         }
         self.live = live
         Task { [session] in
-            guard let access = try? await session.liveAccess() else { return }
+            guard let access = try? await session.liveAccess(), self.live === live else { return } // locked meanwhile
             await live.start(server:access.server,token:{ try await session.liveAccess().token },
                              expired:{ if case Failure.authentication = $0 { return true }; if case Failure.locked = $0 { return true }; return false })
         }

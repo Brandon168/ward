@@ -104,11 +104,11 @@ extension Vault {
     // MARK: Offline
 
     // Send what is waiting, then take the server's copy. A change the server can't take stays queued.
-    mutating func synchronize(_ server: Server, queue: OfflineQueue) async throws -> ReplayReport {
+    mutating func synchronize(_ server: Server, queue: OfflineQueue, check: () throws -> Void = {}) async throws -> ReplayReport {
         var report = ReplayReport()
         if try !queue.pending().isEmpty {
             var tokens = try key.decrypt(state.tokens)
-            report = try await queue.replay(server, tokens:&tokens)
+            report = try await queue.replay(server, tokens:&tokens, check:check)
             state.tokens = try key.encrypt(tokens)
             if report.offline { throw Failure.network }
         }

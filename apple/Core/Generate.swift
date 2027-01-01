@@ -41,7 +41,8 @@ func generate(_ rules: [String], symbols: Bool) throws -> String {
             guard let c = set.randomElement() else { throw Failure.unsupported }
             result.append(c)
         }
-        if result.count > length { throw Failure.unsupported }
+        // A page's rules may ask for a few kinds of character, never spell out the password.
+        if result.count > length - 8 { throw Failure.unsupported }
         while result.count < length { result.append(allowed.randomElement()!) }
         result.shuffle()
         var run = 1

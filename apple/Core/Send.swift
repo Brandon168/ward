@@ -108,8 +108,8 @@ extension Server {
         case .list:
             let response = try await request("/sends", tokens:&tokens,check:check)
             guard let rows = response["data"] as? [Object] else { throw Failure.invalid }
-            return try rows.filter { [0,1].contains($0["type"] as? Int ?? -1) }
-                .map { try WardSend($0,owner:owner,server:self) }
+            return rows.filter { [0,1].contains($0["type"] as? Int ?? -1) }
+                .compactMap { try? WardSend($0,owner:owner,server:self) } // a damaged one never hides the rest
         case .delete(let id):
             _ = try await request("/sends/" + id.uuidString.lowercased(), tokens:&tokens, method:"DELETE",check:check)
             return []

@@ -33,7 +33,9 @@ if (!globalThis.wardPill) {
   };
   const send = (m) => { try { return chrome.runtime.sendMessage(m).catch(() => null); } catch { return Promise.resolve(null); } };
   const styleHides = (cs) => cs.opacity !== '1' || cs.visibility !== 'visible' || cs.filter !== 'none' || cs.clipPath !== 'none'
-    || cs.mixBlendMode !== 'normal' || (cs.mask && cs.mask !== 'none') || cs.transform !== 'none';
+    || cs.mixBlendMode !== 'normal' || (cs.mask && cs.mask !== 'none') || cs.transform !== 'none' || cs.webkitTextFillColor !== cs.color;
+  // the page can't reach inside, but it could paint over the whole thing with the host element's own ::before or ::after
+  const paintedOver = (h) => ['::before', '::after'].some((p) => !/^(none|normal)$/.test(getComputedStyle(h, p).content));
   const rectOf = (x) => { const r = x.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}`; };
 
   let host = null, done = null;
@@ -60,7 +62,7 @@ if (!globalThis.wardPill) {
       if (visible === null && 'isVisible' in IntersectionObserverEntry.prototype) return 'wait';
       if (rectOf(host) !== rect) return 'no';
       const root = getComputedStyle(document.documentElement);
-      if (styleHides(getComputedStyle(host)) || root.opacity !== '1' || root.filter !== 'none') return 'no';
+      if (styleHides(getComputedStyle(host)) || paintedOver(host) || root.opacity !== '1' || root.filter !== 'none') return 'no';
       // a key press (Enter or Space on a focused button) has no point; the focus inside the closed root is Ward's own
       return e.detail === 0 ? (shadow.activeElement === b ? 'ok' : 'no') : document.elementFromPoint(e.clientX, e.clientY) === host ? 'ok' : 'no';
     };
@@ -73,7 +75,7 @@ if (!globalThis.wardPill) {
     host.setAttribute('data-ward-pill', '');
     host.style.cssText = 'all: initial; position: fixed; z-index: 2147483647; top: 12px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 24px);';
     // the window resized or the list opened: the pill moved under the pointer, so the same pause before it acts
-    const moved = () => ((rect = rectOf(host)), (shownAt = performance.now()));
+    const moved = (e) => e?.isTrusted !== false && ((rect = rectOf(host)), (shownAt = performance.now()));
     const shadow = host.attachShadow({ mode: 'closed' });
     shadow.append(el('style', `${THEME}
       .wrap { display: flex; flex-direction: column; align-items: center; }

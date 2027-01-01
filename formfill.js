@@ -153,7 +153,8 @@
   const usable = (el) => {
     if (el.disabled || el.readOnly || el.type === 'hidden') return false;
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+    // off the page's left or top edge: a honeypot, or a page collecting more than it shows (as in inpage.js)
+    return r.width > 0 && r.height > 0 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
   };
   const SKIP = /^(submit|button|reset|checkbox|radio|file|image|range|color|search)$/;
 

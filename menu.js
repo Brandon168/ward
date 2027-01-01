@@ -8,8 +8,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
   let menu, menuFor, menuShownAt = 0, menuVisible = null, menuWatch;
   let menuGuard, menuSite, lockedFor, lockedVal, lockedWhat, reopenAt = 0;
   const closeMenu = () => (menuWatch?.disconnect(), menuGuard?.disconnect(), fadeOut(menu), (menu = menuFor = menuWatch = menuGuard = null), (menuVisible = null));
-  // Ward: the menu opens only right after a real pointer press on the field or a Tab key press, never on the page's
-  // own field.focus(), so a page can't pop it open under a decoy.
+  // Ward: opens only right after a real press on the field or Tab, never on the page's own field.focus() (decoys).
   let pressedOn = null, pressedPath = null, pressedAt = -1e9, keyedAt = -1e9;
   document.addEventListener('pointerdown', (e) => e.isTrusted && ((pressedOn = realTarget(e)), (pressedPath = e.composedPath?.() || null), (pressedAt = performance.now())), true);
   document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Tab' && (keyedAt = performance.now()), true);
@@ -17,10 +16,11 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     || !!pressedPath?.some((n) => n === f || n?.control === f)
     || (pressedOn instanceof Node && [...(f.labels || [])].some((l) => l.contains(pressedOn)));
   const userFocused = (f) => (pressedField(f) && performance.now() - pressedAt < 1500) || performance.now() - keyedAt < 800;
-  // Ward: is the menu what the user saw? Chromium's IntersectionObserver v2 reports isVisible = false when anything
-  // covers it or a filter/opacity/transform hides it. Elsewhere, computed-style checks on the menu and the root.
+  // Ward: is the menu what the user saw? Chromium's isVisible is false when anything covers or hides it; elsewhere, computed styles.
   const styleHides = (cs) => cs.opacity !== '1' || cs.visibility !== 'visible' || cs.filter !== 'none' || cs.clipPath !== 'none'
-    || cs.mixBlendMode !== 'normal' || (cs.mask && cs.mask !== 'none') || cs.transform !== 'none';
+    || cs.mixBlendMode !== 'normal' || (cs.mask && cs.mask !== 'none') || cs.transform !== 'none' || cs.webkitTextFillColor !== cs.color;
+  // the page can paint on the host's own ::before and ::after
+  const paintedOver = (h) => ['::before', '::after'].some((p) => !/^(none|normal)$/.test(getComputedStyle(h, p).content));
   // 'ok' fills, 'wait' ignores the click (too early, or visibility not confirmed yet), 'no' closes the menu.
   let menuRect = '', fieldRect = '';
   const rectOf = (el) => { const r = el.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}`; };
@@ -32,7 +32,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     if (menuVisible === null && 'isVisible' in IntersectionObserverEntry.prototype) return 'wait';
     if (rectOf(menu) !== menuRect) return 'no'; // the page moved it
     const root = getComputedStyle(document.documentElement), own = getComputedStyle(menu);
-    return !styleHides(own) && root.opacity === '1' && root.filter === 'none' && document.elementFromPoint(x, y) === menu ? 'ok' : 'no';
+    return !styleHides(own) && !paintedOver(menu) && root.opacity === '1' && root.filter === 'none' && document.elementFromPoint(x, y) === menu ? 'ok' : 'no';
   };
   const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
   const ICON = { lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3', card: 'M3 6h18v12H3zM3 10h18M7 15h3', // popup.js ICONS
@@ -156,7 +156,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     document.documentElement.append(menu);
     menuShownAt = performance.now();
     menuRect = rectOf(menu);
-    // any change the page makes to the menu element (position, style, attributes) closes it
+    // any change the page makes to it closes it
     menuGuard = new MutationObserver(() => closeMenu());
     menuGuard.observe(menu, { attributes: true });
     try {

@@ -268,6 +268,11 @@ actor Session {
             signed.rules = settings.rules
             var next = try Vault(signed,key)
             try store.commit(&next.state,replacing:old?.version)
+            // The vault key was changed elsewhere: a PIN and queued edits made with the old one can't work any more.
+            if let old, (try? key.decrypt(old.tokens)) == nil {
+                try? pins(store,state).clear()
+                try? queue(store,next).wipe()
+            } else { try? pins(store,state).resetFails() }
             if settings.biometrics { try? store.enroll(state.account,key.bytes) }
             if let profile = target?.profile {
                 try AccountRegistry(root:store.root,key:store.key).register(profile)
@@ -289,6 +294,7 @@ actor Session {
                 state.passwordAt = Date()
                 let version = state.version
                 try store.commit(&state,replacing:version)
+                try? pins(store,state).resetFails()
                 if store.settings().biometrics { try? store.enroll(state.account,key.bytes) }
             } else {
                 guard (0..<14*86400).contains(Date().timeIntervalSince(state.passwordAt)) else { throw Failure.authentication }
@@ -498,9 +504,16 @@ actor Session {
         _ = try open.state.unlock(password:password)
         guard epoch == generation, ContinuousClock.now < deadline, try store.isCurrent(open.state.version) else { throw Failure.locked }
     }
+    // For long work inside `write`: throws once the vault is locked, signed out or replaced.
+    func unlockedCheck() throws -> () throws -> Void {
+        let (vault,store) = try current()
+        let version = vault.state.version
+        return { guard try store.isCurrent(version) else { throw Failure.locked } }
+    }
     // One change at a time, committed only if the vault is still the one it started from.
+    // `touching`: the user did this. Syncs and token refreshes the server or a timer starts never hold off the lock.
     @discardableResult
-    func write<R>(_ body: (inout Vault, Server, OfflineQueue) async throws -> R) async throws -> R {
+    func write<R>(touching: Bool = true, _ body: (inout Vault, Server, OfflineQueue) async throws -> R) async throws -> R {
         let epoch = generation
         while busy {
             try await Task.sleep(for:.milliseconds(30))
@@ -517,7 +530,7 @@ actor Session {
         try store.commit(&working.state,replacing:old)
         publish(working)
         vault = working
-        touch()
+        if touching { touch() }
         return result
     }
 

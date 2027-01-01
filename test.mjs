@@ -3151,21 +3151,24 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   const el = () => ({ style: {}, textContent: '', append() {}, replaceChildren(...k) { this.kids = k; } });
   const bytes = (...b) => new Uint8Array(b).buffer;
   let asked;
-  const sandbox = vm.createContext({ btoa, atob, Uint8Array, String, JSON, Object, Error,
+  const sandbox = vm.createContext({ location: { origin: 'https://vault.example.com' }, btoa, atob, Uint8Array, String, JSON, Object, Error,
     document: { createElement: el, documentElement: el(), body: el(), title: '' },
     navigator: { credentials: { get: async (o) => ((asked = o), { id: 'a-b_c', rawId: bytes(1, 2, 251), type: 'public-key',
       getClientExtensionResults: () => ({ appid: false }),
       response: { authenticatorData: bytes(9), clientDataJSON: bytes(123, 125), signature: bytes(48, 0), userHandle: null } }) } } });
   const prompt = vm.runInContext(`(${securityKeyPrompt.toString()})`, sandbox); // proves it needs nothing from its module
-  const res = await prompt({ challenge: 'AQID', rpId: 'vault.example.com', allowCredentials: [{ type: 'public-key', id: '-_8' }], userVerification: 'discouraged' }, 'vault.example.com');
+  const res = await prompt({ challenge: 'AQID', rpId: 'vault.example.com', allowCredentials: [{ type: 'public-key', id: '-_8' }], userVerification: 'discouraged' }, 'vault.example.com', 'https://vault.example.com');
   assert.deepEqual(Array.from(asked.publicKey.challenge), [1, 2, 3]);
   assert.deepEqual(Array.from(asked.publicKey.allowCredentials[0].id), [251, 255], 'base64url ids decoded');
   assert.equal(asked.publicKey.rpId, 'vault.example.com');
   assert.deepEqual(JSON.parse(res.ok), { id: 'a-b_c', rawId: 'AQL7', type: 'public-key', extensions: { appid: false },
     response: { authenticatorData: 'CQ', clientDataJson: 'e30', signature: 'MAA', userHandle: null } }, 'the shape Vaultwarden reads');
+  asked = null;
+  assert.match((await prompt({ challenge: 'AQID' }, 'h', 'https://other.example.com')).error, /went elsewhere/);
+  assert.equal(asked, null, 'a window that moved to another site is never asked for a key');
   sandbox.navigator.credentials.get = async () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }); };
-  assert.match((await prompt({ challenge: 'AQID' }, 'h')).error, /cancelled or timed out/);
-  assert.match((await prompt({}, 'h')).error, /no security key challenge/);
+  assert.match((await prompt({ challenge: 'AQID' }, 'h', 'https://vault.example.com')).error, /cancelled or timed out/);
+  assert.match((await prompt({}, 'h', 'https://vault.example.com')).error, /no security key challenge/);
   console.log('two-step login (bw.js, security key prompt) ok');
 }
 

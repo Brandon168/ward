@@ -3,7 +3,9 @@
 // server (its /alive page) and runs this function there, in Ward's isolated world, with the server's challenge.
 // It must stay self-contained (chrome.scripting.executeScript serialises it): no imports, no outer variables.
 // Returns { ok: JSON for twoFactorToken } or { error } (cancelled, timed out, no matching key).
-export async function securityKeyPrompt(options, host) {
+export async function securityKeyPrompt(options, host, origin) {
+  // the window may have moved on since background.js looked: never ask for a key on another site
+  if (location.origin !== origin) return { error: 'The server page went elsewhere; try again.' };
   const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const bytes = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
   // The window shows one line in the system font and colours while the browser's own prompt is up.

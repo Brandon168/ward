@@ -176,3 +176,22 @@ and no way for background sync or Touch ID to reopen a locked or removed vault.
   (`k`, `name`, `username`, `vault`, `hasTotp`) only; passwords, TOTP secrets, and keys are never returned.
 - **Policy enforcement:** `wardPeekMatches` and `wardPeekFill` skip `reprompt: 1` items, honor `blockedSites`, verify
   that the target login matches the tab URL, and check `stateVersion` around `fillTab`.
+
+## Scanner pass (0.30.3)
+
+vercel-labs/deepsec over the extension and the iOS app, each finding checked against the code. Fixed:
+
+| Where | Finding | Fix |
+|---|---|---|
+| Extension | Discarding an offline edit while it was being sent removed the last queued change instead (`splice(-1)`) | Nothing is removed when the entry is already gone |
+| Extension | A page could paint over the passkey pill or the menu with the host element's `::before`/`::after`, and a scripted `resize` re-armed a moved pill | Both are checked at the click; only real resizes count |
+| Extension | The security key prompt's origin was checked before the injection, not in it | Checked again inside the page |
+| Extension | Off-screen card and address fields were filled | Skipped, as login fields already were |
+| Extension | A page's huge "username" could fill session storage; an unknown match type broke the details; cloud attachment links went to any host | Capped; treated as Never; Bitwarden's hosts only |
+| iOS | Background syncs and token refreshes restarted the lock timer | Only the user's own actions do |
+| iOS | Signing in again made a new account id, so the PIN, the offline queue and the Face ID key were orphaned | The id is kept; a changed vault key clears the PIN and the queue |
+| iOS | Attachment downloads and queue replays went on after a lock | They stop, and a partial file is removed |
+| iOS | "Keep theirs" left later edits that carried the discarded change; a 408 counted as a refusal | Drops all of the item's queued edits; retried |
+| iOS | A blocked site with a trailing dot was not blocked; a page's password rules could spell out most of a generated password; one setting missing from an older record reset them all | Fixed |
+
+Still open: M4 and W-M4 above. Not bugs: a passkey `rpId` that is a parent of the page's host (WebAuthn allows it).

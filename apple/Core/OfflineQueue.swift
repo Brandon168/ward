@@ -77,11 +77,12 @@ struct OfflineQueue {
         try change { $0.append(Mutation(kind:kind, cipher:cipher, favorite:favorite, revision:revision)) }
     }
 
-    // "Keep theirs". Discarding a create drops everything that depended on it.
+    // "Keep theirs": drops every queued change to that item, as on the desktop. Each later
+    // update carries the whole item, so it would bring the discarded change back.
     func discard(_ id: UUID) throws {
         try change { queue in
             guard let found = queue.first(where:{ $0.id == id }) else { return }
-            queue.removeAll { $0.id == id || found.kind == .create && $0.cipher == found.cipher }
+            queue.removeAll { $0.cipher == found.cipher }
         }
     }
     // "Keep mine": apply over the server's copy at this revision, along with
@@ -160,7 +161,7 @@ struct OfflineQueue {
                 report.stopped.append(stopped)
             } catch Failure.server(let status, let why) {
                 // Busy or broken server: try again later.
-                if status == 429 || status >= 500 || status < 400 { report.offline = true; return report }
+                if status == 408 || status == 425 || status == 429 || status >= 500 || status < 400 { report.offline = true; return report }
                 // Vaultwarden answers a stale edit with 400, not 409. (safeReason
                 // drops repeated words, so match what survives of the message.)
                 let problem: Mutation.Problem = why.contains("client copy") ? .changed : Self.gone(status, why) ? .missing : .rejected

@@ -157,7 +157,11 @@ struct PinStore {
         let box = try AES.GCM.seal(key.bytes, using:SymmetricKey(data:kdf.derive(pin, salt)), authenticating:Data(accountId.utf8))
         guard let wrapped = box.combined else { throw Failure.invalid }
         let record = PinRecord(kdf:kdf, salt:salt, wrapped:wrapped)
-        try backing.update { $0 = record }
+        do { try backing.update { $0 = record } }
+        catch is CryptoKitError { // left by an earlier sign-in under another id: nothing can open it
+            try backing.wipe()
+            try backing.update { $0 = record }
+        }
     }
 
     // passwordAt is Snapshot.passwordAt: when the master password was last

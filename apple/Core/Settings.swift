@@ -48,6 +48,22 @@ struct VaultSettings: Equatable, Codable, Sendable {
     }
 }
 
+// A record from an older Ward lacks newer settings: take their defaults, keep the rest (the blocked sites above all).
+extension VaultSettings {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy:CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? values.decodeIfPresent(T.self,forKey:key)) ?? fallback }
+        self.init()
+        biometrics = value(.biometrics,biometrics)
+        pinEnabled = value(.pinEnabled,pinEnabled)
+        lockTimeout = value(.lockTimeout,lockTimeout)
+        lockOnBackground = value(.lockOnBackground,lockOnBackground)
+        defaultMatch = value(.defaultMatch,defaultMatch)
+        blockedDomains = value(.blockedDomains,blockedDomains)
+        appearance = value(.appearance,appearance)
+    }
+}
+
 extension Storage {
     private var settingsFile: SealedFile {
         SealedFile(url:root.appendingPathComponent("ward.settings"), key:key, purpose:"ward.settings.v1")

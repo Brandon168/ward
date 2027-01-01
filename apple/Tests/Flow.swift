@@ -27,6 +27,7 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         let generated = try generate(["maxlength: 20; required: digit; allowed: upper, lower, digit; max-consecutive: 1;"],symbols:false)
         try check(generated.count == 20 && generated.contains(where: { $0.isNumber }) && generated.allSatisfy { $0.isNumber || $0.isLetter })
         refuses { _ = try generate(["maxlength: 4"],symbols:true) }
+        refuses { _ = try generate(["maxlength: 16;" + "ABCDEFGHabcdefgh".map { " required: [\($0)];" }.joined()],symbols:true) }
         let folder = URL(fileURLWithPath:".build").appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:false)
         defer { try? FileManager.default.removeItem(at:folder) }
@@ -165,6 +166,22 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         _ = try await session.call("detail",["id":note])
         let draft = try await session.call("openSend",["id":note])
         try check(draft.count == 2 && draft.str("name") == "Z note" && draft.str("text") == "Synthetic body")
+        // A background sync or token refresh never holds off the lock; the user's own use does.
+        let left = await session.remaining()
+        try await session.sync()
+        let before = await session.remaining()
+        await session.touch()
+        let after = await session.remaining()
+        try check(before < left && after > before)
+        // Signing in again keeps the account's id, so its PIN and queued edits still open.
+        try await session.setPIN("1234")
+        let account = try store.read()!.account
+        _ = try await session.call("lock",[:])
+        let again = try await session.call("login",credentials)
+        _ = try await session.call("twoStep",["challenge":again.required("challenge"),"provider":0,"code":"123456"])
+        try check(store.read()!.account == account)
+        _ = try await session.call("lock",[:])
+        _ = try await session.unlockPIN("1234")
         _ = try await session.call("lock",[:])
         let lockedList = try await session.call("list",[:])
         try check(lockedList["locked"] as? Bool == true && lockedList.rows("items").isEmpty)

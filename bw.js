@@ -289,7 +289,7 @@ export async function decryptVault(sync, userKey, prev, full) {
       const passkeys = l.fido2Credentials?.length ? await Promise.all(l.fido2Credentials.map(async (f) =>
         ({ ...Object.fromEntries(await Promise.all(PASSKEY_FIELDS.map(async (k) => [k, await decStr(f[k], key)]))),
           creationDate: typeof f.creationDate === 'string' ? f.creationDate : undefined }))) : undefined; // plain text in the cipher; the details show it
-      const m = l.uris?.some((u) => u.match != null) ? l.uris.map((u) => u.match) : undefined; // per-URI match type, when any is set
+      const m = l.uris?.some((u) => u.match != null) ? l.uris.map((u) => (u.match == null || MATCH_TYPES[u.match] ? u.match : 5)) : undefined; // per-URI match type, when any is set
       // full: the password history too (old passwords, newest first), for the details
       const history = full && c.passwordHistory?.length ? await Promise.all(c.passwordHistory.map(async (p) =>
         ({ password: await decStr(p.password, key), at: typeof p.lastUsedDate === 'string' ? p.lastUsedDate : undefined }))) : undefined;

@@ -60,6 +60,8 @@ export function downloadUrl(server, link, cipher, attachment) {
   const url = new URL(link, server + '/');
   if (urls(server).api !== server + '/api') {
     if (url.protocol !== 'https:') throw new Error('Refusing an insecure download');
+    // the hosts Bitwarden's cloud uses, as in apple/Core/Attachments.swift
+    if (!/\.(blob\.core\.windows\.net|bitwarden\.com|bitwarden\.eu)$/.test(url.hostname)) throw new Error('The server sent an unexpected download address');
     return url.href;
   }
   const at = url.pathname.indexOf(`/attachments/${cipher}/${attachment}`);
@@ -71,7 +73,7 @@ export async function fetchAttachment(s, item, attachment) {
   const info = await api(s, `/ciphers/${id(item.id)}/attachment/${id(attachment)}`);
   const r = await fetch(downloadUrl(s.server, info.url, item.id, attachment), { redirect: 'error', credentials: 'omit', cache: 'no-store' });
   if (!r.ok) throw new Error(`Download failed (${r.status})`);
-  const wrapped = info.key ?? item.raw?.attachments?.find((a) => a.id === attachment)?.key;
+  const wrapped = info.key || item.raw?.attachments?.find((a) => a.id === attachment)?.key;
   return openAttachment(item.key, wrapped, await r.arrayBuffer());
 }
 

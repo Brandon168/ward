@@ -397,6 +397,10 @@ private func healthTests() throws {
                                ("abcdefgh12345678", .predictable), ("kqzvhtrm", .predictable)] {
         try expect(VaultHealth.weakness(password) == reason, password)
     }
+    try expect(VaultHealth.weakness("Password123!") == .common && VaultHealth.weakness("p@ssword") == .common)
+    try expect(MatchRules(blocked:["example.com"]).blocks("www.example.com.") && !MatchRules(blocked:["example.com"]).blocks("badexample.com"))
+    let older = try JSONDecoder().decode(VaultSettings.self, from:Data(#"{"blockedDomains":["bank.example"],"lockTimeout":300}"#.utf8))
+    try expect(older.blockedDomains == ["bank.example"] && older.lockTimeout == .fiveMinutes && older.lockOnBackground)
     try expect(VaultHealth.weakness("marjorie!2026", username:"marjorie@example.com") == .containsUsername)
     try expect(VaultHealth.weakness("T7#qv9!Lm2zR") == nil && VaultHealth.weakness("correct horse battery staple") == nil)
 
@@ -526,9 +530,8 @@ private func queueTests() async throws {
     try expect(report.applied.isEmpty && report.stopped.isEmpty)
     // Keep mine.
     try queue.retry(queue.pending()[0].id, onto:theirs.str("revisionDate"))
-    try queue.discard(queue.pending()[1].id)
     report = try await queue.replay(server, tokens:&tokens)
-    try expect(report.applied.count == 1 && userKey.text(fake.ciphers[b]!.str("name")) == "mine")
+    try expect(report.applied.count == 2 && userKey.text(fake.ciphers[b]!.str("name")) == "mine")
 
     // A step that was already done elsewhere doesn't move a later edit onto
     // their copy; "keep mine" carries to the item's later changes too.
@@ -585,6 +588,14 @@ private func queueTests() async throws {
     fake.writes = []
     report = try await queue.replay(server, tokens:&tokens)
     try expect(report.applied.count == 1 && fake.writes.isEmpty && fake.ciphers.count == count + 1)
+
+    // "Keep theirs" drops the item's later edits too: each carries the whole item, the discarded change included.
+    try queue.update(b, body:["name":try enc("one"), "lastKnownRevisionDate":"r1"])
+    try queue.update(b, body:["name":try enc("two"), "lastKnownRevisionDate":"r1"])
+    try queue.add(.archive, a, revision:"r1")
+    try queue.discard(queue.pending()[0].id)
+    try expect(queue.pending().map(\.cipher) == [a])
+    try queue.wipe()
 
     // Discarding an unsent create takes its later changes with it.
     let dropped = try queue.create(["name":try enc("never")])

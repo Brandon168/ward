@@ -53,7 +53,10 @@ extension Session {
         try await write { vault,server,_ in try await vault.deleteFolder(id,server:server) }
     }
     func sync() async throws {
-        try await write { vault,server,queue in _ = try await vault.synchronize(server,queue:queue) }
+        try await write(touching:false) { vault,server,queue in
+            let version = vault.state.version, store = try self.current().1
+            _ = try await vault.synchronize(server,queue:queue) { guard try store.isCurrent(version) else { throw Failure.locked } }
+        }
     }
     // "Keep mine" sends the change over the server's current copy. Otherwise the change is dropped.
     func resolve(_ change: String, keepMine: Bool) async throws {
@@ -93,9 +96,10 @@ extension Session {
 
     func addAttachment(_ id: String, file: URL) async throws {
         try await grant(id)
+        let check = try unlockedCheck()
         try await write { vault,server,_ in
             var tokens = try vault.key.decrypt(vault.state.tokens)
-            let cipher = try await Attachments(server:server).upload(SendFile(url:file),to:vault.find(id),tokens:&tokens)
+            let cipher = try await Attachments(server:server).upload(SendFile(url:file),to:vault.find(id),tokens:&tokens,check:check)
             vault.state.tokens = try vault.key.encrypt(tokens)
             try vault.replaceCipher(cipher)
         }
@@ -104,7 +108,8 @@ extension Session {
         try await grant(id)
         let folder = Self.filesFolder.appendingPathComponent(UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        return try await write { vault,server,_ in
+        let check = try unlockedCheck()
+        do { return try await write { vault,server,_ in
             let item = try vault.any(id)
             guard let info = try Attachments.list(item).first(where:{ $0.id == attachment }) else { throw Failure.changed }
             // The name is the server's to choose: keep only its last part.
@@ -112,9 +117,13 @@ extension Session {
             if name.isEmpty || name == "." || name == ".." || name == "/" { name = "attachment" }
             let destination = folder.appendingPathComponent(name)
             var tokens = try vault.key.decrypt(vault.state.tokens)
-            try await Attachments(server:server).download(attachment,of:item,to:destination,tokens:&tokens)
+            try await Attachments(server:server).download(attachment,of:item,to:destination,tokens:&tokens,check:check)
             vault.state.tokens = try vault.key.encrypt(tokens)
             return destination
+        } } catch {
+            // Locked meanwhile, or failed: nothing decrypted stays behind.
+            try? FileManager.default.removeItem(at:folder)
+            throw error
         }
     }
     func deleteAttachment(_ id: String, _ attachment: String) async throws {
@@ -133,7 +142,7 @@ extension Session {
 
     // The server and a current access token for the notification socket.
     func liveAccess() async throws -> (server: String, token: String) {
-        try await write { vault,server,_ in
+        try await write(touching:false) { vault,server,_ in
             var tokens = try vault.key.decrypt(vault.state.tokens)
             _ = try await server.request("/accounts/revision-date",tokens:&tokens)
             vault.state.tokens = try vault.key.encrypt(tokens)

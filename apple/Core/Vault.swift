@@ -5,7 +5,12 @@ struct MatchRules: Codable, Equatable {
     var defaultMatch = 0
     var blocked: [String] = []
     // A blocked host covers its subdomains too.
-    func blocks(_ host: String) -> Bool { blocked.contains { host == $0 || host.hasSuffix("."+$0) } }
+    func blocks(_ host: String) -> Bool {
+        let host = Self.plain(host)
+        return blocked.contains { let name = Self.plain($0); return !name.isEmpty && (host == name || host.hasSuffix("."+name)) }
+    }
+    // "example.com." is the same host as "example.com".
+    static func plain(_ host: String) -> String { host.hasSuffix(".") ? String(host.dropLast()) : host }
 }
 
 struct Site {
@@ -67,6 +72,8 @@ struct Item {
         return raw["viewPassword"] as? Bool != false &&
             (policy == nil || policy is NSNull || policy as? Int == 0 || verified)
     }
+    // What iOS may suggest: never an item that asks for the master password, even just after it was given here.
+    var published: Bool { allowed && !verified }
     fileprivate mutating func verify(_ password: String, in snapshot: Snapshot) throws {
         guard needsPassword else { throw Failure.authentication }
         _ = try snapshot.unlock(password:password)

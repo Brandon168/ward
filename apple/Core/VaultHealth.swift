@@ -48,7 +48,10 @@ struct VaultHealth: Sendable {
     // A plain estimate, not a cracking model: list, length, variety, and runs.
     static func weakness(_ password: String, username: String = "") -> Weakness? {
         let lower = password.lowercased()
-        if common.contains(lower) { return .common }
+        // As on the desktop: a common word stays common with digits and symbols around it, or as p@ssw0rd.
+        let plain = lower.trimmingCharacters(in:CharacterSet.letters.inverted)
+        let word = String(plain.map { ["@":"a","4":"a","0":"o","$":"s","5":"s","3":"e"][$0] ?? $0 })
+        if common.contains(lower) || common.contains(plain) || common.contains(word) { return .common }
         if password.count < 8 { return .short }
         let name = username.lowercased().split(separator:"@").first.map(String.init) ?? ""
         if name.count >= 4 && lower.contains(name) { return .containsUsername }

@@ -117,7 +117,9 @@ export const replay = (storage, account, userKey, s) => lock(`ward:replay:${acco
       const saved = await send(s, userKey, entry);
       result.done++;
       await mutate(storage, account, userKey, (queue) => {
-        queue.splice(queue.findIndex((e) => e.qid === entry.qid), 1);
+        const at = queue.findIndex((e) => e.qid === entry.qid);
+        if (at < 0) return; // discarded while it was being sent: the other queued changes stay as they are
+        queue.splice(at, 1);
         // later changes to this item now build on what was just saved
         for (const e of queue) {
           if (e.id !== entry.id) continue;

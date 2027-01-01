@@ -145,7 +145,7 @@ struct Server {
 }
 
 final class Login {
-    let server: Server, email: String, device: String, kdf: KDF, master: VaultKey, hash: String
+    let server: Server, email: String, device: String, account: UUID, kdf: KDF, master: VaultKey, hash: String
     private(set) var providers: [Int] = []
     // The security key challenge (two-step method 7), as the server sent it.
     private(set) var webauthn = ""
@@ -156,6 +156,8 @@ final class Login {
         self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let p = previous, p.email != self.email || p.server != server.origin { throw Failure.changed }
         device = previous?.device ?? UUID().uuidString
+        // Signing in again is the same account: its PIN, queue and Face ID key are stored under this id.
+        account = previous?.account ?? UUID()
         kdf = try await server.prelogin(self.email)
         let mk = try kdf.derive(password, email: self.email, pinned: previous?.kdf)
         master = try VaultKey(master: mk)
@@ -221,7 +223,7 @@ final class Login {
         let sync = try await server.request("/sync", tokens:&tokens)
         try validateSync(sync, wrapped:wrapped)
         wardAuth.info("login sync ok")
-        return try (Snapshot(account:UUID(), server:server.origin, email:email, device:device, protectedKey:wrapped,
+        return try (Snapshot(account:account, server:server.origin, email:email, device:device, protectedKey:wrapped,
                              kdf:kdf, passwordAt:Date(), tokens:key.encrypt(tokens), sync:sync.json()), key)
     }
 }

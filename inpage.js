@@ -151,7 +151,7 @@ if (!globalThis.bwliteFill) {
     if (globalThis.wardOnSubmit) globalThis.wardOnSubmit();
     else ask({ wardDraft: { submit: true } });
     const { all, user } = loginFields(true);
-    const pws = all.filter((i) => i.type === 'password' && i.value && typed.get(i) === i.value);
+    const pws = all.filter((i) => isPw(i) && i.value && typed.get(i) === i.value);
     const username = user?.value.trim() || '';
     // no password yet: the username step of a two-step login, remembered for the password step
     const sig = `${username}\n${pws.at(-1)?.value || ''}`;

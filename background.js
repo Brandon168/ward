@@ -483,7 +483,8 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
 async function submitted(tabId, url, credentials, tabUrl) {
   if (!credentials || typeof credentials !== 'object') return;
   let { username, password } = credentials;
-  if (!Number.isInteger(tabId) || !http(url) || typeof username !== 'string' || typeof password !== 'string') return;
+  if (!Number.isInteger(tabId) || !http(url) || typeof username !== 'string' || typeof password !== 'string'
+    || username.length > 1024 || password.length > 8192) return; // no page may fill the session storage
   let page;
   try { page = new URL(url); } catch { return; }
   const now = Date.now(), origin = page.origin, key = `pending:${tabId}`;
@@ -794,7 +795,7 @@ async function twoStepKey() {
       if (i > 150) throw new Error('The server page did not load.');
       await new Promise((r) => setTimeout(r, 100));
     }
-    const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: securityKeyPrompt, args: [options, server.host] });
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: securityKeyPrompt, args: [options, server.host, server.origin] });
     const out = res?.result || {};
     await put(typeof out.ok === 'string' ? { assertion: out.ok, keyError: null } : { keyError: String(out.error || 'The security key prompt failed.') });
   } catch (e) {

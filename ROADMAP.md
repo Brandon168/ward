@@ -229,6 +229,9 @@
   attachment downloads stay on the vault server. Search stays on screen on a closed, upright iPhone Duo
 - A re-prompt login asks for the master password before its passkey is used or one is added to it; a login box embedded
   in another site is filled but never signed in by Ward; PIN setup suggests 6 or more characters, any length works (0.30.2)
+- Fixes from a security scan (docs/security-review.md, "Scanner pass"): discarding an offline edit while it is sent no longer
+  drops another one, nothing of the page's can cover the passkey pill or the menu, off-screen card and address fields stay
+  empty (0.30.3); on the iPhone, background syncs no longer hold off the lock and signing in again keeps the PIN
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the

@@ -386,6 +386,28 @@ test('Queue: deleted elsewhere, refusals and server errors', async () => {
   await assert.rejects(add(store, { op: 'delete', item: { id: 'z', raw: { edit: false } } }), /read-only/);
 });
 
+test('Queue: discarding a change while it is being sent leaves the others queued', async () => {
+  const store = fresh(), a = await onServer('A'), real = globalThis.fetch;
+  await add(store, { op: 'update', item: a, v: v('x') });
+  const [{ qid }] = await list(store);
+  globalThis.fetch = async (url, o) => {
+    if (o?.method === 'PUT') {
+      await q.resolve(store, 'acc', userKey, qid, 'theirs');
+      await add(store, { op: 'create', v: v('unrelated') });
+      server.refuse = (m) => m === 'POST'; // keep the new one queued, to see that it still is
+    }
+    return real(url, o);
+  };
+  try { await run(store); } finally { globalThis.fetch = real; server.refuse = null; }
+  assert.deepEqual((await list(store)).map((e) => e.name), ['unrelated']);
+});
+
+test('Attachments: cloud downloads come from Bitwarden only', () => {
+  const at = (link) => att.downloadUrl('https://vault.bitwarden.com', link, UUID, 'att1');
+  assert.ok(at('https://bitwarden.blob.core.windows.net/attachments/a?sig=1'));
+  for (const bad of ['https://192.168.1.1/x', 'https://evilbitwarden.com/x', 'http://bitwarden.blob.core.windows.net/x']) assert.throws(() => at(bad));
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n', e); }

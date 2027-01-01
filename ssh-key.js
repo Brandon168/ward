@@ -29,7 +29,7 @@ export async function fingerprint(publicBlob) {
 
 // The stored fields for an OpenSSH private key file.
 export async function parseSshKey(text) {
-  const body = String(text).match(/-----BEGIN OPENSSH PRIVATE KEY-----([A-Za-z0-9+/=\s]+)-----END OPENSSH PRIVATE KEY-----/)?.[1];
+  const [pem, body] = String(text).match(/-----BEGIN OPENSSH PRIVATE KEY-----([A-Za-z0-9+/=\s]+)-----END OPENSSH PRIVATE KEY-----/) || [];
   if (!body) throw new Error('Paste a private key in OpenSSH format (-----BEGIN OPENSSH PRIVATE KEY-----)');
   const data = unb64(body.replace(/\s/g, ''));
   if (td.decode(data.subarray(0, MAGIC.length)) !== MAGIC) throw new Error('Damaged key');
@@ -37,7 +37,7 @@ export async function parseSshKey(text) {
   r.str(); r.str(); r.str(); // cipher, kdf, kdf options
   if (r.num() !== 1) throw new Error('The file holds more than one key');
   const blob = r.str(), type = td.decode(reader(blob).str());
-  return { privateKey: String(text).trim() + '\n', publicKey: `${type} ${b64(blob)}`, keyFingerprint: await fingerprint(blob) };
+  return { privateKey: pem + '\n', publicKey: `${type} ${b64(blob)}`, keyFingerprint: await fingerprint(blob) };
 }
 
 export async function generateSshKey(comment = '') {
