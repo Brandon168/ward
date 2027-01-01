@@ -25,7 +25,10 @@ final class Handler: NSObject, NSExtensionRequestHandling {
         case "unlock":
             let key: VaultKey
             if let password = request["password"] as? String { key = try state.unlock(password:password) }
-            else { key = try state.biometric(store) }
+            else {
+                guard store.settings().biometrics else { throw Failure.authentication }
+                key = try state.biometric(store)
+            }
             let vault = try Vault(state,key)
             let page = try vault.widen(site)
             let eligible = vault.rules.blocks(site.host) ? [] :

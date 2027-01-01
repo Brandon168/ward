@@ -122,7 +122,7 @@ struct ItemDetailView: View {
         if !item.notes.isEmpty {
             Section("Notes") {
                 HStack(alignment: .top) {
-                    Text(item.notes).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(item.notes).textSelection(.enabled).privacySensitive().frame(maxWidth: .infinity, alignment: .leading)
                     CopyButton("Copy notes") { await model.copy(.notes, of: item.id) }
                 }
                 .wardRow()

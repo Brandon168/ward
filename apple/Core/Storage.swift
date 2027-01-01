@@ -68,6 +68,9 @@ struct Keychain {
         var q = query(name)
         q[kSecValueData as String] = data
         if biometric {
+            // Replace any stale biometric item (for example after biometryCurrentSet invalidation)
+            // without touching deviceKey()'s race-safe non-biometric add.
+            _ = SecItemDelete(query(name) as CFDictionary)
             guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
                                                             .biometryCurrentSet, nil) else {
                 wardAuth.error("keychain acl unavailable")

@@ -38,7 +38,11 @@ struct SendFile {
         guard status == kCCSuccess, let cryptor = ref else { throw Failure.invalid }
         defer { CCCryptorRelease(cryptor) }
         let header = "--\(upload.boundary)\r\nContent-Disposition: form-data; name=\"data\"; filename=\"\(filename)\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        #if os(iOS)
+        try Data(header.utf8).write(to:upload.url,options:[.withoutOverwriting,.completeFileProtection])
+        #else
         try Data(header.utf8).write(to:upload.url,options:.withoutOverwriting)
+        #endif
         let output = try FileHandle(forWritingTo:upload.url)
         defer { try? output.close() }
         let start = try output.seekToEnd()

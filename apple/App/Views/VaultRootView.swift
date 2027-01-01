@@ -201,7 +201,7 @@ private struct SheetContent: View {
                 case .edit(let item): ItemEditView(model: model, item: item)
                 case .generator: GeneratorView(email: model.account?.email ?? "", copy: { model.copy($0) })
                 case .settings: SettingsView(model: model)
-                case .file(let url): FilePreview(url: url).ignoresSafeArea()
+                case .file(let url): FilePreview(url: url).ignoresSafeArea().onDisappear { FilePreview.cleanup(url) }
                 }
             }
         }
