@@ -46,6 +46,13 @@ assert.deepEqual(strip({ id: '1', name: 'Org', raw: { edit: false }, key: 'k', n
   assert.equal(hasInvocation(new Uint8Array(frame('OtherTarget', [note(12)]))), true, 'unknown target fails safe to /sync');
   assert.equal(hasInvocation(new Uint8Array([0x05, 0x95, 0x01, 0x80, 0xc0, 0xa0])), true, 'minimal/ambiguous invocation fails safe to /sync');
   assert.equal(hasInvocation(new Uint8Array(frame('ReceiveMessage', [note(12), note(0)]))), true, 'mixed args fails safe to /sync');
+  // Deeply nested MessagePack arrays (>32 levels) inside an invocation frame must not overflow the call stack (#20)
+  const nested = new Uint8Array(202);
+  nested[0] = 0x92; nested[1] = 0x01; // invocation frame (type 1) whose second element is nested 200 deep
+  nested.fill(0x91, 2, 201);
+  nested[201] = 0x01;
+  const framedNested = new Uint8Array([202 | 0x80, 1, ...nested]);
+  assert.equal(hasInvocation(framedNested), true, 'deeply nested MessagePack frame fails safe without RangeError');
 }
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7'), /digits/i);
 await assert.rejects(bw.totp('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=100000'), /digits/i);
@@ -2477,6 +2484,18 @@ for (const pw of ['wrong', 'right']) {
     });
     await expPop.api.start();
     assert.ok(textOf(expPop.app).includes('Master password') && textOf(expPop.app).includes('every 14 days'), 'expired local PIN shows master password form');
+    // Removing a locked vault wipes its offline queue even when queued was never loaded (#16)
+    const rmPop = makePopup('', {
+      local: { accounts: [{ ...popupAccount('q1'), lastSync: Date.now(), protectedKey: 'enc' }], 'q1:queue': [{ id: 'op1', enc: '2.iv|ct|mac' }] },
+    });
+    await rmPop.api.start();
+    buttonsOf(rmPop.app, 'Vaults')[0].onclick();
+    const rmBtn = buttonsOf(rmPop.app, 'Remove')[0];
+    assert.ok(rmBtn, 'locked Vaults screen shows Remove button');
+    rmBtn.onclick();
+    await rmBtn.onclick();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(rmPop.local.data.get('q1:queue'), undefined, 'removing a locked vault wipes its offline queue');
   }
   // Settings: clearing off means no clear request
   up.api.settingsView();
