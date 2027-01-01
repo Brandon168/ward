@@ -238,6 +238,19 @@ func safariSendFlow(_ vault: Vault, store: Storage) async throws {
     _ = try await run("chunk",["ticket":continuationTicket,"transfer":contTransfer,"index":1,"bytes":Data(repeating:6,count:32).base64EncodedString()])
     let contUploaded = try await run("create",["ticket":continuationTicket,"name":"slow","filename":"slow.bin","chunks":2,"transfer":contTransfer])
     try check(contUploaded.rows("items").first?.str("content") == "slow.bin")
+    // Chunk index >= 400 is rejected; aged ticket >30 min old is rejected even with valid chunk 0.
+    await deny("chunk",["transfer":UUID().uuidString,"index":400,"bytes":Data(repeating:1,count:16).base64EncodedString()])
+    let ancientTicket = try Selection(target:target,tab:1,version:state.version,key:key.bytes,
+                                      until:Date().addingTimeInterval(-1),uptime:ProcessInfo.processInfo.systemUptime - 1900).seal(store)
+    let ancientTransfer = UUID().uuidString
+    let ancientDir = FileManager.default.temporaryDirectory.appendingPathComponent("WardSend").appendingPathComponent(ancientTransfer)
+    defer { try? FileManager.default.removeItem(at:ancientDir) }
+    try FileManager.default.createDirectory(at:ancientDir,withIntermediateDirectories:true)
+    let ancientKey = SymmetricKey(data:Data(HMAC<SHA256>.authenticationCode(
+        for:Data(("WardSend/" + ancientTransfer + "/" + ancientTicket).utf8),using:store.key)))
+    try AES.GCM.seal(Data(repeating:5,count:32),using:ancientKey,authenticating:Data("0".utf8)).combined!
+        .write(to:ancientDir.appendingPathComponent("0"))
+    await deny("chunk",["ticket":ancientTicket,"transfer":ancientTransfer,"index":1,"bytes":Data(repeating:6,count:32).base64EncodedString()])
     _ = try await run("delete",["id":id])
     try store.revoke()
     await deny("list",[:])

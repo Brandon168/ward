@@ -203,6 +203,14 @@ struct TransferView: View {
 // A decrypted attachment, previewed with the system's viewer and its share button.
 struct FilePreview: UIViewControllerRepresentable {
     let url: URL
+    static func cleanup(_ url: URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("WardFiles", isDirectory: true).standardizedFileURL
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        guard parent.deletingLastPathComponent() == root else { return }
+        try? FileManager.default.removeItem(at: parent)
+    }
+    // Once the sheet is gone, not onDisappear: a full-screen share or markup over it still needs the file.
+    static func dismantleUIViewController(_ controller: UINavigationController, coordinator: Source) { cleanup(coordinator.url) }
     final class Source: NSObject, QLPreviewControllerDataSource {
         let url: URL
         init(_ url: URL) { self.url = url }

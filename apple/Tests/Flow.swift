@@ -222,6 +222,7 @@ func measure<T>(_ name: String, _ block: () throws -> T) rethrows -> T {
         refuses { _ = try otpDetails("JBSWY3DPEHPK3PXP",now:-1) }
         refuses { _ = try otpDetails("JBSWY3DPEHPK3PXP",now:.nan) }
         refuses { _ = try otpDetails("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=0",now:59) }
+        refuses { _ = try otpDetails("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1",now:59) }
         let pk = try item.passkeys()[0], hash = Data("challenge".utf8).digest
         let assertion = try measure("Passkey") { try pk.sign(rp:site.host,hash:hash) }
         let secret = try key.text(item.login.rows("fido2Credentials")[0].str("keyValue"))

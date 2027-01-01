@@ -220,18 +220,26 @@ private func attachmentTests() async throws {
             return (200, [:])
         case ("GET", ""): return (200, raw)
         case ("GET", "/attachment/abc123"):
-            return (200, ["id":"abc123", "url":"https://files.example/t/abc123?token=x", "key":meta.str("key")])
+            return (200, ["id":"abc123", "url":"https://vault.example/attachments/\(itemId)/abc123?token=x", "key":meta.str("key")])
         case ("DELETE", "/attachment/abc123"): return (200, [:])
         default: return (404, [:])
         }
     }
     var client = Attachments(server:server)
     client.fetch = { url in
-        try expect(url.host == "files.example")
+        try expect(url.host == "vault.example")
         let file = folder.appendingPathComponent(UUID().uuidString)
         try stored.write(to:file)
         return (200, file)
     }
+    // Self-hosted servers pin downloads to server.origin + /attachments/<cipher>/<attachment>; cloud allows Bitwarden blob hosts.
+    try expect(fails { _ = try Attachments.downloadURL(server:server, link:"https://files.example/t/abc123?token=x", cipher:itemId, attachment:"abc123") } as? Failure == .address)
+    let pinned = try Attachments.downloadURL(server:server, link:"http://wrong.example/attachments/\(itemId)/abc123?jwt=1", cipher:itemId, attachment:"abc123")
+    try expect(pinned.absoluteString == "https://vault.example/attachments/\(itemId)/abc123?jwt=1")
+    let cloud = try Server("https://vault.bitwarden.com")
+    let cloudUrl = try Attachments.downloadURL(server:cloud, link:"https://bitwarden.blob.core.windows.net/attachments/a", cipher:itemId, attachment:"abc123")
+    try expect(cloudUrl.host == "bitwarden.blob.core.windows.net")
+    try expect(fails { _ = try Attachments.downloadURL(server:cloud, link:"https://evil.example/a", cipher:itemId, attachment:"abc123") } as? Failure == .address)
     var tokens = try ["access_token":"t", "refresh_token":"r"].json()
     let item = try Item(raw, user:userKey, orgs:[:])
     _ = try await client.upload(SendFile(url:source), to:item, tokens:&tokens)

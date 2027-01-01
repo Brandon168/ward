@@ -95,7 +95,7 @@ extension Vault {
                     identities.append(ASOneTimeCodeCredentialIdentity(serviceIdentifier:service,label:user,recordIdentifier:item.id))
                 }
             }
-            for pk in (try? item.passkeys()) ?? [] {
+            for pk in (try? item.passkeys()) ?? [] where !item.rules.blocks(pk.rp.lowercased()) {
                 identities.append(ASPasskeyCredentialIdentity(relyingPartyIdentifier:pk.rp,userName:pk.user,
                                     credentialID:pk.id,userHandle:pk.handle,recordIdentifier:item.id))
             }
