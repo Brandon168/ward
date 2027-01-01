@@ -15,8 +15,12 @@ const te = new TextEncoder();
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export const PASSWORD_EVERY_DAYS = 14; // like 1Password: the master password is still needed now and then
-// Is the master password due? passwordAt: when it was last typed (login or password unlock); never typed counts as due.
-export const passwordDue = (passwordAt, now = Date.now()) => now - (passwordAt || 0) > PASSWORD_EVERY_DAYS * 864e5;
+// Is the master password due? passwordAt: when it was last typed (login or password unlock); never typed or clock rollback counts as due.
+export const passwordDue = (passwordAt, now = Date.now()) => {
+  if (!Number.isFinite(passwordAt) || passwordAt <= 0 || !Number.isFinite(now)) return true;
+  const age = now - passwordAt;
+  return age < 0 || age > PASSWORD_EVERY_DAYS * 864e5;
+};
 
 // Wrapping key from a PRF output. info binds it to this credential.
 export async function wrappingKey(prfOutput, credId) {
