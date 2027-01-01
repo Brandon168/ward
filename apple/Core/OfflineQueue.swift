@@ -38,7 +38,9 @@ struct ReplayReport: Equatable {
 // first (pending()), or the second will undo it.
 struct OfflineQueue {
     static let filename = "ward.queue"
-    private struct State: Codable { var queue = [Mutation]() }
+    // What the server called an item made offline, and its latest revision.
+    struct Named: Codable, Equatable { var id: String, revision: String? }
+    private struct State: Codable { var queue = [Mutation](); var named: [String:Named]? }
     let folder: URL
     private let file: SealedFile
 
@@ -48,13 +50,18 @@ struct OfflineQueue {
     }
 
     func pending() throws -> [Mutation] { try file.read(State.self)?.queue ?? [] }
-    private func change(_ body: (inout [Mutation]) throws -> Void) throws {
+    private func change(_ body: (inout [Mutation]) throws -> Void) throws { try edit { try body(&$0.queue) } }
+    private func edit(_ body: (inout State) throws -> Void) throws {
         try file.update(State.self) { stored in
             var state = stored ?? State()
-            try body(&state.queue)
-            stored = state.queue.isEmpty ? nil : state
+            try body(&state)
+            stored = state.queue.isEmpty && state.named?.isEmpty != false ? nil : state
         }
     }
+    // Items created on the server while the vault still lists them under their local id: the connection
+    // dropped before the next sync. Kept until one succeeds, so edits made meanwhile reach the right item.
+    func named() throws -> [String:Named] { try file.read(State.self)?.named ?? [:] }
+    func synced() throws { if try !named().isEmpty { try edit { $0.named = nil } } }
 
     // Returns the local id to use for later changes to the new item.
     @discardableResult
@@ -66,12 +73,15 @@ struct OfflineQueue {
     }
     func update(_ cipher: String, body: Object) throws {
         let data = try body.json()
-        let revision = body["lastKnownRevisionDate"] as? String
+        let named = try named()[cipher], cipher = named?.id ?? cipher
+        let revision = named.map(\.revision) ?? body["lastKnownRevisionDate"] as? String
         // Without a revision there is nothing to check an overwrite against.
         guard cipher.hasPrefix("local-") || revision?.isEmpty == false else { throw Failure.invalid }
         try change { $0.append(Mutation(kind:.update, cipher:cipher, body:data, revision:revision)) }
     }
     func add(_ kind: Mutation.Kind, _ cipher: String, revision: String?, favorite: Bool? = nil) throws {
+        let named = try named()[cipher], cipher = named?.id ?? cipher
+        let revision = named.map(\.revision) ?? revision
         guard kind != .create, kind != .update, (kind == .favorite) == (favorite != nil),
               cipher.hasPrefix("local-") || revision?.isEmpty == false else { throw Failure.invalid }
         try change { $0.append(Mutation(kind:kind, cipher:cipher, favorite:favorite, revision:revision)) }
@@ -129,17 +139,21 @@ struct OfflineQueue {
                 try check()
                 switch outcome {
                 case .done(let cipher, let revision):
-                    try change { queue in
+                    try edit { state in
                         // Wiped or discarded meanwhile: don't write it back.
-                        guard queue.contains(where:{ $0.id == op.id }) else { return }
-                        queue.removeAll { $0.id == op.id }
-                        for i in queue.indices where queue[i].cipher == op.cipher {
+                        guard state.queue.contains(where:{ $0.id == op.id }) else { return }
+                        state.queue.removeAll { $0.id == op.id }
+                        if op.kind == .create, let cipher { state.named = (state.named ?? [:]).merging([op.cipher:Named(id:cipher,revision:revision)]) { $1 } }
+                        else if let revision, let name = state.named?.first(where:{ $0.value.id == op.cipher && $0.value.revision == op.revision })?.key {
+                            state.named?[name]?.revision = revision
+                        }
+                        for i in state.queue.indices where state.queue[i].cipher == op.cipher {
                             if op.kind == .create, let cipher {
-                                queue[i].cipher = cipher
-                                queue[i].revision = revision
-                            } else if queue[i].revision == op.revision, let revision {
+                                state.queue[i].cipher = cipher
+                                state.queue[i].revision = revision
+                            } else if state.queue[i].revision == op.revision, let revision {
                                 // Our own change moved the revision; later ones were made on top of it.
-                                queue[i].revision = revision
+                                state.queue[i].revision = revision
                             }
                         }
                     }

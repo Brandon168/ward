@@ -20,8 +20,7 @@ extension Vault {
 extension Site {
     // A saved address as shown in a row: the host and port as typed.
     static func label(_ uri: String) -> String {
-        guard saved(uri) != nil else { return uri }
-        let rest = uri.range(of:"://").map { uri[$0.upperBound...] } ?? uri[...]
+        let rest = uri.range(of:"^[a-z][a-z0-9_+.-]*://",options:[.regularExpression,.caseInsensitive]).map { uri[$0.upperBound...] } ?? uri[...]
         let host = rest.prefix { !"/?#".contains($0) }
         return (host.split(separator:"@").last.map(String.init) ?? uri).lowercased()
     }

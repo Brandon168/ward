@@ -235,7 +235,9 @@ final class Gate: UIView, UITextFieldDelegate {
             pinSwitch = button
         }
         pinSwitch?.isHidden = !ready
-        usePIN(ready)
+        // Already typing the master password: leave it there, with the PIN one tap away.
+        if ready && !usingPIN && password.text?.isEmpty == false { pinSwitch?.setTitle("Use PIN",for:.normal) }
+        else if ready != usingPIN { usePIN(ready) }
     }
     private func usePIN(_ on: Bool) {
         usingPIN = on
@@ -360,6 +362,8 @@ final class Gate: UIView, UITextFieldDelegate {
             completion()
         }
     }
+    // Nothing typed waits on the locked screen for whoever opens the app next.
+    func forgetTyped() { password.text = nil }
     // Instant reset used on lock/background so nothing can ever animate or linger on lock.
     func cancelUnlockAnimation() {
         unlockPhase = .idle

@@ -20,7 +20,7 @@ final class Handler: NSObject, NSExtensionRequestHandling {
         if request.str("action") == "send" {
             return try await SendBridge.run(request,store:store,target:target,tab:tab)
         }
-        guard let state = try store.read() else { throw Failure.locked }
+        guard let state = try store.read()?.ruled(store) else { throw Failure.locked }
         switch request.str("action") {
         case "unlock":
             let key: VaultKey

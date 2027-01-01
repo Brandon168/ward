@@ -64,6 +64,15 @@ extension VaultSettings {
     }
 }
 
+extension Snapshot {
+    // Blocked sites and matching are for every account; a snapshot may hold what they were when it was last opened.
+    func ruled(_ store: Storage) -> Snapshot {
+        var state = self
+        state.rules = store.settings().rules
+        return state
+    }
+}
+
 extension Storage {
     private var settingsFile: SealedFile {
         SealedFile(url:root.appendingPathComponent("ward.settings"), key:key, purpose:"ward.settings.v1")

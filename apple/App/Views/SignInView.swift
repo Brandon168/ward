@@ -49,6 +49,7 @@ struct TwoStep: Equatable {
     func stop() {
         task?.cancel()
         securityKey?.cancel()
+        securityKey = nil
         password = ""
         code = ""
     }
@@ -60,6 +61,9 @@ struct TwoStep: Equatable {
         send("twoStep", ["challenge": step.challenge, "provider": provider, "code": code.trimmingCharacters(in: .whitespaces)])
     }
     func restart() {
+        task?.cancel()
+        securityKey?.cancel()
+        securityKey = nil
         step = nil
         code = ""
         problem = nil
@@ -99,7 +103,10 @@ struct TwoStep: Equatable {
         securityKey = request
         Task {
             do {
-                code = try await request.run(server: step.server, challenge: step.webauthn, anchor: anchor)
+                let answer = try await request.run(server: step.server, challenge: step.webauthn, anchor: anchor)
+                // Backed out, or asked again, while the key was answering.
+                guard securityKey === request, self.step?.challenge == step.challenge else { return }
+                code = answer
                 submit()
             } catch {
                 if let why = error as? Failure, case .cancelled = why { return }

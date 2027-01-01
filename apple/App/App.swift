@@ -492,6 +492,7 @@ final class Host: UIViewController {
         Session.forgetFiles()
         cancelDismissingGate()
         gate?.cancelUnlockAnimation()
+        gate?.forgetTyped()
         _ = queueLock()
         guard showing, signIn == nil, Storage.hasSnapshot else { return }
         showGate(biometrics:eligibility == .ready ? true : nil, note:eligibility.flatMap { self.note(for:$0) })
@@ -631,6 +632,7 @@ final class Host: UIViewController {
         policy.didEnterBackground()
         cancelUnlock(resetUI:true)
         gate?.clearStatus()
+        gate?.forgetTyped()
         eligibility = nil
         stopLive()
     }

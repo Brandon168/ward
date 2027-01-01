@@ -766,7 +766,10 @@ enum CopyField: Sendable { case username, password, totp, notes }
     }
     func health() async -> VaultHealth? {
         let run = epoch
-        do { return try await backend.health() } catch { fail(error, run); return nil }
+        do {
+            let found = try await backend.health()
+            return run == epoch ? found : nil
+        } catch { fail(error, run); return nil }
     }
     func exportVault(csv: Bool) async -> (data: Data, omitted: Int)? {
         let run = epoch

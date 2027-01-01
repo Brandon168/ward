@@ -112,7 +112,10 @@ extension Vault {
             state.tokens = try key.encrypt(tokens)
             if report.offline { throw Failure.network }
         }
+        let named = try queue.named()
         try await fetch(server)
+        try queue.synced()
+        report.created.merge(named.mapValues(\.id)) { a, _ in a }
         try overlay(queue)
         return report
     }
@@ -154,12 +157,13 @@ extension Vault {
     }
     // Waiting changes go first. True when the server can't be reached.
     private mutating func drain(_ server: Server, _ queue: OfflineQueue) async throws -> (offline: Bool, created: [String:String]) {
-        guard try !queue.pending().isEmpty else { return (false,[:]) }
+        guard try !queue.pending().isEmpty || !queue.named().isEmpty else { return (false,[:]) }
         do { return (false, try await synchronize(server, queue:queue).created) }
         catch Failure.network { return (true,[:]) }
     }
     private func decided(_ id: String, _ queue: OfflineQueue) throws {
         // A change to this item is waiting for a decision: don't stack more on it.
+        let id = try queue.named()[id]?.id ?? id
         guard try !queue.pending().contains(where:{ $0.cipher == id && $0.problem != nil }) else { throw Failure.conflict }
     }
 
@@ -168,7 +172,7 @@ extension Vault {
         var input = input
         var id = input.str("id")
         // Our own waiting changes move the revision when they are sent; that isn't someone else's edit.
-        let ours = try queue.pending().contains { $0.cipher == id }
+        let ours = try queue.pending().contains { $0.cipher == id } || queue.named()[id] != nil
         let current = try !id.isEmpty && input.str("revision") == any(id).raw.str("revisionDate")
         let drained = try await drain(server, queue)
         if let named = drained.created[id] { id = named; input["id"] = named }

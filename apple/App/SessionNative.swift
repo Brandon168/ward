@@ -28,6 +28,7 @@ extension Session {
         return try await write { vault,server,queue in
             let id = try await vault.save(input,server:server,queue:queue)
             if let chosen = input["collectionIds"] as? [String], !id.hasPrefix("local-"),
+               !(try vault.find(id).raw.str("organizationId").isEmpty), // a copy of a shared item is personal
                Set(chosen) != Set(try vault.find(id).raw["collectionIds"] as? [String] ?? []) {
                 try await vault.setCollections(id,chosen,server:server)
             }

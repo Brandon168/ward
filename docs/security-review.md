@@ -193,5 +193,7 @@ vercel-labs/deepsec over the extension and the iOS app, each finding checked aga
 | iOS | Attachment downloads and queue replays went on after a lock | They stop, and a partial file is removed |
 | iOS | "Keep theirs" left later edits that carried the discarded change; a 408 counted as a refusal | Drops all of the item's queued edits; retried |
 | iOS | A blocked site with a trailing dot was not blocked; a page's password rules could spell out most of a generated password; one setting missing from an older record reset them all | Fixed |
+| iOS | An item made offline lost later edits if the connection dropped between its upload and the next sync | The queue keeps the server's id until a sync succeeds |
+| iOS | A typed password stayed on the locked screen; AutoFill and Safari used another account's older blocked sites; the AutoFill list kept the vault in memory; a security key answer after Back still signed in; copying a shared item failed after creating it | Fixed |
 
 Still open: M4 and W-M4 above. Not bugs: a passkey `rpId` that is a parent of the page's host (WebAuthn allows it).

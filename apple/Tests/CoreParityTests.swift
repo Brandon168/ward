@@ -510,8 +510,14 @@ private func queueTests() async throws {
     fake.offline = false
     let order = try queue.pending().map(\.id)
     report = try await queue.replay(server, tokens:&tokens)
-    try expect(report.applied == order && report.stopped.isEmpty && queue.pending().isEmpty && !exists(file))
+    try expect(report.applied == order && report.stopped.isEmpty && queue.pending().isEmpty)
     let made = report.created[local]!
+    // The connection drops before the sync: an edit under the local id still goes to the item the server made.
+    try queue.add(.favorite, local, revision:"local", favorite:false)
+    try expect(queue.pending().map(\.cipher) == [made] && queue.pending()[0].revision == fake.ciphers[made]!.str("revisionDate"))
+    try queue.discard(queue.pending()[0].id)
+    try queue.synced()
+    try expect(!exists(file))
     try expect(fake.writes == ["POST ", "PUT \(made)/partial", "PUT \(a)", "PUT \(a)/archive", "PUT \(a)/unarchive",
                                "PUT \(a)/delete", "PUT \(a)/restore", "PUT \(a)/partial"])
     try expect(userKey.text(fake.ciphers[a]!.str("name")) == "A2" && fake.ciphers[a]!.str("folderId") == "f1")

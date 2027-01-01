@@ -18,6 +18,13 @@ final class Provider: ASCredentialProviderViewController {
         super.viewIsAppearing(animated)
         focus()
     }
+    // The list's rows hold this controller and the open vault: let go of both.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard finished else { return }
+        content?.removeFromSuperview()
+        content = nil
+    }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appear()
@@ -67,7 +74,7 @@ final class Provider: ASCredentialProviderViewController {
             do {
                 let (state,ask) = try await Task.detached { () throws -> (Snapshot,Bool) in
                     let store = try Storage.shared()
-                    guard let state = try store.read() else { throw Failure.locked }
+                    guard let state = try store.read()?.ruled(store) else { throw Failure.locked }
                     return (state, Storage.biometrics && store.settings().biometrics)
                 }.value
                 var key: VaultKey?
