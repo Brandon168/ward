@@ -374,6 +374,7 @@ console.log('ward hardening checks ok');
   assert.equal(touch.passwordDue(Date.now()), false, 'typed now: not due');
   assert.equal(touch.passwordDue(Date.now() - 13 * 864e5), false, '13 days: not due');
   assert.equal(touch.passwordDue(Date.now() - 15 * 864e5), true, '15 days: due');
+  assert.equal(touch.passwordDue(Date.now() + 60e3), true, 'clock rollback (future passwordAt): due');
   assert.equal(touch.passwordDue(undefined), true, 'never typed: due');
   assert.equal(rec.passwordAt, undefined, 'enrolling cannot reset the password timer');
   mockCreds.get = async () => ({ getClientExtensionResults: () => ({ prf: {} }) });
@@ -400,10 +401,14 @@ console.log('touch id checks ok');
   const sGot = new Map(await pin.unlockKeys(sRec, '1234', 0)); // session PIN does not expire on passwordAt=0
   assert.deepEqual(sGot.get('a'), k1);
   assert.deepEqual(sGot.get('b'), k2);
-  // Single-char PIN works (no arbitrary length rules)
-  const shortRec = await pin.createRecord('7', [['a', k1]], { persist: false, kdfOpts: { iterations: 1000 } });
+  // Single-char session PIN works; disk-persisted PIN requires >= 6 characters; KDF bounds enforced (#7)
+  const shortRec = await pin.createRecord('7', [['a', k1]], { persist: false, kdfOpts: { iterations: 100_000 } });
   assert.deepEqual((await pin.unlockKeys(shortRec, '7'))[0][1], k1);
   await assert.rejects(pin.createRecord('', [['a', k1]]), /Enter a PIN/);
+  await assert.rejects(pin.createRecord('12345', [['a', k1]], { persist: true }), /at least 6 characters/);
+  await assert.rejects(pin.createRecord('1234', [['a', k1]], { persist: false, kdfOpts: { iterations: 1000 } }), /out of bounds/);
+  await assert.rejects(pin.unlockKeys({ ...shortRec, iterations: 1 }, '7'), /not set up|out of bounds/);
+  await assert.rejects(pin.unlockKeys({ ...shortRec, iterations: 5_000_000 }, '7'), /not set up|out of bounds/);
   // Wrong PIN and AAD mismatch
   await assert.rejects(pin.unlockKeys(sRec, '9999'), (e) => e.wrongPin === true);
   const swapped = { ...sRec, wrapped: { a: sRec.wrapped.b, b: sRec.wrapped.a } };
@@ -439,6 +444,28 @@ console.log('touch id checks ok');
   const fifthLocal = await pin.recordPinFail(local, session, true);
   assert.equal(fifthLocal.wiped, true, '5th wrong local PIN wipes pinUnlock');
   assert.ok(!local.d.has('pinUnlock') && !local.d.has('pinFails'));
+  // attemptUnlock counts fails before KDF: concurrent wrong guesses cannot exceed MAX_PIN_FAILS (#7)
+  {
+    const l2 = mem(), s2 = mem();
+    await pin.savePin(l2, s2, shortRec);
+    let lock = Promise.resolve();
+    const withLock = (fn) => (lock = lock.then(fn, fn));
+    const results = await Promise.all(Array.from({ length: 7 }, (_, idx) =>
+      pin.attemptUnlock(l2, s2, `bad${idx}`, 0, withLock).then(() => 'ok', (e) => e)));
+    assert.ok(results.every((r) => r instanceof Error), 'all concurrent wrong guesses fail');
+    assert.ok(results.some((r) => r.wiped === true), 'reaching 5 fails wipes pinUnlock');
+    assert.equal(await pin.readPin(l2, s2), null, 'pinUnlock is wiped after concurrent guesses');
+    // Aborted 5th attempt (pinFails already at 5 in storage) is rejected immediately by readPin/attemptUnlock
+    await pin.savePin(l2, s2, shortRec);
+    await s2.set({ pinFails: 5 });
+    assert.equal(await pin.readPin(l2, s2), null, 'readPin wipes stale record with pinFails >= 5');
+    // 5th attempt with the RIGHT PIN still succeeds and resets pinFails
+    await pin.savePin(l2, s2, shortRec);
+    await s2.set({ pinFails: 4 });
+    const unlocked5 = await pin.attemptUnlock(l2, s2, '7', 0, withLock);
+    assert.deepEqual(unlocked5[0][1], k1, '5th attempt with correct PIN succeeds');
+    assert.equal(s2.d.get('pinFails'), undefined, 'successful 5th attempt resets pinFails');
+  }
   // prunePinAccount
   await pin.savePin(local, session, sRec);
   const afterA = await pin.prunePinAccount(local, session, 'a');
@@ -2426,7 +2453,7 @@ for (const pw of ['wrong', 'right']) {
     // 0.24.0: PIN unlock gate, 5-strike wipe, lockAll preserving session PIN, and local PIN 14-day expiry.
     const pinKey = new Uint8Array(64).fill(9);
     const pinEnc = await bw.encrypt(JSON.stringify(allyItems.map((i) => ({ ...i, a: 'p1' }))), pinKey);
-    const fastSessionPin = await pin.createRecord('4242', [['p1', pinKey]], { persist: false, kdfOpts: { iterations: 1000 } });
+    const fastSessionPin = await pin.createRecord('4242', [['p1', pinKey]], { persist: false, kdfOpts: { iterations: 100_000 } });
     const oldPwAt = Date.now() - 20 * 864e5;
     const pinPop = makePopup('', {
       local: { accounts: [{ ...popupAccount('p1'), lastSync: Date.now(), protectedKey: 'enc' }], 'p1:index4': pinEnc, passwordAt: oldPwAt },
@@ -2439,13 +2466,13 @@ for (const pw of ['wrong', 'right']) {
     // Wrong PIN increments pinFails and shows attempts left
     inputs(pForm)[0].value = '0000';
     await pForm.listeners.submit({ preventDefault() {} });
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 80));
     assert.equal(pinPop.session.data.get('pinFails'), 3, 'wrong PIN increments pinFails');
     assert.ok(textOf(pinPop.app).includes('2 attempts left'), 'shows remaining attempts');
     // Correct PIN unlocks vault, resets pinFails, does NOT reset passwordAt, and renders vaultView with Fill
     inputs(pForm)[0].value = '4242';
     await pForm.listeners.submit({ preventDefault() {} });
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 80));
     assert.equal(pinPop.session.data.get('p1:key'), bw.b64(pinKey), 'PIN unlock publishes vault key to session');
     assert.equal(pinPop.session.data.get('pinFails'), undefined, 'successful PIN unlock resets pinFails');
     assert.equal(pinPop.local.data.get('passwordAt'), oldPwAt, 'PIN unlock never resets passwordAt');
@@ -2465,7 +2492,7 @@ for (const pw of ['wrong', 'right']) {
     const wForm = findTag(wipePop.app, 'FORM');
     inputs(wForm)[0].value = 'wrong';
     await wForm.listeners.submit({ preventDefault() {} });
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 80));
     assert.equal(wipePop.session.data.get('pinUnlock'), undefined, '5th wrong PIN wipes session pinUnlock');
     assert.equal(wipePop.session.data.get('pinFails'), undefined, '5th wrong PIN wipes pinFails');
     assert.ok(textOf(wipePop.app).includes('Master password'), 'falls back to master password form');
