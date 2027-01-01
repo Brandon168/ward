@@ -371,6 +371,7 @@ struct SendScreen: View {
                     Text(item.content)
                         .foregroundStyle(WardColor.fg)
                         .textSelection(.enabled)
+                        .privacySensitive()
                 }
                 .foregroundStyle(WardColor.fg)
             }

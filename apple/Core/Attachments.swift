@@ -147,12 +147,37 @@ struct Attachments {
         return try await server.request("/ciphers/" + item.id, tokens:&tokens)
     }
 
+    // Pin self-hosted attachment downloads to the configured server origin and
+    // /attachments/<cipher>/<attachment> path (matching desktop attachments.js).
+    // Bitwarden cloud hosts encrypted blobs on dedicated cloud storage domains.
+    static func downloadURL(server: Server, link: String, cipher: String, attachment: String) throws -> URL {
+        guard let base = URL(string: server.origin + "/"),
+              let url = URL(string: link, relativeTo: base)?.absoluteURL else { throw Failure.address }
+        if ["https://vault.bitwarden.com", "https://vault.bitwarden.eu"].contains(server.origin) {
+            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !host.isEmpty else {
+                throw Failure.address
+            }
+            let cloudHost = host == "bitwarden.blob.core.windows.net"
+                || host.hasSuffix(".blob.core.windows.net")
+                || host.hasSuffix(".bitwarden.com")
+                || host.hasSuffix(".bitwarden.eu")
+            guard cloudHost else { throw Failure.address }
+            return url
+        }
+        let expected = "/attachments/\(cipher)/\(attachment)"
+        guard let range = url.path.range(of: expected) else { throw Failure.address }
+        let suffix = String(url.path[range.lowerBound...])
+        let query = url.query.map { "?\($0)" } ?? ""
+        guard let pinned = URL(string: server.origin + suffix + query) else { throw Failure.address }
+        return pinned
+    }
+
     // Writes the decrypted file to `destination`.
     func download(_ id: String, of item: Item, to destination: URL, tokens: inout Data, check: () throws -> Void = {}) async throws {
         var row = try Self.row(id, item)
         let fresh = try await server.request(try path(item, id), tokens:&tokens, check:check)
         if !fresh.str("key").isEmpty { row["key"] = fresh.str("key") }
-        guard let url = URL(string:try fresh.required("url")) else { throw Failure.invalid }
+        let url = try Self.downloadURL(server:server, link:try fresh.required("url"), cipher:item.id, attachment:id)
         let (status, file) = try await fetch(url)
         defer { try? FileManager.default.removeItem(at:file) }
         guard status == 200 else { throw Failure.server(status, "") }

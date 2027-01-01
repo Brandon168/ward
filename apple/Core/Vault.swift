@@ -30,12 +30,86 @@ struct Site {
     private static func port(_ url: URL) -> Int? {
         url.port == (url.scheme?.lowercased() == "http" ? 80 : 443) ? nil : url.port
     }
+    // Reject patterns prone to catastrophic backtracking (ReDoS): overlong patterns, backreferences, lookarounds,
+    // nested quantifiers on quantified/alternating groups, and excessive unbounded quantifiers.
+    static func safeRegex(_ pattern: String) -> Bool {
+        let chars = Array(pattern)
+        guard !chars.isEmpty, chars.count <= 512 else { return false }
+        struct Frame { var q = false; var a = false }
+        var stack = [Frame()]
+        var inClass = false, prevQuant = false, unbounded = 0
+        var lastClosed: Frame? = nil
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "\\" {
+                i += 1
+                guard i < chars.count else { return false }
+                let next = chars[i]
+                if !inClass && ((next >= "1" && next <= "9") || next == "k") { return false }
+                lastClosed = nil; prevQuant = false; i += 1; continue
+            }
+            if inClass {
+                if ch == "]" { inClass = false }
+                i += 1; continue
+            }
+            if ch == "[" { inClass = true; lastClosed = nil; prevQuant = false; i += 1; continue }
+            if ch == "(" {
+                if i + 2 < chars.count && chars[i + 1] == "?" && (chars[i + 2] == "=" || chars[i + 2] == "!" || chars[i + 2] == "<") {
+                    return false
+                }
+                stack.append(Frame())
+                lastClosed = nil; prevQuant = false; i += 1; continue
+            }
+            if ch == ")" {
+                guard stack.count > 1 else { return false }
+                let done = stack.removeLast()
+                if done.q { stack[stack.count - 1].q = true }
+                lastClosed = done; prevQuant = false; i += 1; continue
+            }
+            if ch == "|" { stack[stack.count - 1].a = true; lastClosed = nil; prevQuant = false; i += 1; continue }
+            if ch == "+" || ch == "*" || ch == "{" {
+                var repeatCount = true
+                var isUnbounded = ch != "{"
+                if ch == "{" {
+                    var j = i + 1
+                    while j < chars.count && ("0"..."9").contains(chars[j]) { j += 1 }
+                    guard j > i + 1 && j < chars.count else { lastClosed = nil; prevQuant = false; i += 1; continue }
+                    let lo = Int(String(chars[(i + 1)..<j])) ?? 0
+                    var hi: Int? = lo
+                    if chars[j] == "," {
+                        j += 1
+                        let startHi = j
+                        while j < chars.count && ("0"..."9").contains(chars[j]) { j += 1 }
+                        hi = j == startHi ? nil : (Int(String(chars[startHi..<j])) ?? Int.max)
+                    }
+                    guard j < chars.count && chars[j] == "}" else { lastClosed = nil; prevQuant = false; i += 1; continue }
+                    i = j
+                    repeatCount = (hi ?? Int.max) > 1
+                    isUnbounded = hi == nil || hi! > 32
+                }
+                if i + 1 < chars.count && chars[i + 1] == "?" { i += 1 }
+                if repeatCount {
+                    if prevQuant { return false }
+                    if let closed = lastClosed, closed.q || closed.a { return false }
+                    stack[stack.count - 1].q = true
+                    if isUnbounded { unbounded += 1; if unbounded > 6 { return false } }
+                    prevQuant = true
+                }
+                lastClosed = nil; i += 1; continue
+            }
+            if ch == "?" { lastClosed = nil; prevQuant = false; i += 1; continue }
+            lastClosed = nil; prevQuant = false; i += 1
+        }
+        return !inClass && stack.count == 1
+    }
     // The same rules as matchesPage in bw.js. Pages are always HTTPS here.
     func matches(_ uri: String, mode: Any?) -> Bool {
         let kind = mode as? Int ?? (mode == nil || mode is NSNull ? 0 : -1)
         let page = url.absoluteString
         if kind == 3 { return page == uri }
         if kind == 4 {
+            guard page.count <= 4096, Self.safeRegex(uri) else { return false }
             let rule = try? NSRegularExpression(pattern:uri,options:.caseInsensitive)
             return rule?.firstMatch(in:page,range:NSRange(page.startIndex...,in:page)) != nil
         }

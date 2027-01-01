@@ -6,6 +6,7 @@ import CryptoKit
 private struct Transfer {
     static let sweepIdleSeconds: TimeInterval = 900
     static let activeIdleSeconds: TimeInterval = 120
+    static let maxChunks = 400 // 400 * 256 KiB = 100 MiB Send file ceiling
     let folder: URL
     let key: SymmetricKey
     init(_ request: Object, ticket: String, store: Storage) throws {
@@ -32,15 +33,23 @@ private struct Transfer {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath:folder.path,isDirectory:&isDir) && isDir.boolValue
     }
+    // Verify chunk 0 authenticates under this ticket's derived key before waiving fresh-deadline checks.
+    private func ownsChunkZero() -> Bool {
+        guard let data = try? Data(contentsOf:folder.appendingPathComponent("0")),
+              let box = try? AES.GCM.SealedBox(combined:data),
+              (try? AES.GCM.open(box,using:key,authenticating:Data("0".utf8))) != nil
+        else { return false }
+        return true
+    }
     func isActive(idleLimit: TimeInterval = Self.activeIdleSeconds) -> Bool {
-        guard exists, let latest = Self.lastActivity(of:folder) else { return false }
+        guard exists, ownsChunkZero(), let latest = Self.lastActivity(of:folder) else { return false }
         return latest.timeIntervalSinceNow > -idleLimit
     }
     func touch() {
         try? FileManager.default.setAttributes([.modificationDate:Date()],ofItemAtPath:folder.path)
     }
     func write(_ request: Object) throws {
-        guard let index = request["index"] as? Int, index >= 0,
+        guard let index = request["index"] as? Int, index >= 0, index < Self.maxChunks,
               let bytes = Data(base64Encoded:request.str("bytes")), !bytes.isEmpty, bytes.count <= 262144
         else { throw Failure.invalid }
         let fm = FileManager.default
@@ -55,11 +64,15 @@ private struct Transfer {
         }
         let box = try AES.GCM.seal(bytes,using:key,authenticating:Data(String(index).utf8))
         guard let data = box.combined else { throw Failure.invalid }
+        #if os(iOS)
+        try data.write(to:folder.appendingPathComponent(String(index)),options:[.withoutOverwriting,.completeFileProtection])
+        #else
         try data.write(to:folder.appendingPathComponent(String(index)),options:.withoutOverwriting)
+        #endif
         touch()
     }
     func file(_ request: Object) throws -> SendFile {
-        guard let count = request["chunks"] as? Int, count > 0 else { throw Failure.invalid }
+        guard let count = request["chunks"] as? Int, count > 0, count <= Self.maxChunks else { throw Failure.invalid }
         return SendFile(name:try request.required("filename")) { consume in
             for index in 0..<count {
                 let data = try Data(contentsOf:folder.appendingPathComponent(String(index)))

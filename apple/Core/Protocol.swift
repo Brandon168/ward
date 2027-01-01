@@ -37,7 +37,7 @@ func safeReason(_ json: Object) -> String {
 
 // Non-secret diagnostics: stages, HTTP status codes, OSStatus values and error
 // kinds. Never log passwords, hashes, tokens, keys or email addresses.
-let wardAuth = Logger(subsystem: "org.7ven.ward", category: "auth")
+let wardAuth = Logger(subsystem: "Ward", category: "auth")
 
 extension Dictionary where Key == String, Value == Any {
     func str(_ key: String) -> String { self[key] as? String ?? "" }
@@ -226,7 +226,9 @@ struct VaultKey {
 func otpDetails(_ input: String, now: TimeInterval = Date().timeIntervalSince1970) throws -> (code: String, left: Int, period: Int) {
     var seed = input, digits = 6, period = 30, algorithm = "SHA1"
     if input.lowercased().hasPrefix("otpauth:") {
-        let query = URLComponents(string: input)?.queryItems ?? []
+        let parsed = URLComponents(string: input)
+        guard parsed?.host?.lowercased() == "totp" else { throw Failure.unsupported }
+        let query = parsed?.queryItems ?? []
         func get(_ name: String) -> String? { query.first { $0.name == name }?.value }
         seed = get("secret") ?? ""
         digits = Int(get("digits") ?? "6") ?? 0

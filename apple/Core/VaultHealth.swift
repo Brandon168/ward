@@ -73,7 +73,7 @@ struct VaultHealth: Sendable {
     static func analyze(_ items: [Item]) -> VaultHealth {
         var checked = 0, weak = [Weak](), insecure = [Entry](), missing = [Entry]()
         var byPassword = [String: [Entry]]()
-        for item in items where item.type == 1 && item.raw["viewPassword"] as? Bool != false && !(item.raw["archivedDate"] is String) {
+        for item in items where item.type == 1 && item.allowed && !(item.raw["archivedDate"] is String) {
             guard let password = try? item.key.text(item.login.str("password")) else { continue }
             checked += 1
             let entry = Entry(id:item.id, name:item.summary.str("name"), username:item.summary.str("username"))

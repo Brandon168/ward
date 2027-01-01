@@ -66,15 +66,18 @@ final class Provider: ASCredentialProviderViewController {
         work = Task {
             do {
                 let (state,ask) = try await Task.detached { () throws -> (Snapshot,Bool) in
-                    guard let state = try Storage.shared().read() else { throw Failure.locked }
-                    return (state,Storage.biometrics)
+                    let store = try Storage.shared()
+                    guard let state = try store.read() else { throw Failure.locked }
+                    return (state, Storage.biometrics && store.settings().biometrics)
                 }.value
                 var key: VaultKey?
                 if ask {
                     await self.appeared()
                     guard !self.finished else { return }
                     key = try await Task.detached { () throws -> VaultKey? in
-                        do { return try state.biometric(Storage.shared()) }
+                        let store = try Storage.shared()
+                        guard store.settings().biometrics else { return nil }
+                        do { return try state.biometric(store) }
                         catch Failure.authentication { return nil } // Password renewal due.
                         catch Failure.invalid { return nil } // No enrolled key.
                     }.value
@@ -158,8 +161,11 @@ final class Provider: ASCredentialProviderViewController {
         // An app's passkey request may name only its relying party, which iOS has checked.
         if sites.isEmpty, let rp = params?.relyingPartyIdentifier, let site = Site.named(rp) { sites = [site] }
         open { [self] vault in
-            if let blocked = sites.first(where:{ vault.rules.blocks($0.host) }), params == nil {
+            if let blocked = sites.first(where:{ vault.rules.blocks($0.host) }) {
                 return choose(blocked.host,[],note:"Ward is turned off for this site in Settings.")
+            }
+            if let rp = params?.relyingPartyIdentifier, vault.rules.blocks(rp.lowercased()) {
+                return choose(rp,[],note:"Ward is turned off for this site in Settings.")
             }
             var choices: [Choice] = []
             if let p = params {
@@ -197,6 +203,7 @@ final class Provider: ASCredentialProviderViewController {
             // iOS may still hold an identity published before the item was archived elsewhere.
             guard !item.archived else { throw Failure.changed }
             if let request = passkey, let p = identity as? ASPasskeyCredentialIdentity {
+                guard !vault.rules.blocks(p.relyingPartyIdentifier.lowercased()) else { throw Failure.changed }
                 guard let pk = try item.passkeys().first(where:{ $0.id == p.credentialID && $0.handle == p.userHandle && $0.rp == p.relyingPartyIdentifier })
                     else { throw Failure.changed }
                 try assertKey(pk,vault:vault,rp:p.relyingPartyIdentifier,hash:request.clientDataHash)
@@ -234,7 +241,7 @@ final class Provider: ASCredentialProviderViewController {
         let rp = identity.relyingPartyIdentifier
         open { [self] vault in
             let site = try Site("https://"+rp)
-            guard site.host == rp else { throw Failure.invalid }
+            guard site.host == rp, !vault.rules.blocks(site.host) else { throw Failure.invalid }
             for item in vault.items {
                 if try item.passkeys().contains(where:{ pk in pk.rp == rp && request.excludedCredentials?.contains(where:{ $0.credentialID == pk.id }) == true }) {
                     throw Failure.conflict
