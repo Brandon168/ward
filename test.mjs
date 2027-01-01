@@ -797,6 +797,17 @@ assert.deepEqual(perAccountMenu.map((i) => i.username), ['a'], 'equivalent domai
     { id: 'b9', name: 'Old', username: 'gone', password: 'p', uris: ['https://two.example'], archivedDate: '2026-12-30T12:00:00Z' }]) });
   assert.deepEqual((await sendRuntime({ bwliteMenu: true }, page)).map((i) => i.username), ['b'], 'no archived login in the menu');
   assert.equal(await sendRuntime({ bwliteFillKey: 'b:b9' }, page), null, 'nor a fill of it by key');
+  // Oversized/untrusted WebAuthn options are rejected or stripped before storing in chrome.storage.session (#12)
+  const pkSender = { tab: { id: 77, url: 'https://two.example/login' }, url: 'https://two.example/login', origin: 'https://two.example', frameId: 0, documentId: 'doc-pk' };
+  const hugeAllow = Array.from({ length: 65 }, (_, n) => ({ type: 'public-key', id: `id-${n}` }));
+  const overRes = await sendRuntime({ bwliteReq: 'pk-over', kind: 'get', options: { challenge: 'abc', rpId: 'two.example', allowCredentials: hugeAllow } }, pkSender);
+  assert.equal(overRes.fallback, true, 'rejects allowCredentials exceeding 64 descriptors');
+  const hugeUser = await sendRuntime({ bwliteReq: 'pk-user', kind: 'create', options: { challenge: 'abc', rp: { id: 'two.example', name: 'Two' }, user: { id: 'x'.repeat(200), name: 'u' }, pubKeyCredParams: [{ alg: -7, type: 'public-key' }] } }, pkSender);
+  assert.equal(hugeUser.fallback, true, 'rejects oversized user.id');
+  const bloated = await sendRuntime({ bwliteReq: 'pk-ext', kind: 'get', conditional: true, options: { challenge: 'abc', rpId: 'two.example', extensions: { credProps: true, junk: 'A'.repeat(200000) } } }, pkSender);
+  assert.equal(bloated.hold, true, 'valid request with extra extension blob is sanitized');
+  assert.deepEqual(sessionStore.data.get('cpk:77')?.options?.extensions, { credProps: true }, 'extensions stripped to credProps only in session storage');
+  await sessionStore.remove('cpk:77');
 }
 await sessionStore.set({ 'b:list': JSON.stringify([{ id: 'b1', name: 'B', username: 'b', password: 'p', totp: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7', uris: ['https://two.example'] }]) });
 const badTotpFill = await sendRuntime({ bwliteFillKey: 'b:b1' }, { tab: { id: 1 }, url: 'https://two.example/login' });
@@ -2917,7 +2928,8 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
   class El extends Node {
     constructor(tag = 'div') {
       super(); this.tagName = tag.toUpperCase(); this.dataset = {}; this.style = {}; this.children = [];
-      this.classList = { toggle() {} };
+      const cls = new Set();
+      this.classList = { toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : f ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) };
     }
     append(...xs) { this.children.push(...xs); }
     appendChild(x) { this.children.push(x); return x; }
@@ -2926,7 +2938,7 @@ assert.match(inpageSource, /userActivation && !navigator\.userActivation\.isActi
     remove() { this._removed = true; }
     get firstChild() { return this.children[0]; }
     getBoundingClientRect() { return { left: 10, top: 20, width: 200, height: 30, bottom: 50 }; }
-    attachShadow() { const r = new El('shadow'); r.elementFromPoint = () => null; return r; }
+    attachShadow() { const r = new El('shadow'); r.elementFromPoint = () => null; this._shadow = r; return r; }
   }
   class HTMLInput extends El { constructor() { super('input'); this.type = 'text'; this.value = ''; this.labels = []; this.autocomplete = ''; } }
   const field = new HTMLInput(), pw = Object.assign(new HTMLInput(), { type: 'password' });

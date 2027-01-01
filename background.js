@@ -715,7 +715,9 @@ async function qrSpot(sender) {
 
 // WebAuthn says to ignore unknown transports and descriptors of an unknown type (popup.js ids() skips those).
 const validDescriptor = (d) => d && typeof d === 'object' && typeof d.id === 'string' && d.id.length > 0 && d.id.length < 1000
-  && (d.transports === undefined || Array.isArray(d.transports) && d.transports.every((t) => typeof t === 'string'));
+  && (d.type === undefined || (typeof d.type === 'string' && d.type.length <= 32))
+  && (d.transports === undefined || (Array.isArray(d.transports) && d.transports.length <= 8
+    && d.transports.every((t) => typeof t === 'string' && t.length <= 32)));
 const supportedPasskeyOptions = (kind, o) => {
   // Every passkey here is a user-verified platform discoverable key, so timeout, userVerification and residentKey
   // are always satisfiable and unknown extensions are ignored, as WebAuthn allows. Requests for a security key,
@@ -727,14 +729,39 @@ const validPasskeyOptions = (kind, o) => {
   if (!o || typeof o !== 'object' || typeof o.challenge !== 'string' || !o.challenge.length || o.challenge.length > 16384) return false; // Google sends ~1.7k chars
   if (!supportedPasskeyOptions(kind, o)) return false;
   if (kind === 'create') return o.rp && typeof o.rp === 'object' && typeof o.rp.name === 'string' && o.rp.name.length < 1000
-    && (o.rp.id === undefined || (typeof o.rp.id === 'string' && o.rp.id.length > 0))
-    && o.user && typeof o.user === 'object' && typeof o.user.id === 'string' && o.user.id.length > 0 && typeof o.user.name === 'string'
+    && (o.rp.id === undefined || (typeof o.rp.id === 'string' && o.rp.id.length > 0 && o.rp.id.length <= 253))
+    && o.user && typeof o.user === 'object' && typeof o.user.id === 'string' && o.user.id.length > 0 && o.user.id.length <= 128
+    && typeof o.user.name === 'string' && o.user.name.length <= 256
+    && (o.user.displayName === undefined || (typeof o.user.displayName === 'string' && o.user.displayName.length <= 256))
     // an empty list means ES256 and RS256; params of an unknown type are ignored
-    && Array.isArray(o.pubKeyCredParams) && o.pubKeyCredParams.every((p) => p && typeof p === 'object' && Number.isInteger(p.alg))
+    && Array.isArray(o.pubKeyCredParams) && o.pubKeyCredParams.length <= 32
+    && o.pubKeyCredParams.every((p) => p && typeof p === 'object' && Number.isInteger(p.alg) && (p.type === undefined || (typeof p.type === 'string' && p.type.length <= 32)))
     && (!o.pubKeyCredParams.length || o.pubKeyCredParams.some((p) => p.alg === -7 && (p.type ?? 'public-key') === 'public-key'))
-    && (!o.excludeCredentials || (Array.isArray(o.excludeCredentials) && o.excludeCredentials.every(validDescriptor)));
-  return kind === 'get' && (o.rpId === undefined || (typeof o.rpId === 'string' && o.rpId.length > 0))
-    && (!o.allowCredentials || (Array.isArray(o.allowCredentials) && o.allowCredentials.every(validDescriptor)));
+    && (!o.excludeCredentials || (Array.isArray(o.excludeCredentials) && o.excludeCredentials.length <= 64 && o.excludeCredentials.every(validDescriptor)));
+  return kind === 'get' && (o.rpId === undefined || (typeof o.rpId === 'string' && o.rpId.length > 0 && o.rpId.length <= 253))
+    && (!o.allowCredentials || (Array.isArray(o.allowCredentials) && o.allowCredentials.length <= 64 && o.allowCredentials.every(validDescriptor)));
+};
+const cleanDescriptors = (list) => (Array.isArray(list) ? list.map((d) => ({ id: d.id, ...(d.type !== undefined && { type: d.type }),
+  ...(Array.isArray(d.transports) && { transports: d.transports }) })) : undefined);
+const cleanPasskeyOptions = (kind, o) => {
+  const extensions = o.extensions?.credProps ? { credProps: true } : undefined;
+  const timeout = Number.isFinite(Number(o.timeout)) ? Number(o.timeout) : undefined;
+  const out = kind === 'create'
+    ? {
+      challenge: o.challenge, ...(timeout !== undefined && { timeout }),
+      rp: { name: o.rp.name, ...(o.rp.id !== undefined && { id: o.rp.id }) },
+      user: { id: o.user.id, name: o.user.name, ...(o.user.displayName !== undefined && { displayName: o.user.displayName }) },
+      pubKeyCredParams: o.pubKeyCredParams.map((p) => ({ alg: p.alg, ...(p.type !== undefined && { type: p.type }) })),
+      ...(o.excludeCredentials && { excludeCredentials: cleanDescriptors(o.excludeCredentials) }),
+      ...(extensions && { extensions }),
+    }
+    : {
+      challenge: o.challenge, ...(timeout !== undefined && { timeout }),
+      ...(o.rpId !== undefined && { rpId: o.rpId }),
+      ...(o.allowCredentials && { allowCredentials: cleanDescriptors(o.allowCredentials) }),
+      ...(extensions && { extensions }),
+    };
+  return JSON.stringify(out).length <= 32768 ? out : null;
 };
 
 // Two-step login with a security key. The popup keeps the half-done login in session storage (`twostep`, memory only,
@@ -1014,11 +1041,15 @@ async function otpFor(tabId, url, tabUrl) {
   return { r, v, item };
 }
 async function otpCode(sender) {
+  const version = stateVersion;
   const found = await otpFor(sender.tab.id, sender.url, sender.tab.url);
-  if (!found) return null;
+  if (!found || version !== stateVersion) return null;
+  const keyName = `${found.item.a}:key`, before = (await session.get(keyName))[keyName];
+  if (!before) return null;
   await session.remove(`otpNext:${sender.tab.id}`); // once
   const code = (await bw.totp(found.item.totp).catch(() => null))?.code;
-  return code ? { code } : null;
+  const after = (await session.get(keyName))[keyName];
+  return code && version === stateVersion && after === before ? { code } : null;
 }
 
 // Ward: the menu under a card or address field. inpage.js asks after a click in a field that looks like one; the
@@ -1094,8 +1125,10 @@ async function relyingParty(kind, o, origin, useful) {
   return rpId;
 }
 
-async function passkey({ bwliteReq, kind, options: o }, { origin, tab, documentId, frameId }) {
+async function passkey({ bwliteReq, kind, options: raw }, { origin, tab, documentId, frameId }) {
   const fallback = { bwliteRes: bwliteReq, fallback: true };
+  const o = cleanPasskeyOptions(kind, raw);
+  if (!o) return fallback;
   const version = stateVersion;
   if (blockedAt(await vault(), origin)) return fallback; // a blocked site: the browser handles its passkeys
   const rpId = await relyingParty(kind, o, origin, (rp) => mayAnswer(kind, rp));
@@ -1212,9 +1245,10 @@ async function relatedOrigins(rpId, origin) {
 // The menu lists the passkeys and a genuine click signs here, like Fill for a password; "Use device or security key"
 // there hands the request to the browser. User verification is as in the passkey window: an unlocked vault plus that
 // click. Otherwise the browser keeps the request.
-async function hold({ bwliteReq: id, options: o }, { origin, url, tab, documentId, frameId }) {
+async function hold({ bwliteReq: id, options: raw }, { origin, url, tab, documentId, frameId }) {
   const fallback = { bwliteRes: id, fallback: true };
-  if (frameId !== 0) return fallback;
+  const o = cleanPasskeyOptions('get', raw);
+  if (!o || frameId !== 0) return fallback;
   const version = stateVersion;
   const rpId = await relyingParty('get', o, origin, async (rp) => {
     const v = await vault();
