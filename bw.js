@@ -128,7 +128,7 @@ async function rsaDecrypt(s, pkcs8) {
 // --- API ----------------------------------------------------------------
 
 async function post(url, body, headers = {}) {
-  const r = await fetch(url, { redirect: 'error', method: 'POST', headers: { ...CLIENT, ...headers }, body });
+  const r = await fetch(url, { redirect: 'error', credentials: 'omit', cache: 'no-store', method: 'POST', headers: { ...CLIENT, ...headers }, body });
   return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
 }
 
@@ -217,6 +217,7 @@ export async function refresh(server, refreshToken) {
 export async function api(s, path, method = 'GET', body) {
   if (Date.now() > s.tokens.expires - 60e3) await s.onTokens?.((s.tokens = await refresh(s.server, s.tokens.refresh)));
   const r = await fetch(urls(s.server).api + path, {
+    redirect: 'error', credentials: 'omit', cache: 'no-store',
     method, body: body && JSON.stringify(body),
     headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && { 'Content-Type': 'application/json' }) },
   });
@@ -365,7 +366,7 @@ export async function saveCipher(s, userKey, item, v) {
   Object.assign(c.login, { username: await e(v.username), password: await e(v.password), totp: await e(v.totp) });
   if (v.match != null && (!Array.isArray(v.match) || v.match.length !== v.uris.length || !v.match.every(validMatch)))
     throw new Error('Login match types are invalid');
-  v.uris.forEach((u, n) => { if (v.match?.[n] === 4) try { new RegExp(u); } catch { throw new Error(`Not a valid regular expression: ${u}`); } });
+  v.uris.forEach((u, n) => { if (v.match?.[n] === 4 && !compileRegex(u)) throw new Error(`Not a valid regular expression: ${u}`); });
   c.login.uris = await Promise.all(v.uris.map(async (u, n) => {
     const i = item?.uris.indexOf(u) ?? -1; // without v.match, an edited URL keeps the match type of the one in its place
     return {
@@ -396,7 +397,7 @@ const psl = () => pslRules || (pslRules = { exact: ruleSet(PSL_EXACT), wildcard:
 
 // Base domains computed ahead (stored with each cached login as d, and with the equivalent domain groups) carry
 // the suffix list they came from; after a list update they are ignored and recomputed.
-export const DOMAINS_VERSION = PSL_DATE;
+export const DOMAINS_VERSION = `${PSL_DATE}-web`;
 const withDomains = (i) => (i.uris?.length && i.dv !== DOMAINS_VERSION ? { ...i, d: i.uris.map((u) => domainOf(u)), dv: DOMAINS_VERSION } : i);
 
 // Pure string -> string lookups repeated for every saved URL on every match: remembered (bounded, cleared when full).
@@ -477,11 +478,85 @@ const baseDomainOf = memo((raw) => {
 });
 export const baseDomain = (host) => baseDomainOf(String(host ?? ''));
 
+// Reject explicit non-http(s) schemes (ssh://, ftp://, postgres://, androidapp://, mailto:, etc.) while allowing
+// schemeless hosts with ports (localhost:8080, example.com:8443/login).
+const NON_WEB_SCHEME = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i;
 const toURL = (u) => new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : `https://${u}`);
+const webURL = (u) => {
+  if (typeof u !== 'string' || !u) return null;
+  if (NON_WEB_SCHEME.test(u) && !/^https?:\/\//i.test(u)) return null;
+  try {
+    const parsed = toURL(u);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+// Reject patterns prone to catastrophic backtracking (ReDoS): overlong patterns, backreferences, lookarounds,
+// nested quantifiers on quantified/alternating groups, and excessive unbounded quantifiers.
+function safeRegex(p) {
+  if (typeof p !== 'string' || !p || p.length > 512) return false;
+  const stack = [{ q: false, a: false }];
+  let inClass = false, lastClosed = null, prevQuant = false, unbounded = 0;
+  for (let i = 0; i < p.length; i++) {
+    const ch = p[i];
+    if (ch === '\\') {
+      const next = p[++i];
+      if (!next) return false;
+      if (!inClass && ((next >= '1' && next <= '9') || next === 'k')) return false; // backreference
+      lastClosed = null; prevQuant = false; continue;
+    }
+    if (inClass) { if (ch === ']') inClass = false; continue; }
+    if (ch === '[') { inClass = true; lastClosed = null; prevQuant = false; continue; }
+    if (ch === '(') {
+      if (p[i + 1] === '?' && /[=!<]/.test(p[i + 2] || '')) return false; // lookaround
+      stack.push({ q: false, a: false });
+      lastClosed = null; prevQuant = false; continue;
+    }
+    if (ch === ')') {
+      if (stack.length <= 1) return false;
+      const done = stack.pop();
+      if (done.q) stack[stack.length - 1].q = true;
+      lastClosed = done; prevQuant = false; continue;
+    }
+    if (ch === '|') { stack[stack.length - 1].a = true; lastClosed = null; prevQuant = false; continue; }
+    if (ch === '+' || ch === '*' || ch === '{') {
+      let repeat = true, isUnbounded = ch !== '{';
+      if (ch === '{') {
+        const m = /^\{(\d+)(?:,(\d*))?\}/.exec(p.slice(i));
+        if (!m) { lastClosed = null; prevQuant = false; continue; }
+        i += m[0].length - 1;
+        const hi = m[2] === undefined ? Number(m[1]) : m[2] === '' ? Infinity : Number(m[2]);
+        repeat = hi > 1;
+        isUnbounded = hi === Infinity || hi > 32;
+      }
+      if (p[i + 1] === '?') i++; // lazy modifier
+      if (repeat) {
+        if (prevQuant) return false;
+        if (lastClosed && (lastClosed.q || lastClosed.a)) return false; // nested quantifier
+        stack[stack.length - 1].q = true;
+        if (isUnbounded && ++unbounded > 6) return false;
+        prevQuant = true;
+      }
+      lastClosed = null; continue;
+    }
+    if (ch === '?') { lastClosed = null; prevQuant = false; continue; }
+    lastClosed = null; prevQuant = false;
+  }
+  return !inClass && stack.length === 1;
+}
+const compileRegex = memo((u) => {
+  if (!safeRegex(u)) return null;
+  try { return new RegExp(u, 'i'); } catch { return null; }
+});
 
 const domainOfUrl = memo((u) => {
   try {
-    return baseDomain(plainUriHost(u) ?? toURL(u).hostname);
+    const fast = plainUriHost(u);
+    if (fast) return baseDomain(fast);
+    const parsed = webURL(u);
+    return parsed ? baseDomain(parsed.hostname) : null;
   } catch {
     return null;
   }
@@ -580,10 +655,10 @@ function matchesPage(item, { url, page, site, plainHttp }, equiv) {
       if (plainHttp && !httpAllowed(u)) return false;
       switch (item.m?.[n] ?? defaultMatch) {
         case 0: { const d = known ? known[n] : domainOf(u); return !!d && (d === site || !!equiv?.get(site)?.has(d)); }
-        case 1: return toURL(u).host === page.host;
-        case 2: { const s = toURL(u); return s.origin === page.origin && (url.startsWith(u) || page.href.startsWith(s.href)); } // Ward: same origin first
+        case 1: { const s = webURL(u); return !!s && s.host === page.host; }
+        case 2: { const s = webURL(u); return !!s && s.origin === page.origin && (url.startsWith(u) || page.href.startsWith(s.href)); } // Ward: same origin first
         case 3: return url === u;
-        case 4: return new RegExp(u, 'i').test(url);
+        case 4: { const re = url.length <= 4096 && compileRegex(u); return !!re && re.test(url); }
         default: return false;
       }
     } catch {
@@ -680,6 +755,7 @@ export async function totp(secret, now = Date.now()) {
   if (typeof secret !== 'string' || !secret.trim()) throw new Error('Bad TOTP secret');
   let algo = 'SHA-1', digits = 6, period = 30;
   if (/^otpauth:/i.test(secret)) {
+    if (!/^otpauth:\/\/totp(?:\/|\?|$)/i.test(secret)) throw new Error('Only TOTP codes are supported');
     const q = new URL(secret).searchParams;
     secret = q.get('secret') || '';
     const algorithm = q.get('algorithm')?.toUpperCase() || 'SHA1';
