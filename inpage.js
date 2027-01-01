@@ -1,15 +1,15 @@
-// Content script: fills logins (bwliteFill, for the popup, the shortcut and the menu), notices submitted logins and
-// typed cards and addresses (the save bar is savebar.js). background.js registers it from Settings (with menu.js, the menu under
-// fields, when that is on) and leaves blocked sites out; fillTab (autofill.js) also injects it to fill, hence the guard.
+// Content script: fills logins (bwliteFill) and notices submitted logins, cards and addresses.
 if (!globalThis.bwliteFill) {
-  // To background.js. When Ward is reloaded or updated under an open page, this copy is cut off (chrome.runtime is gone
-  // or sendMessage throws "Extension context invalidated"): it then answers null and stays quiet.
   const ask = (m) => { try { if (chrome.runtime?.id) return chrome.runtime.sendMessage(m).catch(() => null); } catch {} return Promise.resolve(null); };
-  // off-screen, invisible or untabbable fields are honeypots, not the username. Not opacity: sites animate it.
   const visible = (i) => {
     if (i.disabled || i.readOnly || i.tabIndex === -1) return false;
     const r = i.getBoundingClientRect();
-    return r.width > 0 && r.right + scrollX > 0 && r.bottom + scrollY > 0 && getComputedStyle(i).visibility !== 'hidden'; // page, not viewport: scrolled-off fields are real
+    if (r.width < 2 || r.height < 2 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false;
+    for (let el = i, n = 0; el && n++ < 24; el = el.parentElement || el.getRootNode?.()?.host) {
+      const cs = el.nodeType === 1 && getComputedStyle(el);
+      if (cs && (cs.visibility === 'hidden' || cs.opacity === '0')) return false;
+    }
+    return true;
   };
   // Open shadow roots (and closed ones on custom elements via chrome.dom, when available) keep web-component inputs
   // like <adc-text-input> (aa.com) reachable without touching Ward's own closed plain-div hosts.

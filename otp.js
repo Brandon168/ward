@@ -10,7 +10,13 @@ if (!globalThis.wardOtpWatch) {
   const shown = (i) => {
     if (i.disabled || i.readOnly || i.type === 'hidden') return false;
     const r = i.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && getComputedStyle(i).visibility !== 'hidden';
+    if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) return false;
+    for (let el = i, n = 0; el && n++ < 24; el = el.parentElement || el.getRootNode?.()?.host) {
+      if (el.nodeType !== 1) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0') return false;
+    }
+    return true;
   };
   const inputs = (root, out = [], depth = 0) => {
     for (const el of root.querySelectorAll('*')) {
