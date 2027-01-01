@@ -223,6 +223,10 @@
   bulk actions, attachments, Bitwarden JSON/CSV import and export, vault health, Send editing and an offline edit queue
   with a conflict screen. All in modules loaded when opened. Not included: SSO, organization policies and admin,
   Emergency Access, Duo two-step, encrypted export. The queue is sent while Ward is open, not from the background.
+- Security fixes adapted from pull requests 27-32 by bobberb (0.30.1, iOS build 14): only web addresses match web pages,
+  PIN attempts are counted before they are checked, re-prompt items stay masked in the detail pane and their drafts ask
+  first, passkey options are bounded, a removed vault leaves no offline queue, blocked sites cover iOS passkeys, and iOS
+  attachment downloads stay on the vault server. Search stays on screen on a closed, upright iPhone Duo
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the

@@ -45,8 +45,12 @@ private struct VaultScreen: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        ZStack {
+        Group {
             if layout.usesSplit { split } else { stack }
+        }
+        // Over the screen, never beside it in a stack: with the keyboard up the rail is taller than what is left, and a
+        // shared stack grew to fit it and pushed the search field off the top.
+        .overlay(alignment: .top) {
             // In one column an open item has the system's Back button in that same gutter.
             if layout.usesRail && (layout.usesSplit || model.selection == nil) {
                 WardRail(layout: layout) { VaultActions(model: model).menuStyle(.button).buttonStyle(WardIconStyle()) }
