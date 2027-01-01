@@ -42,10 +42,12 @@ export function audit(items) {
   let noTotp = 0;
   for (const item of logins) {
     if (item.password) {
-      const reason = weakness(item.password, item.username);
-      if (reason) weak.push({ item, reason });
-      const group = groups.get(item.password);
-      if (group) group.push(item); else groups.set(item.password, [item]);
+      if (item.viewPassword !== false) {
+        const reason = weakness(item.password, item.username);
+        if (reason) weak.push({ item, reason });
+        const group = groups.get(item.password);
+        if (group) group.push(item); else groups.set(item.password, [item]);
+      }
       if (!item.totp && !item.passkeys?.length) noTotp++;
     }
     const uri = item.uris?.find(insecure);

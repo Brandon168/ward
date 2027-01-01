@@ -82,12 +82,13 @@ test('Health: reused, HTTP and missing codes; logins only', async () => {
   const strong = 'T7#kq9!Lm2vR';
   const r = audit([login('a', strong, { uris: ['http://shop.example.com/x'] }), login('b', strong, { totp: 's' }),
     login('c', 'zQ8$wn4@Xe1p', { uris: ['http://192.168.1.1', 'http://nas.local', 'https://ok.example.com'] }),
+    login('h', strong, { viewPassword: false }),
     { id: 'n', type: 2, name: 'note', uris: [] }, login('d', '')]);
-  assert.equal(r.logins, 4);
+  assert.equal(r.logins, 5);
   assert.deepEqual(r.reused.map((g) => g.map((i) => i.id)), [['a', 'b']]);
   assert.deepEqual(r.http.map((x) => x.item.id), ['a']);
   assert.equal(r.weak.length, 0);
-  assert.equal(r.noTotp, 2);
+  assert.equal(r.noTotp, 3);
 });
 
 const h = (tag, props = {}, ...kids) => ({ tag, ...props, kids: kids.flat().filter(Boolean) });

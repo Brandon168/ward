@@ -818,8 +818,8 @@ async function removeAccount(a) {
     const stored = await local.get(`${p}ids`);
     const ids = Array.isArray(stored[`${p}ids`]) ? stored[`${p}ids`] : [];
     try {
-      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}folders`, `${p}collections`, ...ids.map((id) => `${p}c:${id}`)]);
-      if (queued.delete(a.id)) await (await import('./offline-queue.js')).clearQueue(local, a.id);
+      await local.remove([`${p}index`, `${p}index2`, `${p}index3`, `${p}index4`, `${p}eq`, `${p}ids`, `${p}profile`, `${p}folders`, `${p}collections`, `${p}queue`, ...ids.map((id) => `${p}c:${id}`)]);
+      queued.delete(a.id);
     } finally {
       await session.remove([`${p}key`, `${p}list`]);
     }
