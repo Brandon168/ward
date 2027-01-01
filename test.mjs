@@ -2218,6 +2218,47 @@ for (const pw of ['wrong', 'right']) {
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(copied, pw === 'right' ? ['pass'] : [], `copies only after the right master password (${pw})`);
 }
+{ // Split-view detail pane must not decrypt/render a reprompt Secure Note or persist/restore reprompt edit drafts (#5)
+  const textOf = (n) => (n?.textContent || '') + (n?.children || []).map(textOf).join('');
+  let decrypts = 0;
+  const rawNote = { id: 'sn', type: 2, reprompt: 1 };
+  const fullNote = { id: 'sn', type: 2, name: 'Secret Note', reprompt: true, notes: 'top-secret-body', fields: [{ name: 'Hint', type: 0, value: 'secret-field' }], uris: [], raw: { edit: true, reprompt: 1, attachments: [{ id: 'f1', fileName: 'secret.pdf' }] } };
+  const noteList = [{ id: 'sn', type: 2, name: 'Secret Note', reprompt: true, note: true, uris: [], a: 'rp' }];
+  const snPop = makePopup('', {
+    local: { accounts: [{ ...popupAccount('rp'), lastSync: Date.now() }], 'rp:profile': { privateKey: 'x', organizations: [] }, 'rp:c:sn': rawNote },
+    session: { 'rp:key': popupKey, 'rp:list': JSON.stringify(noteList) },
+  }, { bw: { unlock: async (pw) => new Uint8Array(64).fill(pw === 'right' ? 0 : 1), decryptVault: async () => (decrypts++, [fullNote]) } });
+  snPop.context.chrome.tabs.getCurrent = async () => undefined;
+  snPop.context.document.documentElement.classList = { add() {}, contains() { return false; } };
+  await snPop.api.start();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(decrypts, 0, 'reprompt item in split-view does not decrypt before master password');
+  assert.equal(textOf(snPop.app).includes('••••••••••'), true, 'reprompt Secure Note renders masked placeholder in split-view');
+  assert.equal(textOf(snPop.app).includes('top-secret-body'), false, 'reprompt Secure Note body stays hidden');
+  assert.equal(textOf(snPop.app).includes('secret-field'), false, 'reprompt text custom field stays hidden');
+  const editBtn = byTitle(snPop.app, 'Edit · Secret Note')[0];
+  assert.ok(editBtn, 'Edit button present for reprompt note');
+  editBtn.onclick();
+  const form = snPop.app.children.find((c) => c.tagName === 'FORM');
+  form.children[0].children[0].value = 'right';
+  form.listeners.submit({ preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(!snPop.app.children.some((c) => textOf(c).includes('Wrong master password')), 'the right password opens the editor');
+  // A draft of a reprompt item comes back only after the master password
+  const draftPop = makePopup('', {
+    local: { accounts: [{ ...popupAccount('rp'), lastSync: Date.now() }], 'rp:profile': { privateKey: 'x', organizations: [] }, 'rp:c:sn': rawNote },
+    session: { 'rp:key': popupKey, 'rp:list': JSON.stringify(noteList), 'draft:popup': { view: 'edit', type: 2, item: { a: 'rp', id: 'sn' }, name: 'Secret Note', notes: 'leaked', at: Date.now() } },
+  }, { bw: { unlock: async (pw) => new Uint8Array(64).fill(pw === 'right' ? 0 : 1), decryptVault: async () => [fullNote] } });
+  const draftForm = () => draftPop.app.children.find((c) => c.tagName === 'FORM');
+  const values = (n) => [n?.value, ...(n?.children || []).flatMap(values)];
+  await draftPop.api.start();
+  assert.ok(textOf(draftPop.app).includes('Master password for Secret Note'), 'a reprompt draft asks first');
+  assert.ok(!values(draftPop.app).includes('leaked'), 'and shows nothing of it');
+  draftForm().children[0].children[0].value = 'right';
+  draftForm().listeners.submit({ preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(values(draftPop.app).includes('leaked'), 'then the draft is back, nothing typed is lost');
+}
 { // Ward UI (option E): selection, Fill only where it can work, one-click copy, clipboard clear for secrets only
   const listItems = [
     { id: 'gh', name: 'GitHub', username: 'ann', password: 'pw1', uris: ['https://example.com'], totp: 'JBSWY3DPEHPK3PXP', a: 'ui' },

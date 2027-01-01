@@ -353,7 +353,8 @@ async function start() {
       try {
         if (!keys[draft.item.a]) throw 0;
         const full = await loadItem(draft.item);
-        draft.type === 1 ? editView(full, vaultView, draft) : otherEditView(full, draft.type, null, vaultView, draft);
+        const reopen = () => (draft.type === 1 ? editView(full, vaultView, draft) : otherEditView(full, draft.type, null, vaultView, draft));
+        full.reprompt || full.raw?.reprompt ? repromptView({ ...full, a: draft.item.a }, reopen) : reopen();
         if (problems) status(problems);
         if (draftable()) refreshStale();
         return;
@@ -1447,7 +1448,7 @@ function vaultView() {
       files, itemActions(i, ask, files)].filter(Boolean));
     detail.scrollTop = 0;
     if (had && !fromTyping) fadeEl(detail, 140);
-    loadItem(i).then((full) => {
+    if (!locked) loadItem(i).then((full) => {
       if (shownItem !== i || !facts.isConnected) return;
       const next = card({ ...full, reprompt: i.reprompt });
       facts.replaceWith(next);
@@ -2144,7 +2145,7 @@ function detailRows(item, { win = false, locked = false } = {}) {
     row('Username', d.username);
     row('Social security number', d.ssn, { secret: true });
     row('Passport number', d.passportNumber, { secret: true });
-    row('Licence number', d.licenseNumber);
+    row('Licence number', d.licenseNumber, { secret: locked });
   } else if (t === 5) {
     const k = item.sshKey || {};
     row('Private key', k.privateKey, { secret: true, load: k.privateKey ? undefined : async () => (await loadItem(item)).sshKey.privateKey });
@@ -2156,9 +2157,9 @@ function detailRows(item, { win = false, locked = false } = {}) {
     if (f.type === 3) note(label, linkedTo(f.linkedId));
     else if (f.type === 2) note(label, f.value === 'true' ? 'On' : 'Off');
     else if (f.type === 1 && orgHidden) note(label, 'Hidden by your organization');
-    else row(label, f.value, { secret: f.type === 1 });
+    else row(label, f.value, { secret: f.type === 1 || locked });
   }
-  if (item.notes) row(t === 2 ? 'Note' : 'Notes', item.notes);
+  if (item.notes) row(t === 2 ? 'Note' : 'Notes', item.notes, { secret: locked });
   else if (item.note) row(t === 2 ? 'Note' : 'Notes', undefined, { load: async () => (await loadItem(item)).notes || '' }); // the list's entry: notes stay encrypted until shown
   return rows;
 }
@@ -2798,7 +2799,7 @@ function passkeyView() {
     answer({ result });
   };
   // existing logins for the site that have no passkey yet
-      const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
+  const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
     choice(i, i.username || '(no username)', `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
       action('Save here', false, async () => save(acct(i.a), await loadItem(i)))));
   const target = multi && h('select', { title: 'Vault' }, unlocked().map((a) => h('option', { value: a.id }, a.label)));
