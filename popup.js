@@ -717,18 +717,13 @@ function unlockView(opts = {}) {
           await pinKeys(pinInput.value);
         } catch (ex) {
           if (ex?.needPassword) return unlockView({ password: true, notice: ex.message });
-          if (ex?.wrongPin) {
-            const res = await withStateLock(() => pin.recordPinFail(local, session, !!pinRec?.persist));
-            if (res.wiped) {
-              pinRec = null;
-              st.pinUnlock = undefined;
-              return unlockView({ password: true, notice: 'Too many wrong PINs. PIN unlock has been turned off — enter your master password.' });
-            }
-            throw new Error(`Wrong PIN. ${res.remaining} ${res.remaining === 1 ? 'attempt' : 'attempts'} left.`);
+          if (ex?.wiped) {
+            pinRec = null;
+            st.pinUnlock = undefined;
+            return unlockView({ password: true, notice: ex.message });
           }
           throw ex;
         }
-        await pin.resetPinFails(local, session);
         await entered();
       }, 'Unlocking…').then(() => {
         if (!pinErr.textContent) return;
@@ -2536,7 +2531,7 @@ async function pinKeys(typedPin) {
   if (!pinRec) throw new Error('PIN unlock is not set up.');
   let opened = 0;
   const pwAt = (await local.get('passwordAt')).passwordAt;
-  for (const [id, key] of await pin.unlockKeys(pinRec, typedPin, pwAt)) {
+  for (const [id, key] of await pin.attemptUnlock(local, session, typedPin, pwAt, withStateLock)) {
     const a = acct(id);
     if (!a || keys[id]) continue;
     if (!(await keyFits(a, key))) continue;

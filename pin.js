@@ -16,14 +16,26 @@ import { wrap, unwrap, passwordDue, PASSWORD_EVERY_DAYS } from './touch.js';
 
 const te = new TextEncoder();
 export const MAX_PIN_FAILS = 5;
+export const MIN_LOCAL_PIN_LENGTH = 6;
 export const SESSION_PBKDF2_ITERATIONS = 600_000;
 export const LOCAL_ARGON2 = { iterations: 3, memory: 64, parallelism: 4 };
 export { PASSWORD_EVERY_DAYS, passwordDue };
 
+const validKdf = (r) => {
+  if (r.kdf === 'pbkdf2') return Number.isInteger(r.iterations) && r.iterations >= 100_000 && r.iterations <= 2_000_000;
+  if (r.kdf === 'argon2id') {
+    return Number.isInteger(r.iterations) && r.iterations >= 2 && r.iterations <= 10
+      && Number.isInteger(r.memory) && r.memory >= 16 && r.memory <= 1024
+      && Number.isInteger(r.parallelism) && r.parallelism >= 1 && r.parallelism <= 16;
+  }
+  return false;
+};
+
 const validRecord = (r) => !!(r && typeof r === 'object' && r.v === 1 && typeof r.salt === 'string'
-  && (r.kdf === 'pbkdf2' || r.kdf === 'argon2id') && r.wrapped && typeof r.wrapped === 'object' && Object.keys(r.wrapped).length);
+  && validKdf(r) && r.wrapped && typeof r.wrapped === 'object' && Object.keys(r.wrapped).length);
 
 async function deriveKey(pin, saltBytes, rec) {
+  if (!validKdf(rec)) throw new Error('PIN KDF parameters are out of bounds.');
   if (rec.kdf === 'pbkdf2') {
     const base = await crypto.subtle.importKey('raw', te.encode(pin), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations: rec.iterations },
@@ -39,6 +51,9 @@ async function deriveKey(pin, saltBytes, rec) {
 // Wraps [[accountId, userKeyBytes]] under `pin`. persist=false: session PBKDF2; persist=true: local Argon2id.
 export async function createRecord(pin, keys, { persist = false, kdfOpts } = {}) {
   if (typeof pin !== 'string' || !pin) throw new Error('Enter a PIN.');
+  if (persist && pin.length < MIN_LOCAL_PIN_LENGTH) {
+    throw new Error(`Use at least ${MIN_LOCAL_PIN_LENGTH} characters when keeping PIN unlock across restarts.`);
+  }
   if (!keys.length) throw new Error('Unlock a vault first.');
   const saltBytes = crypto.getRandomValues(new Uint8Array(32));
   const kdf = persist
@@ -69,10 +84,74 @@ export async function unlockKeys(record, pin, passwordAt = 0, now = Date.now()) 
 }
 
 export async function readPin(local, session) {
-  const [s, l] = await Promise.all([session.get('pinUnlock'), local.get('pinUnlock')]);
-  if (validRecord(s.pinUnlock)) return { ...s.pinUnlock, persist: false };
-  if (validRecord(l.pinUnlock)) return { ...l.pinUnlock, persist: true };
+  const [s, l] = await Promise.all([session.get(['pinUnlock', 'pinFails']), local.get(['pinUnlock', 'pinFails'])]);
+  if (validRecord(s.pinUnlock)) {
+    if ((Number(s.pinFails) || 0) >= MAX_PIN_FAILS) { await clearPin(local, session); return null; }
+    return { ...s.pinUnlock, persist: false };
+  }
+  if (validRecord(l.pinUnlock)) {
+    if ((Number(l.pinFails) || 0) >= MAX_PIN_FAILS) { await clearPin(local, session); return null; }
+    return { ...l.pinUnlock, persist: true };
+  }
   return null;
+}
+
+// Count the attempt before running the KDF (mirroring PinStore.swift): aborting mid-KDF or racing multiple extension
+// tabs cannot bypass MAX_PIN_FAILS. On success, re-verifies the stored record still matches before resetting pinFails.
+export async function attemptUnlock(local, session, typedPin, passwordAt = 0, withLock = (fn) => fn(), now = Date.now()) {
+  if (typeof typedPin !== 'string' || !typedPin) throw Object.assign(new Error('Enter your PIN.'), { wrongPin: true });
+  const reserved = await withLock(async () => {
+    const rec = await readPin(local, session);
+    if (!rec) return { missing: true };
+    if (rec.persist && passwordDue(passwordAt, now)) return { needPassword: true };
+    const store = rec.persist ? local : session;
+    const prev = Number((await store.get('pinFails')).pinFails) || 0;
+    if (prev >= MAX_PIN_FAILS) {
+      await clearPin(local, session);
+      return { wiped: true };
+    }
+    await store.set({ pinFails: prev + 1 });
+    return { rec };
+  });
+  if (reserved.missing) throw new Error('PIN unlock is not set up.');
+  if (reserved.needPassword) {
+    throw Object.assign(new Error(`Enter your master password: it is needed every ${PASSWORD_EVERY_DAYS} days.`), { needPassword: true });
+  }
+  if (reserved.wiped) {
+    throw Object.assign(new Error('Too many wrong PINs. PIN unlock has been turned off — enter your master password.'), { wrongPin: true, wiped: true, remaining: 0 });
+  }
+  const { rec } = reserved;
+  let keys;
+  try {
+    keys = await unlockKeys(rec, typedPin, passwordAt, now);
+  } catch (ex) {
+    if (ex?.wrongPin) {
+      const res = await withLock(async () => {
+        const store = rec.persist ? local : session;
+        const cur = await store.get(['pinUnlock', 'pinFails']);
+        if (!cur.pinUnlock || cur.pinUnlock.salt !== rec.salt) return { wiped: true, remaining: 0 };
+        const fails = Number(cur.pinFails) || MAX_PIN_FAILS;
+        if (fails >= MAX_PIN_FAILS) {
+          await clearPin(local, session);
+          return { wiped: true, remaining: 0 };
+        }
+        return { wiped: false, remaining: MAX_PIN_FAILS - fails };
+      });
+      throw Object.assign(new Error(res.wiped
+        ? 'Too many wrong PINs. PIN unlock has been turned off — enter your master password.'
+        : `Wrong PIN. ${res.remaining} ${res.remaining === 1 ? 'attempt' : 'attempts'} left.`), { wrongPin: true, ...res });
+    }
+    throw ex;
+  }
+  const kept = await withLock(async () => {
+    const store = rec.persist ? local : session;
+    const cur = (await store.get('pinUnlock')).pinUnlock;
+    if (!cur || cur.salt !== rec.salt || cur.createdAt !== rec.createdAt) return false;
+    await resetPinFails(local, session);
+    return true;
+  });
+  if (!kept) throw Object.assign(new Error('PIN unlock was reset. Enter your master password.'), { wrongPin: true, wiped: true, remaining: 0 });
+  return keys;
 }
 
 export async function savePin(local, session, record) {
