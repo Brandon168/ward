@@ -1029,8 +1029,9 @@ async function peekFill(k, url) {
 
 // --- the one-time code on the next page (Ward): see armOtp in autofill.js and otp.js --------------------------
 const otpNextAt = (v, ...urls) => v.fillTotpNext && !blockedAt(v, ...urls);
-// Sign in after a fill the user picked (Settings > Autofill), unless the page or the frame is on a "not here" site.
-const signInAt = (v, ...urls) => v.signInAfterFill && !urls.some((u) => u && bw.siteBlocked(v.noSignInSites, u));
+// Sign in after a fill the user picked (Settings > Autofill), unless the page or the frame is on a "not here" site, or the
+// frame belongs to another site than the page around it (that page could sign the user in unseen): they press Sign in there.
+const signInAt = (v, top, frame) => v.signInAfterFill && bw.sameSite(top, frame) && ![top, frame].some((u) => bw.siteBlocked(v.noSignInSites, u));
 // The fill's record for this tab, its login (still this frame's site, still with a TOTP) and the vault state, or null.
 async function otpFor(tabId, url, tabUrl) {
   const key = `otpNext:${tabId}`, { [key]: r } = await session.get(key);

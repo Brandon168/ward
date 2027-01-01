@@ -59,6 +59,8 @@ struct SettingsView: View {
                 pin = ""
                 repeated = ""
             }
+        } message: {
+            Text("Any length works; 6 or more characters is safer.")
         }
         .alert("Ward", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK") {}

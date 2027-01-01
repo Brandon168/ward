@@ -907,12 +907,12 @@ function repromptView(i, next) {
       run(btn, err, async () => {
         await verify(i.a, pw.value);
         answered.add(`${i.a}:${i.id}`); // the detail pane shows its secrets (masked) from now on, in this popup only
-        vaultView();
+        if (!pk) vaultView(); // the passkey window goes straight on
         await next();
       });
     },
   }, field(`Master password for ${i.name || 'this login'}`, pw), h('div', { className: 'inline' }, btn, h('button', { type: 'button', onclick: vaultView }, 'Cancel')), err);
-  render(title('Ward'), form);
+  render(...(pk ? promptHead('Confirm it\'s you') : [title('Ward')]), form);
   pw.focus();
 }
 
@@ -1162,7 +1162,7 @@ async function fill(item, confirmed) {
     return keys[item.a] === key && current[`${item.a}:key`] === bw.b64(key);
   };
   const no = bw.blockedSites(st.noSignInSites); // never a re-prompt login; checked per frame too
-  const submit = st.signInAfterFill !== false && !item.reprompt && !bw.siteBlocked(no, pageUrl || '') && ((u) => !bw.siteBlocked(no, u));
+  const submit = st.signInAfterFill !== false && !item.reprompt && !bw.siteBlocked(no, pageUrl || '') && ((u) => bw.sameSite(pageUrl, u) && !bw.siteBlocked(no, u)); // not in another site's frame (background.js signInAt)
   const ok = await fillTab(tab.id, item, equiv.get(item.a), code, guard, signin, st.fillTotpNext !== false, submit).catch((e) => status(e.message));
   if (!ok) return ok === false && status('No login form for this login on the page');
   if (!await guard()) return status('Vault locked before filling finished');
@@ -2573,6 +2573,7 @@ function pinSetupView({ persist = false, changing = false } = {}) {
   },
   field('PIN', p1),
   field('Confirm PIN', p2),
+  h('p', { className: 'muted' }, 'Any length works; 6 or more characters is safer.'),
   h('label', { className: 'check', title: 'On: your PIN is kept in memory only and cleared when the browser quits. Off: your wrapped vault key is stored on disk with Argon2id.' },
     restartBox, 'Require master password on browser restart'),
   hint,
@@ -2737,7 +2738,7 @@ async function fitWindow(max = screen.availHeight) {
 // A page's windows stay fitted: a view that changes after it shows (an error line, a list filling in) refits.
 if (['save', 'pk', 'touch', 'qr'].includes(mode)) new ResizeObserver(() => app.firstChild && fitWindow()).observe(document.body);
 
-// ponytail: user verification is the unlocked vault plus this click; there is no extra master password prompt.
+// User verification is the unlocked vault plus this click; a re-prompt login also asks for the master password.
 function passkeyView() {
   const { kind, rpId, origin, options: o } = pk;
   const err = h('p', { className: 'err' });
@@ -2764,17 +2765,19 @@ function passkeyView() {
       locked().length && h('button', { className: 'link', onclick: unlockView }, `${locked().length} locked`)),
     rows.length && h('div', { className: 'list' }, rows), promptActions(primary, cancel, device), err));
 
+  // a re-prompt login asks for the master password before its passkey is used or one is added to it
+  const confirmed = (i, fn) => guarded(i, async () => pk && fn());
   if (kind === 'get') {
     const allow = ids(o.allowCredentials);
     // a non-empty allow list stays a restriction even when all its entries are of an unknown type
     const rows = mine.filter((m) => !o.allowCredentials?.length || allow.has(m.id)).map(({ i, p }) =>
       choice(i, p.userName || i.username || '(no username)', `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-        action('Sign in', true, async () => {
+        action('Sign in', true, () => confirmed(i, async () => {
           const result = await bw.passkeyGet(p, o, origin);
           if (!await authorized(i.a)) return answer(CANCEL);
           await markUsed(i);
           answer({ result });
-        })));
+        }))));
     return show(`Sign in to ${rpId}`, rows.length ? 'With a passkey from Ward:' : `Ward has no passkey for ${rpId}.`, rows);
   }
 
@@ -2796,7 +2799,7 @@ function passkeyView() {
   // existing logins for the site that have no passkey yet
   const rows = vault.filter((i) => bw.matches(i, pageUrl, equiv.get(i.a)) && !i.passkeys).map((i) =>
     choice(i, i.username || '(no username)', `${i.name}${multi ? ` · ${acct(i.a)?.label}` : ''}`,
-      action('Save here', false, async () => save(acct(i.a), await loadItem(i)))));
+      action('Save here', false, () => confirmed(i, async () => save(acct(i.a), await loadItem(i))))));
   const target = multi && h('select', { title: 'Vault' }, unlocked().map((a) => h('option', { value: a.id }, a.label)));
   const create = action('Save as new login', true, () => save(target ? acct(target.value) : unlocked()[0]));
   show(`Save a passkey for ${rpId}`, `For ${o.user.name || 'this account'}${rows.length ? ', in a new login or one you have:' : '.'}`, rows, [create, target]);

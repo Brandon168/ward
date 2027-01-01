@@ -1285,6 +1285,10 @@ assert.equal((await sendRuntime({ bwliteSaveOpen: subKey }, { tab: { id: 7 }, fr
     await localStore.set({ noSignInSites: ['other.example'] });
     assert.equal(await fill(), true, 'another site listed changes nothing here');
     await localStore.remove('noSignInSites');
+    const framed = (top) => ({ ...at(21), frameId: 3, tab: { ...at(21).tab, url: top } });
+    assert.equal(await fill(framed('https://evil.example/')), false, "in another site's page: filled, never signed in");
+    assert.equal((await sendRuntime({ bwliteFillKey: 'm:l1' }, framed('https://evil.example/'))).password, 'pw-m', 'the fill itself still works there');
+    assert.equal(await fill(framed('https://www.menu.example/')), true, "a frame of the page's own site still signs in");
     await localStore.set({ signInAfterFill: false });
     assert.equal(await fill(), false, 'switch off: fill only');
     await localStore.remove('signInAfterFill');
@@ -1869,6 +1873,32 @@ await useButton.onclick({ isTrusted: true });
 assert.equal(passkeyCalls, 1, 'Use invokes passkey signing');
 assert.equal(passkeyPopup.sent.at(-1)[1].bwliteRes, 'use-request', 'passkey Use answers the originating request');
 assert.deepEqual(passkeyPopup.sent.at(-1)[1].result, { id: 'credential-result' });
+{ // a re-prompt login: its passkey signs only after the master password, and a request that ended meanwhile is never signed
+  let signed = 0;
+  const guardedPk = async () => {
+    const p = makePopup('#pk=rp', {
+      local: { accounts: [passkeyAccount] },
+      session: { 'acct:key': popupKey, 'acct:list': JSON.stringify(popupList('acct', { id: 'cipher', reprompt: true, passkeys: [{ rpId: 'example.com', credentialId: 'b64.AAEC', userName: 'user' }] })),
+        'pk:rp': { ...pkRequest, id: 'rp-request' } },
+    }, { bw: { unlock: async (pw) => new Uint8Array(64).fill(pw === 'right' ? 0 : 1), passkeyGet: async () => (signed++, { id: 'credential-result' }) } });
+    await p.api.start();
+    await findButton(p.app, 'Sign in').onclick({ isTrusted: true });
+    const form = p.app.children.find((c) => c.tagName === 'FORM');
+    assert.ok(form, 'a re-prompt passkey asks for the master password in its window');
+    const answerWith = async (pw) => { form.children[0].children[0].value = pw; form.listeners.submit({ preventDefault() {} }); await new Promise((r) => setTimeout(r, 15)); };
+    return { p, answerWith };
+  };
+  const a = await guardedPk();
+  await a.answerWith('wrong');
+  assert.equal(signed, 0, 'a wrong master password signs nothing');
+  await a.answerWith('right');
+  assert.equal(signed, 1, 'the right one signs');
+  assert.deepEqual(a.p.sent.at(-1)[1].result, { id: 'credential-result' });
+  const b = await guardedPk();
+  await b.p.session.remove('pk:rp');
+  await b.answerWith('right');
+  assert.equal(signed, 1, 'a request cancelled during the prompt is never signed');
+}
 const expiryPk = makePopup('#pk=expiry', { session: { 'pk:expiry': { ...pkRequest, id: 'expiry-request', expires: Date.now() + 20 } } });
 await expiryPk.api.start();
 await new Promise((resolve) => setTimeout(resolve, 40));

@@ -477,6 +477,8 @@ const baseDomainOf = memo((raw) => {
   return p.length <= suffix ? host : p.slice(-(suffix + 1)).join('.');
 });
 export const baseDomain = (host) => baseDomainOf(String(host ?? ''));
+// Ward: do two page addresses belong to one site? Signing in after a fill needs it: a frame inside another site is filled, never submitted.
+export const sameSite = (a, b) => { try { return baseDomain(new URL(a).hostname) === baseDomain(new URL(b).hostname); } catch { return false; } };
 
 // Reject explicit non-http(s) schemes (ssh://, ftp://, postgres://, androidapp://, mailto:, etc.) while allowing
 // schemeless hosts with ports (localhost:8080, example.com:8443/login).

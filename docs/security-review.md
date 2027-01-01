@@ -15,7 +15,8 @@ before fixing. Status reflects the current `main`.
   storage stays trusted-only. `bridge.js` copies allow-listed fields only. Passkey origin comes from
   `sender.origin`; the rpId must be the host or a registrable parent, never a public suffix.
 - **Filling:** always needs a user action. Frames are re-checked from the content-script side by `documentIds`.
-  The login is chosen from the top-level URL, so a bank iframe inside evil.com is never filled.
+  The toolbar popup and shortcut choose the login from the top-level URL. The in-page menu also works in a login frame
+  embedded in another site: it offers that frame's own logins, fills on the user's pick, and never signs in there (0.30.2).
 - **XSS:** no `innerHTML`/eval/`new Function`. The `h()` helper sets properties and text nodes. In-page UI uses
   closed shadow roots. CSP `script-src 'self' 'wasm-unsafe-eval'`.
 - **Lock/remove:** drops `persistKey` before clearing session storage, under one Web Lock, with version checks.
@@ -37,7 +38,7 @@ before fixing. Status reflects the current `main`.
 | L1 | Low | "Starts with" match compared raw strings (`https://bank.com` matched `https://bank.com.evil.net`) | **Fixed**: origin must match first |
 | L2 | Low | Regex match type can hang the service worker with a catastrophic pattern | Open |
 | L3 | Low | A page could make Ward fetch `https://<any host or IP>/.well-known/webauthn` before any vault check | **Fixed**: vault check first; IP and dotless rpIds never fetched |
-| L4 | Low | Passkey windows can open without a user gesture; UV flag always set; re-prompt ignored for passkeys | Open |
+| L4 | Low | Passkey windows can open without a user gesture; UV flag always set; re-prompt ignored for passkeys | **Re-prompt fixed** (0.30.2): the passkey window asks for the master password before using or adding a passkey on such a login. Rest open |
 | L5 | Low | Save window doesn't name the site or target login | **Fixed** (0.4.4): the title names the site; the row shows the login to save or update |
 | L6 | Low | Firefox fallback could answer a passkey to a navigated frame | Open (Firefox is not a target yet) |
 | L7 | Low | Logout doesn't revoke the refresh token | Open (same as common Bitwarden practice) |

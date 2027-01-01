@@ -227,6 +227,8 @@
   PIN attempts are counted before they are checked, re-prompt items stay masked in the detail pane and their drafts ask
   first, passkey options are bounded, a removed vault leaves no offline queue, blocked sites cover iOS passkeys, and iOS
   attachment downloads stay on the vault server. Search stays on screen on a closed, upright iPhone Duo
+- A re-prompt login asks for the master password before its passkey is used or one is added to it; a login box embedded
+  in another site is filled but never signed in by Ward; PIN setup suggests 6 or more characters, any length works (0.30.2)
 
 ## Next
 1. Touch ID works on macOS (Vivaldi, WebAuthn PRF). Polish: cover vaults unlocked later, and name the button for the
