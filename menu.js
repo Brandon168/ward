@@ -77,7 +77,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     const c = await ask({ bwliteFillKey: fillKey, site: menuSite });
     if (c) bwliteFill(c.username, c.password, c.code, c.site, c.submit === true);
   });
-  function showMenu(field, logins) {
+  function showMenu(field, logins, byTab = false) {
     const r = field.getBoundingClientRect();
     menuFor = field;
     fieldRect = rectOf(field);
@@ -152,7 +152,7 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
       b.className = 'link hint';
       pick(b, () => { pressedOn = field; pressedPath = null; pressedAt = performance.now(); maybeShow(field); });
     }
-    highlight(hint ? -1 : 0); // no highlight: Enter stays the page's
+    highlight(hint || byTab ? -1 : 0); // no highlight on hint or Tab: Enter stays the page's until ArrowDown
     document.documentElement.append(menu);
     menuShownAt = performance.now();
     menuRect = rectOf(menu);
@@ -192,12 +192,13 @@ if (globalThis.wardPage && !globalThis.wardMenu) {
     closeMenu();
     if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement)) return;
     if (!unlocked && !userFocused(f)) return maybeHint(f);
+    const byTab = !unlocked && !(pressedField(f) && performance.now() - pressedAt < 1500);
     const card = deepClosest(f, '[data-ward-site]'), site = menuSite = card?.dataset.wardSite;
     const { user, pw } = loginFields(false, card);
     let rows;
     if ((f === user || f === pw) && !newPw(f)) rows = await ask({ bwliteMenu: true, site, ...(globalThis.wardHeld && { pk: true }) });
     if (!rows?.length && formish(f)) rows = await ask({ wardFormMenu: true });
-    if (rows?.length && (!unlocked || !rows.every((r) => r.locked)) && deepActive() === f && !menu) showMenu(f, rows);
+    if (rows?.length && (!unlocked || !rows.every((r) => r.locked)) && deepActive() === f && !menu) showMenu(f, rows, byTab);
   }
   const waiting = () => lockedFor && deepActive() === lockedFor && lockedFor.value === lockedVal;
   const tryReopen = () => {
