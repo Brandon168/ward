@@ -74,6 +74,17 @@ private struct VaultScreen: View {
 
     // Two fixed columns. NavigationSplitView lays the list over the item on a narrow unfolded screen.
     private var split: some View {
+        // Chips stacked above, not inset: the lists didn't take the inset, so their first row started under the chips.
+        VStack(spacing: 0) {
+            if layout.usesBand {
+                FilterBar(model: model)
+                Divider()
+            }
+            columns
+        }
+    }
+
+    private var columns: some View {
         HStack(spacing: 0) {
             NavigationStack { ItemListView(model: model, split: true) }
                 .frame(width: min(max(layout.width * 0.42, 260), 340))
@@ -91,15 +102,6 @@ private struct VaultScreen: View {
                         .background(WardPalette.groupedBg.ignoresSafeArea())
                         .toolbar(layout.usesBand ? .hidden : .automatic, for: .navigationBar)
                 }
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if layout.usesBand {
-                VStack(spacing: 0) {
-                    FilterBar(model: model)
-                    Divider()
-                }
-                .background(WardPalette.groupedBg)
             }
         }
     }
