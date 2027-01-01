@@ -189,7 +189,8 @@ copies drift ("design tokens in step").
 - The iPhone app (`apple/App/Views/`) uses system navigation, sheets, menus and switches with `WardTheme`'s colours,
   so it behaves like an iPhone app and looks like Ward. Sign-in, the list with its filter chips, item detail and edit,
   generator, Send, Settings with its Folders, Import and export, and Waiting changes screens all live there. The chips
-  are a row of their own above the list. On a Duo the actions sit in a side rail; with an item open in the one-column
+  are a row of their own above the list. On a Duo the actions sit in a side rail and the list has no title bar: the
+  vault switcher and search share its top row. With an item open in the one-column
   layout the rail goes away so the system Back button stays reachable. The locked screen offers the PIN first when one
   is set, with "Use master password" under it, and an account menu. Reduce Motion turns off the unlock and shake motion.
 - Settings lists of sites (Never offered, Blocked sites): one `.row` per host with a `.quiet` "remove", "None." when

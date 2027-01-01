@@ -41,7 +41,6 @@ struct LockedPlaceholder: View {
 private struct VaultScreen: View {
     @Bindable var model: VaultModel
     @Environment(\.duoLayout) private var layout
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -118,15 +117,35 @@ private struct VaultScreen: View {
     // Open portrait: search and actions move up beside the clock and camera.
     private var band: some View {
         HStack(spacing: 8) {
+            VaultSearchField(model: model, focused: $searchFocused)
+            VaultActions(model: model).labelStyle(.iconOnly).menuStyle(.button).buttonStyle(WardIconStyle())
+        }
+        .frame(height: DuoLayout.barHeight)
+        .padding(.leading, max(12, layout.left))
+        .padding(.trailing, max(12, layout.bandTrailing))
+        .padding(.top, max(0, layout.top - layout.bandLift))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: max(layout.top, DuoLayout.barHeight), alignment: .top)
+        .background(WardPalette.groupedBg)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
+    }
+}
+
+// Search with its Done button: in the lifted bar, and beside the vault switcher when the side rail holds the actions.
+struct VaultSearchField: View {
+    @Bindable var model: VaultModel
+    var focused: FocusState<Bool>.Binding
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(WardPalette.muted)
                 TextField("Search vault", text: $model.search)
-                    .focused($searchFocused)
+                    .focused(focused)
                     .submitLabel(.search)
-                    .onSubmit {
-                        searchFocused = false
-                        dismissKeyboard()
-                    }
+                    .onSubmit(close)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !model.search.isEmpty {
@@ -140,29 +159,21 @@ private struct VaultScreen: View {
             .background(WardPalette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .background(KeyboardKeepAnchor())
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .onTapGesture { searchFocused = true }
-            if searchFocused {
-                Button("Done") {
-                    searchFocused = false
-                    dismissKeyboard()
-                }
-                .font(.body.weight(.medium))
-                .foregroundStyle(WardPalette.accent)
-                .padding(.horizontal, 4)
-                .accessibilityLabel("Close keyboard")
+            .onTapGesture { focused.wrappedValue = true }
+            if focused.wrappedValue {
+                Button("Done", action: close)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(WardPalette.accent)
+                    .padding(.horizontal, 4)
+                    .accessibilityLabel("Close keyboard")
             }
-            VaultActions(model: model).labelStyle(.iconOnly).menuStyle(.button).buttonStyle(WardIconStyle())
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: searchFocused)
-        .frame(height: DuoLayout.barHeight)
-        .padding(.leading, max(12, layout.left))
-        .padding(.trailing, max(12, layout.bandTrailing))
-        .padding(.top, max(0, layout.top - layout.bandLift))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: max(layout.top, DuoLayout.barHeight), alignment: .top)
-        .background(WardPalette.groupedBg)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea()
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focused.wrappedValue)
+    }
+
+    private func close() {
+        focused.wrappedValue = false
+        dismissKeyboard()
     }
 }
 

@@ -7,11 +7,24 @@ struct ItemListView: View {
     @Environment(\.duoLayout) private var layout
     @State private var deleting: VaultItem?
     @State private var deletingPicked = false
+    @FocusState private var searchFocused: Bool
+
+    // The rail holds the actions, so a title bar would be an almost empty row: the vault switcher and search share one.
+    private var searchRow: Bool { layout.usesRail && !layout.usesBand }
 
     var body: some View {
         // Stacked, not inset: inside the list's safe area the chips never drew under the search drawer.
         // In open portrait (usesBand), VaultScreen places FilterBar full-width above the split instead.
         VStack(spacing: 0) {
+            if searchRow {
+                HStack(spacing: 10) {
+                    if !model.accounts.isEmpty { AccountPill(model: model) }
+                    VaultSearchField(model: model, focused: $searchFocused)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+            }
             if !layout.usesBand { FilterBar(model: model) }
             list
                 .refreshable { await model.refresh() }
@@ -20,14 +33,16 @@ struct ItemListView: View {
             .background(WardPalette.groupedBg.ignoresSafeArea())
             .navigationTitle(split ? "Ward" : title)
             .navigationBarTitleDisplayMode(.inline)
-            // Beside the clock the lifted bar carries search and actions instead.
-            .toolbar(layout.usesBand ? .hidden : .automatic, for: .navigationBar)
-            .modifier(SystemSearch(model: model, enabled: !layout.usesBand))
+            // Beside the clock the lifted bar carries search and actions instead; beside the rail, the search row does.
+            .toolbar(layout.usesBand || searchRow ? .hidden : .automatic, for: .navigationBar)
+            .modifier(SystemSearch(model: model, enabled: !layout.usesBand && !searchRow))
+            .onReceive(NotificationCenter.default.publisher(for: .wardDismissSearch)) { _ in searchFocused = false }
+            .onChange(of: model.phase) { _, phase in if phase != .open { searchFocused = false } }
+            .onChange(of: searchRow) { _, _ in searchFocused = false }
             .toolbar {
                 if !model.accounts.isEmpty {
                     ToolbarItem(placement: .topBarLeading) { AccountPill(model: model) }
                 }
-                // The side rail holds the actions when there is one.
                 if !layout.usesRail {
                     ToolbarItemGroup(placement: .topBarTrailing) { VaultActions(model: model) }
                 }
@@ -63,14 +78,14 @@ struct ItemListView: View {
             List(selection: Binding(get: { picked }, set: { model.picked = $0 })) { rows }
                 .listStyle(.insetGrouped)
                 .wardGrouped()
-                .wardBandTopMargin(layout.usesBand)
+                .wardBandTopMargin(layout.usesBand || searchRow)
                 .environment(\.editMode, .constant(.active))
                 .safeAreaInset(edge: .bottom, spacing: 0) { bulkBar(picked.count) }
         } else {
             List { rows }
                 .listStyle(.insetGrouped)
                 .wardGrouped()
-                .wardBandTopMargin(layout.usesBand)
+                .wardBandTopMargin(layout.usesBand || searchRow)
         }
     }
 
