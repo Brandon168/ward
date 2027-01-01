@@ -85,12 +85,13 @@ export async function syncOpenVault(local, session, accountId, { force = false }
 // 6 ping, 7 close. Sends aren't part of /sync, so Send-only ReceiveMessage updates (Types 12-14) are skipped;
 // anything ambiguous still triggers a sync.
 const mpText = new TextDecoder();
-function mpRead(b, pos, end) {
-  if (pos >= end) return null;
+const MP_MAX_DEPTH = 32;
+function mpRead(b, pos, end, depth = 0) {
+  if (pos >= end || depth >= MP_MAX_DEPTH) return null;
   const t = b[pos++];
   if (t <= 0x7f) return { v: t, pos };
-  if (t >= 0x80 && t <= 0x8f) return mpMap(b, pos, end, t & 0x0f);
-  if (t >= 0x90 && t <= 0x9f) return mpArr(b, pos, end, t & 0x0f);
+  if (t >= 0x80 && t <= 0x8f) return mpMap(b, pos, end, t & 0x0f, depth + 1);
+  if (t >= 0x90 && t <= 0x9f) return mpArr(b, pos, end, t & 0x0f, depth + 1);
   if (t >= 0xa0 && t <= 0xbf) return mpStr(b, pos, end, t & 0x1f);
   if (t === 0xc0) return { v: null, pos };
   if (t === 0xc2 || t === 0xc3) return { v: t === 0xc3, pos };
@@ -104,23 +105,23 @@ function mpRead(b, pos, end) {
   if (t === 0xd8) return pos + 17 <= end ? { v: undefined, pos: pos + 17 } : null;
   if (t === 0xd9) return pos + 1 <= end ? mpStr(b, pos + 1, end, b[pos]) : null;
   if (t === 0xda) return pos + 2 <= end ? mpStr(b, pos + 2, end, (b[pos] << 8) | b[pos + 1]) : null;
-  if (t === 0xdc) return pos + 2 <= end ? mpArr(b, pos + 2, end, (b[pos] << 8) | b[pos + 1]) : null;
-  if (t === 0xde) return pos + 2 <= end ? mpMap(b, pos + 2, end, (b[pos] << 8) | b[pos + 1]) : null;
+  if (t === 0xdc) return pos + 2 <= end ? mpArr(b, pos + 2, end, (b[pos] << 8) | b[pos + 1], depth + 1) : null;
+  if (t === 0xde) return pos + 2 <= end ? mpMap(b, pos + 2, end, (b[pos] << 8) | b[pos + 1], depth + 1) : null;
   return null;
 }
 function mpStr(b, pos, end, n) {
   return pos + n <= end ? { v: mpText.decode(b.subarray(pos, pos + n)), pos: pos + n } : null;
 }
-function mpArr(b, pos, end, n) {
+function mpArr(b, pos, end, n, depth) {
   const out = [];
-  for (let i = 0; i < n; i++) { const r = mpRead(b, pos, end); if (!r) return null; out.push(r.v); pos = r.pos; }
+  for (let i = 0; i < n; i++) { const r = mpRead(b, pos, end, depth); if (!r) return null; out.push(r.v); pos = r.pos; }
   return { v: out, pos };
 }
-function mpMap(b, pos, end, n) {
+function mpMap(b, pos, end, n, depth) {
   const out = Object.create(null);
   for (let i = 0; i < n; i++) {
-    const k = mpRead(b, pos, end); if (!k) return null;
-    const v = mpRead(b, k.pos, end); if (!v) return null;
+    const k = mpRead(b, pos, end, depth); if (!k) return null;
+    const v = mpRead(b, k.pos, end, depth); if (!v) return null;
     if (typeof k.v === 'string') out[k.v] = v.v;
     pos = v.pos;
   }

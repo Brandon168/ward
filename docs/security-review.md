@@ -161,3 +161,17 @@ and no way for background sync or Touch ID to reopen a locked or removed vault.
 | W-L8/L9 | Low | No reconnect backoff; concurrent hub refreshes could race | **Fixed**: 1→30 min backoff, an expired session stops reconnecting until the next unlock; refreshes are serialized |
 | W-L10 | Low | The http gate drops regex URIs and single-label intranet hosts on http pages | Accepted (save those with an explicit `http://`) |
 | W-L11 | Info | A synced passkey provider syncs the PRF secret too | Documented in `touch.js` |
+
+## Extension-internal peek bridge (0.25.1)
+
+`background.js` exposes `wardPeekStatus`, `wardPeekMatches`, and `wardPeekFill` for trusted extension-origin callers
+(for example, local automation/inspection on Ward's own extension origin). Threat model and constraints (covered in
+`test.mjs`):
+
+- **Origin gate:** `fromExt()` requires `sender.id === chrome.runtime.id`, `!sender.tab`, and
+  `sender.url?.startsWith(chrome.runtime.getURL(''))`. Web pages, content scripts, and external extensions are rejected
+  with `undefined` (and `externally_connectable` remains unset).
+- **No secret exfiltration:** `wardPeekStatus` and `wardPeekMatches` return lock state and non-secret match metadata
+  (`k`, `name`, `username`, `vault`, `hasTotp`) only; passwords, TOTP secrets, and keys are never returned.
+- **Policy enforcement:** `wardPeekMatches` and `wardPeekFill` skip `reprompt: 1` items, honor `blockedSites`, verify
+  that the target login matches the tab URL, and check `stateVersion` around `fillTab`.

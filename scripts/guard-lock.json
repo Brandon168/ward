@@ -65,7 +65,7 @@
       "scriptElement": 1
     },
     "popup.js": {
-      "dynamicImport": 10,
+      "dynamicImport": 9,
       "openWindow": 3
     },
     "qr.js": {
