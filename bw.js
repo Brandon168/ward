@@ -128,7 +128,7 @@ async function rsaDecrypt(s, pkcs8) {
 // --- API ----------------------------------------------------------------
 
 async function post(url, body, headers = {}) {
-  const r = await fetch(url, { redirect: 'error', method: 'POST', headers: { ...CLIENT, ...headers }, body });
+  const r = await fetch(url, { redirect: 'error', credentials: 'omit', cache: 'no-store', method: 'POST', headers: { ...CLIENT, ...headers }, body });
   return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
 }
 
@@ -217,6 +217,7 @@ export async function refresh(server, refreshToken) {
 export async function api(s, path, method = 'GET', body) {
   if (Date.now() > s.tokens.expires - 60e3) await s.onTokens?.((s.tokens = await refresh(s.server, s.tokens.refresh)));
   const r = await fetch(urls(s.server).api + path, {
+    redirect: 'error', credentials: 'omit', cache: 'no-store',
     method, body: body && JSON.stringify(body),
     headers: { ...CLIENT, Authorization: `Bearer ${s.tokens.access}`, ...(body && { 'Content-Type': 'application/json' }) },
   });
@@ -396,7 +397,7 @@ const psl = () => pslRules || (pslRules = { exact: ruleSet(PSL_EXACT), wildcard:
 
 // Base domains computed ahead (stored with each cached login as d, and with the equivalent domain groups) carry
 // the suffix list they came from; after a list update they are ignored and recomputed.
-export const DOMAINS_VERSION = PSL_DATE;
+export const DOMAINS_VERSION = `${PSL_DATE}-web`;
 const withDomains = (i) => (i.uris?.length && i.dv !== DOMAINS_VERSION ? { ...i, d: i.uris.map((u) => domainOf(u)), dv: DOMAINS_VERSION } : i);
 
 // Pure string -> string lookups repeated for every saved URL on every match: remembered (bounded, cleared when full).
@@ -477,11 +478,27 @@ const baseDomainOf = memo((raw) => {
 });
 export const baseDomain = (host) => baseDomainOf(String(host ?? ''));
 
+// Reject explicit non-http(s) schemes (ssh://, ftp://, postgres://, androidapp://, mailto:, etc.) while allowing
+// schemeless hosts with ports (localhost:8080, example.com:8443/login).
+const NON_WEB_SCHEME = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i;
 const toURL = (u) => new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : `https://${u}`);
+const webURL = (u) => {
+  if (typeof u !== 'string' || !u) return null;
+  if (NON_WEB_SCHEME.test(u) && !/^https?:\/\//i.test(u)) return null;
+  try {
+    const parsed = toURL(u);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
 
 const domainOfUrl = memo((u) => {
   try {
-    return baseDomain(plainUriHost(u) ?? toURL(u).hostname);
+    const fast = plainUriHost(u);
+    if (fast) return baseDomain(fast);
+    const parsed = webURL(u);
+    return parsed ? baseDomain(parsed.hostname) : null;
   } catch {
     return null;
   }
@@ -580,8 +597,8 @@ function matchesPage(item, { url, page, site, plainHttp }, equiv) {
       if (plainHttp && !httpAllowed(u)) return false;
       switch (item.m?.[n] ?? defaultMatch) {
         case 0: { const d = known ? known[n] : domainOf(u); return !!d && (d === site || !!equiv?.get(site)?.has(d)); }
-        case 1: return toURL(u).host === page.host;
-        case 2: { const s = toURL(u); return s.origin === page.origin && (url.startsWith(u) || page.href.startsWith(s.href)); } // Ward: same origin first
+        case 1: { const s = webURL(u); return !!s && s.host === page.host; }
+        case 2: { const s = webURL(u); return !!s && s.origin === page.origin && (url.startsWith(u) || page.href.startsWith(s.href)); } // Ward: same origin first
         case 3: return url === u;
         case 4: return new RegExp(u, 'i').test(url);
         default: return false;
@@ -680,6 +697,7 @@ export async function totp(secret, now = Date.now()) {
   if (typeof secret !== 'string' || !secret.trim()) throw new Error('Bad TOTP secret');
   let algo = 'SHA-1', digits = 6, period = 30;
   if (/^otpauth:/i.test(secret)) {
+    if (!/^otpauth:\/\/totp(?:\/|\?|$)/i.test(secret)) throw new Error('Only TOTP codes are supported');
     const q = new URL(secret).searchParams;
     secret = q.get('secret') || '';
     const algorithm = q.get('algorithm')?.toUpperCase() || 'SHA1';
